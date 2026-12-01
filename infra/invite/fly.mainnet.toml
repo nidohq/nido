@@ -19,6 +19,9 @@
 #   - a real API_KEY secret (`fly secrets set API_KEY=... -a nido-invite-mainnet`
 #     — generate into a variable first, then set, so the value isn't lost;
 #     Fly secrets are write-only)
+#   - an ADMIN_API_KEY secret, different from API_KEY (`fly secrets set
+#     ADMIN_API_KEY=... -a nido-invite-mainnet`). Without both keys the
+#     service refuses to start. See README "Auth".
 app = "nido-invite-mainnet"
 primary_region = "iad"
 
