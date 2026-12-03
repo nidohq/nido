@@ -14,6 +14,7 @@ import {
   injectAuthPayloadXdr,
   overLimitsMessage,
   injectPasskeySignature,
+  operationWithoutAuth,
   parseAssertionResponse,
   perch,
   webAuthnSigDataBytes,
@@ -117,8 +118,7 @@ async function prepareInvocation(operation: xdr.Operation): Promise<PreparedInvo
   // account, which can't deserialize Void as AuthPayload and traps, so the
   // simulation fails before the WebAuthn prompt. Clone the XDR op so we don't
   // mutate the caller's operation.
-  const opClone = xdr.Operation.fromXDR(operation.toXDR());
-  opClone.body().invokeHostFunctionOp().auth([]);
+  const opClone = operationWithoutAuth(operation);
   const simTx = new TransactionBuilder(sourceAccount, {
     fee: '10000000',
     networkPassphrase: NETWORK_PASSPHRASE,
@@ -127,7 +127,9 @@ async function prepareInvocation(operation: xdr.Operation): Promise<PreparedInvo
     .setTimeout(0)
     .build();
 
-  const sim = await server.simulateTransaction(simTx);
+  // Classic address credentials, as before stellar-sdk 17 (whose default is
+  // CAP-71's address-bound v2); the signer handles either.
+  const sim = await server.simulateTransaction(simTx, undefined, undefined, false);
   if (rpc.Api.isSimulationError(sim)) {
     throw new Error(`Simulation failed: ${(sim as rpc.Api.SimulateTransactionErrorResponse).error}`);
   }
@@ -271,7 +273,8 @@ export async function signAndSubmit(args: {
 
   args.onProgress?.({ phase: "sign" });
   const parsed = await passkeyAssertion(challengeBytes, cred.credentialId);
-  injectPasskeySignature(
+  // stellar-sdk 17 transactions are immutable: submit the signed copy.
+  const assembledTx = injectPasskeySignature(
     prepared.assembledTx,
     parsed,
     verifierAddress,
@@ -281,7 +284,7 @@ export async function signAndSubmit(args: {
     contextRuleIds,
   );
 
-  const sent = await submitPrepared(prepared, args.onProgress);
+  const sent = await submitPrepared({ ...prepared, assembledTx }, args.onProgress);
   return { ...sent, authHashHex };
 }
 
@@ -333,8 +336,13 @@ export async function applyDocWithPasskey(args: {
         signaturePayload: prepared.signaturePayload,
         fee: { fee: prepared.fee },
         async submit(authPayload) {
-          injectAuthPayloadXdr(prepared.assembledTx, authPayload, prepared.lastLedger, prepared.expirationOffset);
-          const sent = await submitPrepared(prepared, args.onProgress);
+          const assembledTx = injectAuthPayloadXdr(
+            prepared.assembledTx,
+            authPayload,
+            prepared.lastLedger,
+            prepared.expirationOffset,
+          );
+          const sent = await submitPrepared({ ...prepared, assembledTx }, args.onProgress);
           hash = sent.hash;
           return { confirm: async () => ({ ledger: sent.latestLedger }) };
         },

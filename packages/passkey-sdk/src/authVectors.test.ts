@@ -46,7 +46,7 @@ describe('Perch auth vectors', () => {
     // binding — it is the raw OZ rule-id layer over the bare payload, so it
     // differs from the bound digest and does not depend on the account.
     const unbound = computeAuthDigest(v.account, payload, v.rule_ids, 'oz_rule_ids');
-    expect(unbound).toEqual(hash(Buffer.concat([payload, ruleIdsXdr(v.rule_ids)])));
+    expect(unbound.toString('hex')).toBe(Buffer.from(hash(Buffer.concat([payload, ruleIdsXdr(v.rule_ids)]))).toString('hex'));
     expect(unbound.toString('hex')).not.toBe(v.digest);
     const other = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4';
     expect(computeAuthDigest(other, payload, v.rule_ids, 'oz_rule_ids')).toEqual(unbound);
