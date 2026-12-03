@@ -323,7 +323,6 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
     resolveNameCached,
     stripSubdomain,
     accountUrl,
-    saveAccount,
     saveCredential as sdkSaveCredential,
     loadCredential as sdkLoadCredential,
     saveAccountName,
@@ -892,11 +891,11 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
   // Home link is set unconditionally near the top of the script (before any
   // code that can throw), so it doesn't need setting here.
 
-  if (contractId) {
-    saveAccount(contractId);
-    // Hand the account to the apex's sign-in list, retrying until it confirms.
-    void requestBridgeSync();
-  }
+  // Opening an account's page does not add it to this device's list (#384):
+  // only finishing a setup here does, or, as a known account, "Already have
+  // a Nido?" on the home page. Syncing still hands the apex this origin's own
+  // account when a setup finished here, retrying until it confirms.
+  if (contractId) void requestBridgeSync();
   initHomeMode();
 
   // Show the real, full address in the Receive panel.

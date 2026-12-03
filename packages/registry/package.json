@@ -9,6 +9,12 @@
       "types": "./dist/registry.d.ts",
       "default": "./dist/registry.js"
     },
+    "./types": {
+      "types": "./dist/interfaces/nido-registry-types.d.ts"
+    },
+    "./commands": {
+      "types": "./dist/interfaces/exports/nido-registry-commands.d.ts"
+    },
     "./registry.core.wasm": "./dist/registry.core.wasm",
     "./registry.core2.wasm": "./dist/registry.core2.wasm",
     "./registry.core3.wasm": "./dist/registry.core3.wasm"

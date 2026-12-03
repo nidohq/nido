@@ -289,7 +289,11 @@ and infrastructure bring.
     address or name-shaped (the built-in dApps and `relay` excluded). It
     returns the account list, cached names, and at most one setup key, the
     requester's own; it accepts only the requester's own entries; ids are
-    checked as contract StrKeys and escaped where rendered. On an account
+    checked as contract StrKeys and escaped where rendered. An accepted
+    account entry is only a report: the apex lists it, and offers it to a
+    dApp, only if it finishes a setup the apex's account registry reserved
+    and the chain shows an account there
+    (`packages/frontend/src/lib/registry/apexList.ts`). On an account
     origin, the same page answers only its own apex, and only whether that
     origin holds the account's passkey record (the sign-in list's migration
     asks) (`packages/frontend/src/lib/nidoSharedStorage.ts`,
@@ -301,8 +305,8 @@ and infrastructure bring.
     and answers that it is separated, or that it can't tell. There, a new
     account reaches the apex's list through the apex's top-level hand-off
     page (`/new-account/finish/`, `packages/frontend/src/lib/signInListHandoff.ts`),
-    which any link can open: it lists only an address in the apex's own
-    pending list, one this browser reserved there, once the chain shows the
+    which any link can open: it lists only an address the apex's
+    registry holds as a setup this browser reserved there, once the chain shows the
     account `create_account` makes for the passkey key in the link, and it
     returns only to that account's own pages or a validated name's page.
     The outcome comes back in the return link, which any link can also

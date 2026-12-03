@@ -1,15 +1,19 @@
-// One-time migration of the apex's sign-in list (the accounts `/connect/`
-// offers), run on the apex before the list is shown.
+// One-time migration of the apex's sign-in list (Milestone 1's
+// `nido:<network>:accounts` and `pending`) into the account registry
+// (crates/registry, through its `migrate` command), run on the apex.
 //
-// Rule: an entry is kept, as owned here, only if this browser holds a passkey
-// record for that address on that network; every other entry is dropped. No
-// passkey record is ever deleted, and an unfinished setup (the pending list)
-// is not an entry of this list.
+// Rule (#369): an account entry becomes owned here only if this browser holds
+// a passkey record for that address on that network; every other account
+// entry is dropped. A setup started here stays a setup: pending while the
+// host still holds its secret, unfinished after. No passkey record is ever
+// deleted.
 //
 // Where the entries come from:
 //
-// - `nido:<network>:accounts`, this build's own list. Its network is the one
-//   the key names.
+// - `nido:<network>:accounts` and `nido:<network>:pending`, this build's own
+//   lists. Their network is the one the key names. The account list also
+//   holds what account origins handed the apex through the storage bridge,
+//   which is why every entry is asked about, not only the oldest.
 // - On a mainnet build only, `nido:testnet:accounts`: the list the mainnet
 //   `/connect/` and storage bridge read and wrote by mistake (they never set
 //   the storage network, which then defaulted to testnet). It holds mainnet
@@ -18,9 +22,8 @@
 //   is which. For those entries the chain decides: an address whose contract
 //   is deployed on mainnet is a mainnet address (a contract address commits
 //   to the network passphrase, so a testnet address can't exist on mainnet).
-//   An address with nothing deployed on mainnet is not carried over. Once the
-//   migration completes, that list and the setup entries stored beside it are
-//   removed; mainnet setups are recorded in `nido:mainnet:pending` as well.
+//   Once the migration completes, that list and the setup entries stored
+//   beside it are removed.
 //
 // The passkey record of an account lives on its own origin
 // (`passkey:<C>:*` at `<c>.<apex>`), so whether this browser holds one is
@@ -29,10 +32,12 @@
 // otherwise from this browser, so that is a decision: the entry is kept
 // rather than dropped on an answer that proves nothing (a legacy entry still
 // only if the chain places it on this network). An entry neither check could
-// decide (no answer, RPC unreachable) is left as it is, the migration is not
-// marked done, and the next page load tries again.
+// decide (no answer, RPC unreachable) is left out of this run, the migration
+// is not marked done, and the next page load tries again. `migrate` adds only
+// what the registry does not hold yet, so running it again is safe.
 
 import { nidoKey } from "@nidohq/passkey-sdk/storage";
+import type { AccountKey, Entry, LegacyEntry } from "@nidohq/registry/types";
 
 type Network = "testnet" | "mainnet";
 type MigrationStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -41,6 +46,13 @@ export interface AccountMigrationDeps {
   /** This build's network. */
   network: Network;
   store: MigrationStore;
+  /** The registry's `migrate` command. */
+  migrate(legacy: LegacyEntry[], held: AccountKey[]): Entry[];
+  /** This build's setups that have not finished, after the 30-minute purge:
+   *  `setupKey` is the setup secret while it is still kept. */
+  unfinished(): { contractId: string; setupKey?: string }[];
+  /** The public key of a setup secret (hex), the address's fixing key. */
+  setupPublicKey(secretHex: string): Uint8Array;
   /** Whether this browser holds `contractId`'s passkey record; `separated` if
    *  its origin answered that it can't tell; null if it did not answer. */
   hasPasskey(contractId: string): Promise<boolean | "separated" | null>;
@@ -60,7 +72,7 @@ export interface AccountMigrationResult {
 }
 
 /** Set once the migration has decided every entry. */
-const DONE_KEY = () => nidoKey("accounts:migrated:v1");
+export const MIGRATION_DONE_KEY = () => nidoKey("registry:migrated:v1");
 const LEGACY = "nido:testnet:";
 /** Ownership probes in flight at once (each frames one account origin). */
 const PROBE_CONCURRENCY = 4;
@@ -95,12 +107,16 @@ const safely = async <T>(read: () => Promise<T | null>): Promise<T | null> => {
   }
 };
 
+/** Whether the one-time migration has completed on this build's network. */
+export function accountMigrationDone(store: Pick<Storage, "getItem">): boolean {
+  return store.getItem(MIGRATION_DONE_KEY()) !== null;
+}
+
 export async function migrateAccountList(deps: AccountMigrationDeps): Promise<AccountMigrationResult> {
   const { store, network } = deps;
-  if (store.getItem(DONE_KEY()) !== null) return { ran: false, kept: [], dropped: [], undecided: [] };
+  if (accountMigrationDone(store)) return { ran: false, kept: [], dropped: [], undecided: [] };
 
-  const accountsKey = nidoKey("accounts");
-  const current = readList(store, accountsKey);
+  const current = readList(store, nidoKey("accounts"));
   const legacy = network === "mainnet" ? readList(store, `${LEGACY}accounts`).filter((c) => !current.includes(c)) : [];
   const candidates = [...current, ...legacy];
 
@@ -114,13 +130,21 @@ export async function migrateAccountList(deps: AccountMigrationDeps): Promise<Ac
   const dropped = candidates.filter((_, i) => verdicts[i] === false);
   const undecided = candidates.filter((_, i) => verdicts[i] === null);
 
-  // The list is read again here: the storage bridge may have added an account
-  // while the probes ran. Only dropped entries leave it, so undecided entries
-  // of this network's own list stay listed until decided; undecided legacy
-  // entries stay in the legacy list until then.
-  const listed = readList(store, accountsKey).filter((c) => !dropped.includes(c));
-  const list = [...listed, ...kept.filter((c) => !listed.includes(c))];
-  store.setItem(accountsKey, JSON.stringify(list));
+  const key = (address: string): AccountKey => ({ network, address });
+  const setups: LegacyEntry[] = deps.unfinished().flatMap((p): LegacyEntry[] => {
+    if (undecided.includes(p.contractId)) return [];
+    if (!p.setupKey) return [{ tag: "unfinished", val: key(p.contractId) }];
+    try {
+      return [{ tag: "pending", val: [key(p.contractId), deps.setupPublicKey(p.setupKey)] }];
+    } catch {
+      return [{ tag: "unfinished", val: key(p.contractId) }];
+    }
+  });
+  deps.migrate(
+    [...[...kept, ...dropped].map((c): LegacyEntry => ({ tag: "account", val: key(c) })), ...setups],
+    kept.map(key),
+  );
+
   for (const contractId of kept.filter((c) => legacy.includes(c))) {
     const name = store.getItem(`${LEGACY}names:${contractId}`);
     const nameKey = nidoKey(`names:${contractId}`);
@@ -131,7 +155,7 @@ export async function migrateAccountList(deps: AccountMigrationDeps): Promise<Ac
     if (network === "mainnet") {
       for (const rest of ["accounts", "pending", "pending:ts"]) store.removeItem(`${LEGACY}${rest}`);
     }
-    store.setItem(DONE_KEY(), new Date().toISOString());
+    store.setItem(MIGRATION_DONE_KEY(), new Date().toISOString());
   }
   return { ran: true, kept, dropped, undecided };
 }

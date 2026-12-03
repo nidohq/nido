@@ -277,5 +277,8 @@ What the core leaves to the wallet:
   to fill `held` for `migrate`.
 - Until the core can tell, check before `finish-setup` that the deployed
   account is the one the factory makes for this setup's passkey, as
-  Milestone 1 does.
+  Milestone 1 does. In the wallet, the apex's hand-off page makes that check
+  itself; for a setup reported through the storage bridge, the account origin
+  made it before reporting (`verifyNewNidoAccount`, then `activateAccount`),
+  and the bridge accepts only an origin's own account.
 - Offer only `owned-here` records in the chooser.
