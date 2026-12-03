@@ -350,6 +350,7 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
   import { detectPasskeyLabel } from "../../lib/passkeyLabel";
   import { formatXlm } from "../../lib/money";
   import { fetchXlmBalance } from "../../lib/balance";
+  import { cachedRead, xlmBalanceKey } from "../../lib/pageCache";
   import { checkPasskeySupport } from "../../lib/passkeySupport";
   import { adoptPasskeyAction, adoptPasskeyPlace } from "../../lib/adoptPasskey";
   import { accountDeployed } from "../../lib/newAccount/verifyNewAccount";
@@ -402,7 +403,7 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
     try {
       const resolved = await resolveNameCached(
         RPC_URL,
-        await fetchRegistryAddress("name-registry", { rpcUrl: RPC_URL, networkPassphrase: NETWORK_PASSPHRASE }),
+        () => fetchRegistryAddress("name-registry", { rpcUrl: RPC_URL, networkPassphrase: NETWORK_PASSPHRASE }),
         detectedName,
         NETWORK_PASSPHRASE
       );
@@ -910,7 +911,8 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
   // Fetch balance in background — REAL XLM, no fabricated fiat figure.
   const $balance = document.getElementById("xlm-balance")!;
   if (contractId) {
-    fetchXlmBalance(contractId).then((balance) => {
+    const account = contractId;
+    cachedRead(xlmBalanceKey(account), () => fetchXlmBalance(account), (balance) => {
       // Friendly grouping via money.formatXlm; keep the XLM figure truthful
       // (no fabricated fiat "$" balance — that was the prototype's mock).
       const friendly = formatXlm(balance);
