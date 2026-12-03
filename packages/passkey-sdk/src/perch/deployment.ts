@@ -46,17 +46,17 @@ export interface PerchDeployment {
 export const TESTNET: PerchDeployment = {
   network: 'Test SDF Network ; September 2015',
   factory: 'CDDIW3F63PB6ZKMJN7CCGJSCYXTAVAVEEYNS36K2YFEJH7GQ3ADVZSVS',
-  webauthnVerifier: 'CDEV5YPS5IITPLQPYTKJGWBNZ2YZ7FQZIJNSHUMJRBE4QWYK2IVK4EJT',
+  webauthnVerifier: 'CB5OHHMFCANLWLHXROFNUA2EBOBR6VCBIIT7YNQD6DM4TFVGBGEFFHTS',
   statelessRegistry: 'CDZGU4AIND6QRCGAN72I7DCS2EKRZ76JSKYY7KKJR4CG5IR2AMFIBZTM',
-  docCompiler: 'CAYCPM5O6SGGAZOCCAUJ27CZZ7SMHU4VYSA25ZHDMGKILP4Z5RGF467E',
-  interpreter: 'CBOGVUQWY5G7BP7OWEJX3Z5PSZLYJXHM54A7OEMXQQ7ZO4GHHM4WCEAP',
-  spendingLimit: 'CAG3IDO3FXE2HQVQHRGRBKWGL2IPAA2V6B3UMHES4ZUNS7OEV646HYV5',
-  recoveryController: 'CBOFO5KWQKCZ7LBS4LDIYXA6LGZSUSA6JKOHHBBL64KQNZLPGDJ252FT',
-  zkPool: 'CASXCXSBIG6ECB3LO4LCEW6SZIFHZDTJ3PFOZJK5JI56VKXLSZY6J67P',
-  zkAdapter: 'CDWVAUSTU2DHBBWANQKGSHCXFK5C46WMUEMWRBOV2LBVXQGK4PGIFBQS',
+  docCompiler: 'CB66WZHQ5XH6BERTN45BYRGTM2GXOQ2ZZMFTJ7IYB4E4K2PLMOAEEXE4',
+  interpreter: 'CC6HX5JUB326BHVXKUQYHBCLIOUD6XL7DMVWTL5GVP6QCYLH3JZ42GYC',
+  spendingLimit: 'CBFXAZBNU47SW7TFPVUNBIBTYMKLO5VEGWJTKAMDRHAB2XE3FO4OAW4N',
+  recoveryController: 'CAPP4XYVRWUNXTE44MICR5NV33MJE32JHQM732V3QGS3Z3VZ6MCDLMWB',
+  zkPool: 'CCJJXQNCLJCSOZ3NLN3XEXM7W2GOW4KNDVUBSRU64NRQX67LXNF5OVWC',
+  zkAdapter: 'CB4YSTHEO4BVLH4F3XOZM5RFSFQREMM56V2L7A6SK5CGB6SLQCN7PKOB',
   circuitId: '9e39c41f4f35aad43e64b255dfe3ba13f10e8c9d36d6f56fce23c2d97c0a0b4a',
   treeDepth: 32,
-  accountWasmHash: '2c976bfd98678f3b6fcf5514420a81ef5e5b9fc1c5b6c60ec6f2dd64448479d5',
+  accountWasmHash: 'b7cbceb23296d8fb4ee06f1aa4fbf05ca2b92479019e498c2f610ecf2581215c',
 };
 
 /** Perch's mainnet release (`vendor/perch/deployments/mainnet.json`, at the
@@ -88,6 +88,21 @@ export interface PerchManifest {
   registry: { id: string };
   zk: { circuit_id: string; tree_depth: number };
   contracts: Record<string, { sha256: string; address?: string }>;
+  /** The `perch/verifiers` registry and the verifiers it deployed (since
+   *  stellar-registry/perch#68). An account's admin signers must name one of
+   *  these, so passkeys name the WebAuthn verifier here, not the copy under
+   *  `contracts`. Older manifests (mainnet at c135aca) have none. */
+  verifiers?: { contracts: Record<string, { address: string; name: string; sha256: string }> };
+}
+
+/** The WebAuthn verifier passkey signers name and the factory pins: the
+ *  `perch/verifiers` deployment, or, in a manifest from before that registry,
+ *  the one under `contracts`. */
+export function manifestWebauthnVerifier(manifest: PerchManifest): string | undefined {
+  return (
+    manifest.verifiers?.contracts['perch-webauthn-verifier']?.address ??
+    manifest.contracts['perch-webauthn-verifier']?.address
+  );
 }
 
 /** The deployment a Perch manifest describes, with Nido's `factory`. */
@@ -99,10 +114,12 @@ export function fromPerchManifest(manifest: PerchManifest, factory: string): Per
   };
   const hash = manifest.contracts['perch-account']?.sha256;
   if (!hash) throw new Error('perch manifest: no perch-account hash');
+  const webauthnVerifier = manifestWebauthnVerifier(manifest);
+  if (!webauthnVerifier) throw new Error('perch manifest: no address for perch-webauthn-verifier');
   return parsePerchDeployment({
     network: manifest.network_passphrase,
     factory,
-    webauthnVerifier: address('perch-webauthn-verifier'),
+    webauthnVerifier,
     statelessRegistry: manifest.registry.id,
     docCompiler: address('perch-doc-compiler'),
     interpreter: address('perch-interpreter'),
