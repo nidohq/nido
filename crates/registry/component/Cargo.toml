@@ -1,0 +1,15 @@
+[package]
+name = "nido-registry-component"
+description = "nido-registry as a WebAssembly component exporting wit/registry.wit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# No `crate-type = ["cdylib"]`: stellar-scaffold builds every workspace package
+# that declares one as a contract, for a target without std. The build script
+# (packages/registry/scripts/build.mjs) asks for the cdylib with `cargo rustc`.
+
+[dependencies]
+nido-registry = { path = ".." }
+wit-bindgen = { version = "0.61.1", default-features = false, features = ["macros", "realloc"] }
