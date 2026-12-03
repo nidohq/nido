@@ -1,0 +1,28 @@
+{
+  "name": "@nidohq/registry",
+  "version": "0.1.0",
+  "description": "The wallet's account registry core (crates/registry) as a WebAssembly component with JavaScript bindings",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/registry.d.ts",
+      "default": "./dist/registry.js"
+    },
+    "./registry.core.wasm": "./dist/registry.core.wasm",
+    "./registry.core2.wasm": "./dist/registry.core2.wasm",
+    "./registry.core3.wasm": "./dist/registry.core3.wasm"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build:component": "node scripts/build.mjs",
+    "size": "node scripts/check-size.mjs",
+    "test": "node --test test/registry.test.mjs"
+  },
+  "devDependencies": {
+    "@bytecodealliance/jco-transpile": "0.25.0",
+    "@stellar/stellar-sdk": "^15.1.0"
+  }
+}
