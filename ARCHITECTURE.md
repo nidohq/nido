@@ -124,7 +124,11 @@ their own Nido's subdomain, signing through their own account. The apex origin
 holds no passkey. A storage bridge (`/nido-storage-bridge/`,
 `packages/frontend/src/pages/nido-storage-bridge/`) shares the
 browser's account list, names, and the setup keys of accounts still being
-created across the apex and account origins. The apex also frames an account
+created across the apex and account origins. The apex keeps that list in the
+account registry ([state machine](crates/registry/STATE_MACHINE.md)), which only
+apex pages load; the bridge page does not. What the bridge takes from an account
+origin is only a report, and what it answers is the lists the apex writes from
+the registry (`packages/frontend/src/lib/registry/apexList.ts`). The apex also frames an account
 origin's copy of that page to ask whether this browser holds the account's
 passkey record ([THREAT_MODEL](docs/THREAT_MODEL.md) 15). WebKit gives a framed
 page storage apart from its origin's own, so a framed bridge that can't see the

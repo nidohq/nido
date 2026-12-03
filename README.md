@@ -71,7 +71,7 @@ limited-scope signing.
 | Contract bindings | `packages/contract-bindings/` | Generated TypeScript clients for the Soroban contracts |
 | Smart contracts | `contracts/` | Factory, name registry, status message, and pre-Perch policy contracts |
 | Perch | `vendor/perch/` | Submodule: the account, WebAuthn verifier, recovery controller, ZK pool and adapter, doc compiler, and the testnet deployment manifest Nido builds on |
-| Account registry | `crates/registry/`, `packages/registry/` | Rust core of the wallet's account list (record format, state machine, merge rule, no I/O), built as a WebAssembly component with JavaScript bindings (not yet wired into the browser) |
+| Account registry | `crates/registry/`, `packages/registry/` | Rust core of the wallet's account list (record format, state machine, merge rule, no I/O), built as a WebAssembly component with JavaScript bindings. Only the wallet's apex pages load it (`packages/frontend/src/lib/registry/`) |
 | Integration tests | `crates/integration-tests/` | Cross-contract Rust tests with synthetic WebAuthn assertions |
 | End-to-end tests | `tests/` | Browser, support, and testnet test harnesses |
 | Example dApp | `examples/status-message-dapp/` | React/Vite dApp showing wallet selector integration |
