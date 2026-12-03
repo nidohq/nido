@@ -1,0 +1,228 @@
+/// The wallet's account registry: the accounts this browser knows, as one
+/// typed record per network and contract address. STATE_MACHINE.md beside
+/// this directory is the specification; this file is its interface.
+///
+/// The core does no I/O. The host reads the chain and passes raw ledger
+/// entries in; storage, change ordering and proof checking are ports the
+/// host supplies.
+package nido:registry@0.2.0;
+
+interface types {
+  enum network { mainnet, testnet }
+
+  /// The address stays text at the boundary. A command that takes a key
+  /// parses it first. `migrate` skips a bad address; `import` answers
+  /// `malformed`.
+  record account-key { network: network, address: string }
+
+  /// What a well-formed contract address decodes to.
+  record contract-address {
+    /// The C... text form, checksum verified.
+    strkey: string,
+    /// The 32-byte contract hash the text encodes.
+    hash: list<u8>,
+  }
+
+  /// Who made a change, and in what order. Never wall-clock time.
+  record stamp { device: string, counter: u64 }
+
+  /// Where an entry stands. `owned-here`, `known` and `watch-only` are the
+  /// three kinds of entry; `pending` and `unfinished` are a setup started
+  /// in this browser that has not finished.
+  enum state {
+    /// Setup started here and the host still holds its setup secret.
+    pending,
+    /// Setup started here; its secret has expired.
+    unfinished,
+    /// The account exists; this browser has not shown it can sign for it.
+    known,
+    /// This browser holds a passkey record for the account.
+    owned-here,
+    /// Defined in the format; no command adds one yet.
+    watch-only,
+  }
+
+  record entry {
+    key: account-key,
+    state: state,
+    changed: stamp,
+    /// A removal marker. `list` never returns one; `export` carries it.
+    removed: bool,
+  }
+
+  /// One ledger entry the host read from the network, untouched.
+  record ledger-entry {
+    /// stellar-xdr LedgerEntry.
+    entry-xdr: list<u8>,
+    /// Set for contract data and contract code.
+    live-until-ledger: option<u32>,
+  }
+
+  /// What the host has read so far. It may be incomplete: a command
+  /// that needs more answers `needs-state` and is run again.
+  record ledger-snapshot {
+    protocol-version: u32,
+    sequence: u32,
+    close-time: u64,
+    entries: list<ledger-entry>,
+    /// stellar-xdr LedgerKey of entries the network says do not exist.
+    absent-keys: list<list<u8>>,
+  }
+
+  /// A single-use request to prove ownership. The sign page builds the
+  /// entry to sign from `nonce`: the account calling its own execute on a
+  /// contract that does nothing and exists on no network, expiring within
+  /// minutes.
+  record challenge {
+    key: account-key,
+    nonce: list<u8>,
+    preimage-xdr: list<u8>,
+    expiration-ledger: u32,
+  }
+
+  /// The challenge's authorization entry with the account's
+  /// credentials filled in (stellar-xdr SorobanAuthorizationEntry).
+  record signed-auth-entry { entry-xdr: list<u8> }
+
+  /// One entry of the Milestone 1 lists, as the host read it from the apex
+  /// or from an account's own origin.
+  variant legacy-entry {
+    /// From an `accounts` list.
+    account(account-key),
+    /// From a `pending` list whose setup secret the host still holds,
+    /// with that secret's public key. A key that is not 32 bytes makes the
+    /// entry `unfinished`.
+    pending(tuple<account-key, list<u8>>),
+    /// From a `pending` list, its secret expired.
+    unfinished(account-key),
+  }
+
+  variant registry-error {
+    invalid-address,
+    not-deployed,
+    /// The account's own check refused the proof; the text says why.
+    not-proven(string),
+    unknown-entry,
+    /// The entry exists, but the command does not apply in this state.
+    wrong-state(state),
+    unknown-challenge,
+    unsupported-version(u32),
+    /// Bytes that are not a registry document, or a setup public key that
+    /// is not 32 bytes; the text says which and where.
+    malformed(string),
+    store-failed(string),
+    verifier-failed(string),
+  }
+
+  /// A command that reads the chain either finishes or names the
+  /// ledger keys it still needs. Nothing is written in the second case.
+  variant outcome {
+    done(entry),
+    needs-state(list<list<u8>>),
+  }
+}
+
+/// Port: keep the registry bytes.
+interface store {
+  load: func() -> result<option<list<u8>>, string>;
+  /// Writes `next` only if the stored bytes are still `expected`. Answers
+  /// false, writing nothing, if they changed; the core then loads again
+  /// and reruns the command.
+  swap: func(expected: option<list<u8>>, next: list<u8>) -> result<bool, string>;
+}
+
+/// Port: order changes.
+interface stamper {
+  use types.{stamp};
+  /// This device's id and a counter that rises with every call.
+  next: func() -> stamp;
+}
+
+/// Port: run the account contract's own authorization check, locally.
+/// Until ownership proofs ship (#392) the browser supplies one that always
+/// refuses.
+interface verifier {
+  use types.{ledger-snapshot};
+
+  variant verdict {
+    accepted,
+    /// The host error or contract error, as text.
+    refused(string),
+    /// LedgerKey XDR the run touched and the snapshot lacked.
+    needs-state(list<list<u8>>),
+  }
+
+  /// `envelope-xdr` is a stellar-xdr TransactionEnvelope carrying one
+  /// contract call and its signed authorization entries.
+  check: func(
+    network-passphrase: string,
+    envelope-xdr: list<u8>,
+    snapshot: ledger-snapshot,
+  ) -> result<verdict, string>;
+}
+
+/// What the core offers. One command per state change; STATE_MACHINE.md
+/// gives each command's transitions.
+interface commands {
+  use types.{
+    account-key, contract-address, entry, state, ledger-snapshot,
+    challenge, signed-auth-entry, legacy-entry, outcome, registry-error,
+  };
+
+  /// Pure. Proves the text is a well-formed contract address,
+  /// not that an account is deployed there.
+  parse-address: func(text: string) -> result<contract-address, registry-error>;
+
+  /// Setup starts here. `setup-public-key` is the Ed25519 public key of the
+  /// setup secret that fixes the new account's address (the factory's
+  /// `get_c_address` argument); the secret stays with the host. A key that
+  /// is not 32 bytes answers `malformed`. No command reads the key yet.
+  reserve: func(key: account-key, setup-public-key: list<u8>) -> result<entry, registry-error>;
+
+  /// Setup evidence: this store reserved the address, and the
+  /// snapshot shows an account deployed there.
+  finish-setup: func(key: account-key, snapshot: ledger-snapshot) -> result<outcome, registry-error>;
+
+  /// The host deleted a pending setup's secret: `pending` becomes
+  /// `unfinished`.
+  expire: func(key: account-key) -> result<entry, registry-error>;
+
+  /// `entropy` is fresh random bytes from the host; `latest-ledger`
+  /// sets the expiry.
+  issue-challenge: func(key: account-key, entropy: list<u8>, latest-ledger: u32) -> result<challenge, registry-error>;
+
+  /// Checks the nonce was issued here and is unused, the entry is
+  /// the challenge's own, and the account's contract accepts it.
+  prove: func(nonce: list<u8>, proof: signed-auth-entry, snapshot: ledger-snapshot) -> result<outcome, registry-error>;
+
+  /// No evidence: the account exists, nothing more.
+  note: func(key: account-key, snapshot: ledger-snapshot) -> result<outcome, registry-error>;
+
+  /// Leaves a removal marker. Changes nothing on chain.
+  remove: func(key: account-key) -> result<_, registry-error>;
+
+  /// Live entries, optionally only those in one state.
+  %list: func(only: option<state>) -> result<list<entry>, registry-error>;
+
+  /// Every record and removal marker, in the versioned format, with no
+  /// secrets.
+  %export: func() -> result<list<u8>, registry-error>;
+
+  /// Merges another registry's export, keeping each record's own stamp. A
+  /// document with any record that does not parse answers `malformed`.
+  /// Returns the entries it changed.
+  %import: func(bytes: list<u8>) -> result<list<entry>, registry-error>;
+
+  /// The one place a host's word is taken: `held` names the legacy
+  /// entries whose passkey record this browser holds. Safe to run again,
+  /// and with lists from several origins. An entry or `held` key whose
+  /// address does not parse is skipped. Returns the entries it added.
+  migrate: func(legacy: list<legacy-entry>, held: list<account-key>) -> result<list<entry>, registry-error>;
+}
+
+world registry {
+  import store;
+  import stamper;
+  import verifier;
+  export commands;
+}
