@@ -46,7 +46,7 @@ export interface PerchDeployment {
 export const TESTNET: PerchDeployment = {
   network: 'Test SDF Network ; September 2015',
   factory: 'CDDIW3F63PB6ZKMJN7CCGJSCYXTAVAVEEYNS36K2YFEJH7GQ3ADVZSVS',
-  webauthnVerifier: 'CD5KNZFUMGDZWFBPQPI5WEGBBRF7YYR2CVSYNF6BRSWCAHPQJW7LCQ4S',
+  webauthnVerifier: 'CB5OHHMFCANLWLHXROFNUA2EBOBR6VCBIIT7YNQD6DM4TFVGBGEFFHTS',
   statelessRegistry: 'CDZGU4AIND6QRCGAN72I7DCS2EKRZ76JSKYY7KKJR4CG5IR2AMFIBZTM',
   docCompiler: 'CB66WZHQ5XH6BERTN45BYRGTM2GXOQ2ZZMFTJ7IYB4E4K2PLMOAEEXE4',
   interpreter: 'CC6HX5JUB326BHVXKUQYHBCLIOUD6XL7DMVWTL5GVP6QCYLH3JZ42GYC',
@@ -88,6 +88,21 @@ export interface PerchManifest {
   registry: { id: string };
   zk: { circuit_id: string; tree_depth: number };
   contracts: Record<string, { sha256: string; address?: string }>;
+  /** The `perch/verifiers` registry and the verifiers it deployed (since
+   *  stellar-registry/perch#68). An account's admin signers must name one of
+   *  these, so passkeys name the WebAuthn verifier here, not the copy under
+   *  `contracts`. Older manifests (mainnet at c135aca) have none. */
+  verifiers?: { contracts: Record<string, { address: string; name: string; sha256: string }> };
+}
+
+/** The WebAuthn verifier passkey signers name and the factory pins: the
+ *  `perch/verifiers` deployment, or, in a manifest from before that registry,
+ *  the one under `contracts`. */
+export function manifestWebauthnVerifier(manifest: PerchManifest): string | undefined {
+  return (
+    manifest.verifiers?.contracts['perch-webauthn-verifier']?.address ??
+    manifest.contracts['perch-webauthn-verifier']?.address
+  );
 }
 
 /** The deployment a Perch manifest describes, with Nido's `factory`. */
@@ -99,10 +114,12 @@ export function fromPerchManifest(manifest: PerchManifest, factory: string): Per
   };
   const hash = manifest.contracts['perch-account']?.sha256;
   if (!hash) throw new Error('perch manifest: no perch-account hash');
+  const webauthnVerifier = manifestWebauthnVerifier(manifest);
+  if (!webauthnVerifier) throw new Error('perch manifest: no address for perch-webauthn-verifier');
   return parsePerchDeployment({
     network: manifest.network_passphrase,
     factory,
-    webauthnVerifier: address('perch-webauthn-verifier'),
+    webauthnVerifier,
     statelessRegistry: manifest.registry.id,
     docCompiler: address('perch-doc-compiler'),
     interpreter: address('perch-interpreter'),
