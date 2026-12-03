@@ -19,7 +19,8 @@ use nido_integration_tests::{
 };
 use soroban_sdk::xdr::SorobanAuthorizationEntry;
 use soroban_sdk::{Address, BytesN, Executable, Symbol};
-use stellar_accounts::smart_account::Signer;
+use nido_integration_tests::same_xdr;
+use perch_smart_account::Signer;
 
 /// A factory administered by one Nido account and managed by another,
 /// beside the world's own.
@@ -409,7 +410,10 @@ fn the_manager_cannot_put_another_passkey_at_a_users_address() {
         admin.signers,
         soroban_sdk::vec![
             &g.w.env,
-            Passkey::labelled("victim").signer(&g.w.env, &g.w.verifier)
+            same_xdr::<_, Signer>(
+                &g.w.env,
+                &Passkey::labelled("victim").signer(&g.w.env, &g.w.verifier)
+            )
         ]
     );
 }

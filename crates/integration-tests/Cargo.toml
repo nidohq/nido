@@ -21,6 +21,7 @@ soroban-sdk-tools = { workspace = true }
 # error enums, statement types, and the native ZK witness/proving helpers.
 perch-account = { workspace = true }
 perch-smart-account = { workspace = true }
+perch-testkit = { workspace = true }
 perch-recovery = { workspace = true }
 perch-recovery-interface = { workspace = true }
 perch-doc-compiler = { workspace = true }
