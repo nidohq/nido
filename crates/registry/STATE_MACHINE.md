@@ -46,6 +46,13 @@ version the core does not know is refused with `unsupported-version`, and
 bytes that are not a document with `malformed`; neither is ever guessed at
 or overwritten.
 
+A stamp counter is at most 2^53 - 1 (9007199254740991, JavaScript's largest
+exact integer); a stored document that holds a higher one is `malformed`.
+An imported document is held to a lower bound: one with a record counter
+above 2^52 is `malformed`. An import therefore raises the highest counter
+seen to at most 2^52, which leaves 2^52 - 1 changes on this device after an
+import at that bound.
+
 ## States
 
 | State | Meaning | Offered by the chooser |
@@ -79,7 +86,9 @@ incoming record's own stamp.
 "Deployed" means the snapshot holds the contract instance entry for the
 address. "Not deployed" means the snapshot lists that entry's key as absent.
 When the snapshot says neither, the command answers `needs-state` with that
-key, and the host reads it and runs the command again.
+key, and the host reads it and runs the command again. A command that reads
+a snapshot answers `malformed` if one of its entries is not a ledger entry,
+or if it holds the instance entry and also lists its key as absent.
 
 ### `reserve(key, setup-public-key)`
 
@@ -119,7 +128,16 @@ makes for this setup's passkey; see [Host duties](#host-duties).
 ### `issue-challenge(key, entropy, latest-ledger)`
 
 Changes no record. Keeps a single-use challenge for the key, whatever the
-key's state, expiring a fixed number of ledgers after `latest-ledger`.
+key's state, expiring 60 ledgers (about five minutes) after `latest-ledger`.
+The nonce is the first 8 bytes of `entropy`; fewer than 8 answers
+`malformed`. At most 16 challenges are kept; issuing another drops the one
+of those already kept that expires first, never the one just issued.
+
+The challenge's preimage is a Soroban authorization payload for the network:
+the account calling its own `execute` on a contract whose id is the SHA-256
+of `nido/registry/prove-ownership/v1`, function `prove_ownership`, no
+arguments. That id is not derived from any deployer, so no network can hold
+a contract there, and the call does nothing anywhere.
 
 ### `prove(nonce, proof, snapshot)`
 
@@ -215,6 +233,11 @@ with a bad setup public key becomes `unfinished`, so the setup stays visible.
 A key that already has a record is left alone. Running `migrate` again, or
 with the lists of several origins, adds only what is still missing.
 
+A key listed as an `account` entry is decided by that entry alone: in `held`
+it becomes `owned-here`, not in `held` it is dropped, and its `pending` and
+`unfinished` entries are ignored either way. Of a key's setup entries, a
+`pending` one is taken before an `unfinished` one.
+
 ## Invariants
 
 1. **Network.** Every record carries its network, and there is at most one
@@ -245,6 +268,8 @@ with the lists of several origins, adds only what is still missing.
 
 What the core leaves to the wallet:
 
+- Pass every address in its canonical upper-case form; the core refuses any
+  other spelling.
 - Keep the setup secret, delete it 30 minutes after setup starts (#369), then
   call `expire`.
 - Read the ledger entries a command names in `needs-state`, and run it again.
