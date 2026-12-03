@@ -26,6 +26,9 @@ export {
   injectPasskeySignature,
   injectSignedAuthPayload,
   injectAuthPayloadXdr,
+  withFirstAuthEntry,
+  operationWithoutAuth,
+  credentialAddress,
   DEFAULT_EXPIRATION_OFFSET,
 } from "./auth.js";
 export type { AuthDigestScheme } from "./auth.js";

@@ -7,6 +7,7 @@ import {
   scValToNative,
 } from "@stellar/stellar-sdk";
 import { validateRecipient, buildSendXlmOperation } from "./sendXlm";
+import { invokeContractOf } from "./testXdr";
 
 const SMART_ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 0xaa));
 const DEST_C = StrKey.encodeContract(Buffer.alloc(32, 0xbb));
@@ -35,13 +36,13 @@ describe("buildSendXlmOperation", () => {
       stroops,
     });
 
-    const ic = op.body().invokeHostFunctionOp().hostFunction().invokeContract();
+    const ic = invokeContractOf(op);
 
     // Outer call targets the smart account's `execute` entrypoint.
-    expect(Address.fromScAddress(ic.contractAddress()).toString()).toBe(SMART_ACCOUNT);
-    expect(ic.functionName().toString()).toBe("execute");
+    expect(Address.fromScAddress(ic.contractAddress).toString()).toBe(SMART_ACCOUNT);
+    expect(ic.functionName.toString()).toBe("execute");
 
-    const args = ic.args();
+    const args = ic.args;
     // target = XLM SAC
     expect(scValToNative(args[0])).toBe(Asset.native().contractId(Networks.TESTNET));
     // target_fn = "transfer"
