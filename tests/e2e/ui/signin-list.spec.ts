@@ -391,7 +391,7 @@ test.describe('@fast sign-in list in a browser that keeps a framed page\'s stora
     await expect(page.locator('#accounts-unchecked')).toBeHidden();
     const after = await apexStorage(page);
     expect(JSON.parse(after['nido:mainnet:accounts']!)).toEqual([ACCOUNT]);
-    expect(after['nido:mainnet:accounts:migrated:v1']).toBeTruthy();
+    expect(after['nido:mainnet:registry:migrated:v1']).toBeTruthy();
   });
 
   test('an account the apex never reserved is told so, instead of offered "Add it" again', async ({
@@ -489,10 +489,12 @@ test.describe('@fast sign-in list on an account page opened before the apex was 
     await expect(notice).not.toContainText("can't be added");
   });
 
-  test('an account the apex holds no row for is listed by the sync after the apex visit', async ({
+  test('an account origin that reports itself with no reservation on the apex is never listed there', async ({
     context,
     page,
   }) => {
+    // Deployed, and active on its own origin, but no setup for it was ever
+    // reserved on this apex: its own word does not make it owned here (#372).
     const chain = await mockSetupChain(context, { deployed: [ACCOUNT] });
     await seedActiveAccount(page);
 
@@ -502,18 +504,14 @@ test.describe('@fast sign-in list on an account page opened before the apex was 
     await page.waitForURL(`${accountOrigin(ACCOUNT)}/account/`, { timeout: 30_000 });
     expect(chain.handoffLoads).toBe(1);
 
-    // The apex refused the hand-off, but its bridge now sees its storage.
-    await expect
-      .poll(async () => page.evaluate((id) => localStorage.getItem(`nido:mainnet:bridge:confirmed:${id}`), ACCOUNT), {
-        timeout: 30_000,
-      })
-      .toBe('active');
-    await expect(notice).toBeHidden();
-    await expect(notice).not.toContainText("can't be added");
-
+    // The apex's bridge now sees its storage and takes the origin's report
+    // (its contract is unchanged, so it answers with it), but the apex's next
+    // pass over its registry writes it back out, and no dApp is offered it.
     const rows = await chooserRows(page);
-    await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText(ACCOUNT);
+    await expect(rows).toHaveCount(0);
+    const after = await apexStorage(page);
+    expect(JSON.parse(after['nido:mainnet:accounts'] ?? '[]')).not.toContain(ACCOUNT);
+    expect(after['nido:mainnet:registry'] ?? '').not.toContain(ACCOUNT);
   });
 });
 
@@ -547,7 +545,7 @@ test.describe('@fast sign-in list migration (mainnet build)', () => {
     const after = await apexStorage(page);
     expect(JSON.parse(after['nido:mainnet:accounts']!)).toEqual([ACCOUNT]);
     expect(after['nido:testnet:accounts']).toBeUndefined();
-    expect(after['nido:mainnet:accounts:migrated:v1']).toBeTruthy();
+    expect(after['nido:mainnet:registry:migrated:v1']).toBeTruthy();
 
     // A second run changes nothing, even with an entry added since.
     await page.evaluate((b) => localStorage.setItem('nido:testnet:accounts', JSON.stringify([b])), OTHER);

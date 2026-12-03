@@ -219,6 +219,68 @@ export function mergeNidoSnapshot(
 }
 
 /**
+ * On an account or name origin: take the apex's answer as this origin's list.
+ * The apex writes what its bridge answers from the account registry
+ * (registry/apexList.ts), so the answer is the list, not one more source to
+ * add up. Beside it this origin keeps only its own account: active if it
+ * holds it active, or its own setup entry, which wins over the apex's copy
+ * (one whose secret expired here stays secret-less). Names are merged.
+ */
+export function adoptApexSnapshot(
+  incoming: Partial<NidoAccountSnapshot> | null | undefined,
+  own: string | null,
+  store: StorageLike | null = storageOrNull(),
+): boolean {
+  if (!store) return false;
+
+  const before = localNidoSnapshot(store);
+  const next = normalizeSnapshot(incoming);
+  const ownActive = own !== null && before.accounts.includes(own);
+  const accounts = uniqueContractIds([...next.accounts, ...(ownActive && own ? [own] : [])]);
+  const active = new Set(accounts);
+  const ownPending = own ? before.pending.find((p) => p.contractId === own) : undefined;
+  const pending = (ownPending ? [ownPending] : next.pending.filter((p) => p.contractId === own)).filter(
+    (p) => !active.has(p.contractId),
+  );
+  const after: NidoAccountSnapshot = { accounts, pending, names: { ...before.names, ...next.names } };
+
+  if (stableSnapshot(before) === stableSnapshot(after)) return false;
+
+  store.setItem(accountKey(), JSON.stringify(after.accounts));
+  store.setItem(pendingKey(), JSON.stringify(after.pending));
+  for (const [contractId, name] of Object.entries(after.names)) {
+    store.setItem(`${namePrefix()}${contractId}`, name);
+  }
+  return true;
+}
+
+/** Set on an account or name origin once its own list has been migrated. */
+const originMigratedKey = () => nidoKey("accounts:migrated:v2");
+
+/**
+ * The one-time migration of an account or name origin's own list (#372):
+ * its own account stays active only if this origin holds the account's
+ * passkey record, as #369 rules; its own setup stays; every other entry is
+ * dropped. Until now that list kept every account the origin was ever told
+ * about or opened, and the apex's answer (adoptApexSnapshot) now supplies
+ * the rest. Returns whether anything changed.
+ */
+export function migrateOriginList(own: string | null, store: StorageLike | null = storageOrNull()): boolean {
+  if (!store || store.getItem(originMigratedKey()) !== null) return false;
+  const before = localNidoSnapshot(store);
+  const held = own !== null && store.getItem(`passkey:${own}:credentialId`) !== null;
+  const accounts = own && held && before.accounts.includes(own) ? [own] : [];
+  const pending = before.pending.filter((p) => p.contractId === own && !accounts.includes(p.contractId));
+  const changed = accounts.length !== before.accounts.length || pending.length !== before.pending.length;
+  if (changed) {
+    store.setItem(accountKey(), JSON.stringify(accounts));
+    store.setItem(pendingKey(), JSON.stringify(pending));
+  }
+  store.setItem(originMigratedKey(), new Date().toISOString());
+  return changed;
+}
+
+/**
  * Multi-label public suffixes (eTLDs) under which every host is a SEPARATE
  * site. The storage bridge shares data within one apex, so the computed apex
  * must never be one of these — otherwise `apexHostForHost("evil.pages.dev")`
@@ -574,7 +636,8 @@ export function signInListRefused(): boolean {
 /**
  * Exchange account lists with the apex through its storage bridge (a hidden
  * iframe of `<apex>/nido-storage-bridge/`): send this origin's snapshot, which
- * the apex merges into its sign-in list, and merge back what it answers. The
+ * the apex merges into its sign-in list, and take what it answers as this
+ * origin's list (adoptApexSnapshot). The
  * iframe stays until the bridge answers or `timeoutMs` passes; on an answer,
  * this origin records what the answer shows the apex holding for its own
  * account. A `separated` answer is neither merged nor recorded. Resolves
@@ -596,7 +659,7 @@ export function syncNidoStorageViaBridge(timeoutMs = BRIDGE_ANSWER_BUDGET_MS): P
     (data) => {
       if (data.type !== NIDO_STORAGE_RESPONSE) return undefined;
       if (data.separated === true) return { answered: true, changed: false, separated: true };
-      const changed = mergeNidoSnapshot(data.snapshot);
+      const changed = adoptApexSnapshot(data.snapshot, own);
       // Record what the answer shows the apex holding, not what this origin
       // sent last: resends share one id, so the answer can be to an earlier
       // send that still carried the account as pending.

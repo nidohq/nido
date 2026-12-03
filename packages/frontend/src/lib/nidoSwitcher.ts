@@ -22,10 +22,12 @@ import { avatarBackground } from "./avatarStyle";
 import { shortAddr } from "./address";
 import { formatXlm } from "./money";
 import { createNido } from "./createNido";
-import { requestBridgeSync } from "./nidoSharedStorage";
+import { migrateOriginList, ownAccount, requestBridgeSync } from "./nidoSharedStorage";
 import { RPC_URL, NETWORK_PASSPHRASE } from "./network";
 import { allowAccountCreation, INVITE_URL } from "./allowAccountCreation";
-import { runAccountMigration } from "./runAccountMigration";
+import { noteOnApex, onApex, removeOnApex, syncApexList } from "./registry/apexRegistry";
+import type { Entry } from "@nidohq/registry/types";
+import { registryError } from "./registry/core";
 import { accountDeployed, verifyNewNidoAccount } from "./newAccount/verifyNewAccount";
 import { dropUnfinishableSetups } from "./pendingCleanup";
 import { existingNidoTarget } from "./existingNido";
@@ -50,6 +52,36 @@ export function nameRegistryId(): Promise<string> {
 const esc = (s: string) =>
   s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 
+// On the apex: the registry's live entries once this page has synced them.
+// Until then, and on every other origin, the menu shows the lists the apex
+// projects from the registry (registry/apexList.ts).
+let apexEntries: Entry[] | null = null;
+const apex = onApex();
+
+function menuLists(): { accounts: string[]; known: string[]; pending: { contractId: string; setupKey?: string }[] } {
+  if (!apex || !apexEntries) {
+    return { accounts: loadAccounts(), known: [], pending: loadUnfinishedAccounts() };
+  }
+  const secrets = new Map(loadUnfinishedAccounts().map((p) => [p.contractId, p.setupKey]));
+  const of = (...states: Entry["state"][]) => apexEntries!.filter((e) => states.includes(e.state));
+  return {
+    accounts: of("owned-here").map((e) => e.key.address),
+    known: of("known").map((e) => e.key.address),
+    pending: of("pending", "unfinished").map((e) => {
+      const setupKey = e.state === "pending" ? secrets.get(e.key.address) : undefined;
+      return setupKey ? { contractId: e.key.address, setupKey } : { contractId: e.key.address };
+    }),
+  };
+}
+
+function removeHtml(row: MyNidoRow): string {
+  if (!apex) return "";
+  const label = esc(row.name ?? shortAddr(row.contractId, 6, 6));
+  const confirm = row.status === "active" ? ` data-confirm="${label}"` : "";
+  return `<button class="mn-remove" type="button" data-remove="${esc(row.contractId)}"${confirm}
+    aria-label="Remove ${label} from this device">×</button>`;
+}
+
 function rowHtml(row: MyNidoRow): string {
   const av = `<span class="mn-av" style="background:${avatarBackground(row.contractId)}"><span class="st"></span></span>`;
   const title = esc(row.name ?? "Your Nido");
@@ -58,14 +90,17 @@ function rowHtml(row: MyNidoRow): string {
     // Without its secret (expired) the setup is no longer in progress, but it
     // can still be finished if the account was created with this passkey.
     const meta = row.resumeKey ? "Finishing setup…" : "Setup not finished";
-    return `<a class="mn-row mn-pending" role="menuitem" href="${href}">${av}
+    return `<div class="mn-item"><a class="mn-row mn-pending" role="menuitem" href="${href}">${av}
       <span class="mn-main"><span class="mn-name">${title}</span><span class="mn-meta">${meta}</span></span>
-      <span class="mn-chev">›</span></a>`;
+      <span class="mn-chev">›</span></a>${removeHtml(row)}</div>`;
   }
-  return `<a class="mn-row" role="menuitem" href="${href}" data-balance-for="${esc(row.contractId)}">${av}
-    <span class="mn-main"><span class="mn-name">${title}</span><span class="mn-meta">${esc(shortAddr(row.contractId, 6, 6))}</span></span>
+  // A known account opens like any other, but this device can't sign for it
+  // yet, so no dApp is offered it.
+  const meta = row.status === "known" ? "Not set up on this device" : esc(shortAddr(row.contractId, 6, 6));
+  return `<div class="mn-item"><a class="mn-row${row.status === "known" ? " mn-known" : ""}" role="menuitem" href="${href}" data-balance-for="${esc(row.contractId)}">${av}
+    <span class="mn-main"><span class="mn-name">${title}</span><span class="mn-meta">${meta}</span></span>
     <span class="mn-bal"><span class="skeleton">&nbsp;</span></span>
-    <span class="mn-chev">›</span></a>`;
+    <span class="mn-chev">›</span></a>${removeHtml(row)}</div>`;
 }
 
 function existingNidoFormHtml(): string {
@@ -119,6 +154,8 @@ function refreshOpenSwitchers() {
 // promoted the same way. One whose secret expired and whose address holds no
 // account can never finish, and is dropped first (pendingCleanup.ts).
 async function verifyPendingAccounts(): Promise<boolean> {
+  // The apex's own pass over its list finishes and drops setups there.
+  if (apex) return false;
   let changed = await dropUnfinishableSetups({
     unfinished: loadUnfinishedAccounts,
     deployed: accountDeployed,
@@ -171,17 +208,29 @@ function queuePendingVerification(force = false) {
 function queueSharedStorageSync() {
   if (sharedStorageSyncStarted) return;
   sharedStorageSyncStarted = true;
+  if (apex) {
+    const sync = (again: boolean) =>
+      syncApexList(again)
+        .then(({ entries }) => {
+          apexEntries = entries;
+          refreshOpenSwitchers();
+        })
+        .catch(() => { });
+    void sync(false);
+    // The storage bridge, in a frame of this origin, adds what an account
+    // origin hands the apex: take it into the registry.
+    window.addEventListener("storage", (e) => {
+      if (e.key === null || e.key.startsWith("nido:")) void sync(true);
+    });
+    return;
+  }
+  if (migrateOriginList(ownAccount(window.location))) refreshOpenSwitchers();
   void requestBridgeSync().then(({ changed }) => {
     if (changed) {
       refreshOpenSwitchers();
       queuePendingVerification(true);
     }
   });
-  void runAccountMigration()
-    .then(({ ran }) => {
-      if (ran) refreshOpenSwitchers();
-    })
-    .catch(() => { });
 }
 
 function attachGlobalListeners() {
@@ -223,9 +272,8 @@ export function mountNidoSwitcher(root: HTMLElement, opts: MountOptions = {}): v
   btn.setAttribute("aria-controls", panel.id);
 
   function render() {
-    const accounts = loadAccounts();
-    const pending = loadUnfinishedAccounts();
-    const model = buildMyNidoModel(accounts, pending, loadAccountName);
+    const lists = menuLists();
+    const model = buildMyNidoModel(lists.accounts, lists.pending, loadAccountName, lists.known);
 
     let content: string;
 
@@ -266,6 +314,7 @@ export function mountNidoSwitcher(root: HTMLElement, opts: MountOptions = {}): v
       </div>`;
     wireCreate();
     wireExistingNidoForm();
+    wireRemove();
     if (model.state !== "empty") {
       loadBalances();
       void resolveNames(model.rows);
@@ -306,7 +355,52 @@ export function mountNidoSwitcher(root: HTMLElement, opts: MountOptions = {}): v
         return;
       }
       err.textContent = "";
-      window.location.href = target;
+      if (!apex) {
+        window.location.href = target;
+        return;
+      }
+      // On the apex the account is listed as known first, and only when an
+      // account is deployed at the address.
+      const address = input.value.trim().toUpperCase();
+      noteOnApex(address)
+        .then((entry) => {
+          if (entry) window.location.href = target;
+          else err.textContent = "We couldn't check that address just now. Try again in a moment.";
+        })
+        .catch((e) => {
+          err.textContent =
+            registryError(e)?.tag === "not-deployed"
+              ? "There's no Nido at that address."
+              : "We couldn't check that address just now. Try again in a moment.";
+        });
+    });
+  }
+
+  function wireRemove() {
+    panel!.querySelectorAll<HTMLButtonElement>("[data-remove]").forEach((button) => {
+      button.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const owned = button.dataset.confirm;
+        if (
+          owned !== undefined &&
+          !window.confirm(
+            `Remove ${owned} from this device? Apps won't be offered it here until you set it up here again.`,
+          )
+        ) {
+          return;
+        }
+        button.disabled = true;
+        void removeOnApex(button.dataset.remove!)
+          .then(() => syncApexList(true))
+          .then(({ entries }) => {
+            apexEntries = entries;
+            refreshOpenSwitchers();
+          })
+          .catch(() => {
+            button.disabled = false;
+          });
+      });
     });
   }
   function wireCreate() {

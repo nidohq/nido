@@ -18,7 +18,11 @@ import {
   issueHandoffNonce,
   signInListRefused,
   takeSignInListReturn,
+  adoptApexSnapshot,
+  migrateOriginList,
 } from "./nidoSharedStorage.js";
+import { reconcileApexList } from "./registry/apexList";
+import { testRegistry } from "../test/registryCore";
 
 const A = StrKey.encodeContract(Buffer.alloc(32, 1));
 const B = StrKey.encodeContract(Buffer.alloc(32, 2));
@@ -614,5 +618,75 @@ describe("the ownership probe (apex asks an account origin)", () => {
     expect(answerBridgePageMessage(fromAccount, "nido.fyi")).toBeNull();
     const fromApex = { origin: "https://nido.fyi", data: { type: NIDO_STORAGE_REQUEST, id: "r1", snapshot: null }, fromParent: true };
     expect(answerBridgePageMessage(fromApex, `${b}.nido.fyi`)).toBeNull();
+  });
+});
+
+describe("the apex's answer is the list (registry projection)", () => {
+  const C = StrKey.encodeContract(Buffer.alloc(32, 3));
+
+  it("an account origin takes the apex's accounts as its own list, keeping only its own entry", () => {
+    const store = new MemoryStorage({
+      "nido:testnet:accounts": JSON.stringify([A, C]),
+      "nido:testnet:pending": JSON.stringify([{ contractId: B, setupKey: "secret-b" }]),
+    });
+    // On A's origin: the apex lists B; C was only ever opened here.
+    expect(adoptApexSnapshot({ accounts: [B], pending: [], names: {} }, A, store)).toBe(true);
+    expect(JSON.parse(store.getItem("nido:testnet:accounts")!)).toEqual([B, A]);
+    expect(JSON.parse(store.getItem("nido:testnet:pending")!)).toEqual([]);
+  });
+
+  it("an account origin keeps its own setup's entry over the apex's copy", () => {
+    const store = new MemoryStorage({ "nido:testnet:pending": JSON.stringify([{ contractId: A }]) });
+    adoptApexSnapshot({ accounts: [], pending: [{ contractId: A, setupKey: "apex-copy" }], names: {} }, A, store);
+    expect(JSON.parse(store.getItem("nido:testnet:pending")!)).toEqual([{ contractId: A }]);
+  });
+
+  it("migrates an origin's own list once: its own account only while it holds the passkey", () => {
+    const held = new MemoryStorage({
+      "nido:testnet:accounts": JSON.stringify([A, B, C]),
+      [`passkey:${A}:credentialId`]: "cred",
+    });
+    expect(migrateOriginList(A, held)).toBe(true);
+    expect(JSON.parse(held.getItem("nido:testnet:accounts")!)).toEqual([A]);
+    expect(held.getItem(`passkey:${A}:credentialId`)).toBe("cred");
+    // Once only.
+    held.setItem("nido:testnet:accounts", JSON.stringify([A, B]));
+    expect(migrateOriginList(A, held)).toBe(false);
+    expect(JSON.parse(held.getItem("nido:testnet:accounts")!)).toEqual([A, B]);
+
+    // A page opened, never set up here (#384): nothing of it stays.
+    const visited = new MemoryStorage({ "nido:testnet:accounts": JSON.stringify([A]) });
+    migrateOriginList(A, visited);
+    expect(JSON.parse(visited.getItem("nido:testnet:accounts")!)).toEqual([]);
+  });
+
+  it("an account origin that reports itself with no reservation on the apex is never listed there", async () => {
+    const apex = new MemoryStorage({ [FIRST_PARTY_KEY]: "1" });
+    const commands = await testRegistry("testnet", apex);
+    const answer = answerBridgeRequest(
+      {
+        origin: `https://${a}.nido.fyi`,
+        fromParent: true,
+        data: { type: NIDO_STORAGE_REQUEST, id: "1", snapshot: { accounts: [A], pending: [], names: {} } },
+      },
+      "nido.fyi",
+      apex,
+    );
+    // The bridge's contract is unchanged: it takes the origin's own report.
+    expect(answer?.snapshot.accounts).toEqual([A]);
+
+    await reconcileApexList({
+      network: "testnet",
+      commands,
+      store: apex,
+      unfinished: () => [],
+      readLedger: async () => {
+        throw new Error("no ledger read is needed");
+      },
+      instanceKey: () => new Uint8Array(),
+      migrated: true,
+    });
+    expect(commands.list(undefined)).toEqual([]);
+    expect(JSON.parse(apex.getItem("nido:testnet:accounts")!)).toEqual([]);
   });
 });

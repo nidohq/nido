@@ -99,6 +99,12 @@ const { placement = "down", primary = false } = Astro.props;
   .mn-bal .skeleton { display: inline-block; width: 46px; height: 14px; vertical-align: middle; }
   .mn-chev { color: #c9b9a8; flex: 0 0 auto; }
   .mn-pending .mn-meta { color: var(--acc-ink); }
+  /* A row and, on the apex, its Remove button. */
+  .mn-item { display: flex; align-items: center; }
+  .mn-item .mn-row { flex: 1; min-width: 0; }
+  .mn-known .mn-av .st { background: var(--mut); }
+  .mn-remove { flex: 0 0 auto; width: 28px; height: 28px; margin-left: 2px; border: none; border-radius: 9px; background: none; color: var(--mut); font-size: 17px; line-height: 1; cursor: pointer; }
+  .mn-remove:hover, .mn-remove:focus-visible { background: var(--paper-3); color: var(--ink); }
 
   .mn-div { height: 1px; background: var(--line-soft); margin: 5px 12px; }
   .mn-foot { display: flex; align-items: center; gap: 9px; padding: 11px 12px; cursor: pointer; color: var(--acc-ink); font-weight: 800; font-size: 12.5px; background: none; border: none; width: 100%; text-align: left; font-family: var(--body); }
@@ -122,14 +128,14 @@ const { placement = "down", primary = false } = Astro.props;
   @media (prefers-reduced-motion: no-preference) {
     .mynido-open .mynido-panel { animation: mn-open .42s cubic-bezier(.2,.9,.25,1.12); }
     .mynido-open .mn-head,
-    .mynido-open .mn-row,
+    .mynido-open .mn-item,
     .mynido-open .mn-create,
     .mynido-open .mn-foot { animation: mn-rise .46s cubic-bezier(.2,.8,.25,1) both; }
     .mynido-open .mn-head { animation-delay: .06s; }
-    .mynido-open .mn-row:nth-of-type(1) { animation-delay: .13s; }
-    .mynido-open .mn-row:nth-of-type(2) { animation-delay: .20s; }
-    .mynido-open .mn-row:nth-of-type(3) { animation-delay: .27s; }
-    .mynido-open .mn-row:nth-of-type(n+4) { animation-delay: .30s; }
+    .mynido-open .mn-item:nth-of-type(1) { animation-delay: .13s; }
+    .mynido-open .mn-item:nth-of-type(2) { animation-delay: .20s; }
+    .mynido-open .mn-item:nth-of-type(3) { animation-delay: .27s; }
+    .mynido-open .mn-item:nth-of-type(n+4) { animation-delay: .30s; }
     .mynido-open .mn-foot { animation-delay: .35s; }
     .mn-av .st { animation: mn-pulse 2.4s ease-in-out infinite; }
   }
