@@ -541,11 +541,11 @@ export function validateAdminKeyDraft(draft: AdminKeyDraft, base: PolicyDoc, lim
 function adminDraftToDecl(draft: AdminKeyDraft, id: string): WireSigner {
   return draft.signer.kind === 'delegated'
     ? { id, address: draft.signer.address.trim() }
-    : {
+    : perch.withVerifierName({
         id,
         verifier: draft.signer.verifier.trim(),
         key: draft.signer.publicKeyHex.trim().toLowerCase(),
-      };
+      });
 }
 
 /**

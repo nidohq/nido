@@ -47,6 +47,11 @@ const testnet = {
     manifest.verifiers?.contracts?.['perch-webauthn-verifier']?.address,
     CONTRACT,
   ),
+  webauthnVerifierName: field(
+    'verifiers.contracts.perch-webauthn-verifier.name',
+    manifest.verifiers?.contracts?.['perch-webauthn-verifier']?.name,
+    /^perch-webauthn-verifier@(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})$/,
+  ),
   statelessRegistry: registry,
   docCompiler: contract('perch-doc-compiler', 'address'),
   interpreter: contract('perch-interpreter', 'address'),
