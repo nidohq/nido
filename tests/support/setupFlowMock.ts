@@ -36,7 +36,7 @@ export const reads = JSON.parse(
 };
 const deployment = JSON.parse(
   readFileSync(join(process.cwd(), 'tests/support/perch-fixture-deployment.mainnet.json'), 'utf8'),
-) as { factory: string };
+) as { factory: string; webauthnVerifier: string };
 
 /** The address every setup in these tests reserves and creates. */
 export const ACCOUNT = reads.created.account;
@@ -52,6 +52,10 @@ export interface SetupChainOptions {
   deployed?: string[];
   /** Hold the first `getLedgerEntries` answer this long. */
   firstChainReadDelayMs?: number;
+  /** The admin passkey (65-byte SEC1 key) of a deployed account that no
+   *  setup in the test created: its `configuration()` and its rule 0 and
+   *  signer ledger entries name this key. */
+  adminKeys?: Record<string, Buffer>;
 }
 
 export interface SetupChain {
@@ -61,6 +65,8 @@ export interface SetupChain {
   bridgeDown: boolean;
   /** How many times the apex's sign-in list hand-off page was opened. */
   handoffLoads: number;
+  /** Every RPC method called, in order. */
+  rpcMethods: string[];
 }
 
 function invocation(txXdr: string) {
@@ -93,6 +99,45 @@ function classicAccountEntry(g: string) {
   ).toXDR('base64');
 }
 
+const sym = (s: string) => xdr.ScVal.scvSymbol(s);
+const struct = (fields: [string, xdr.ScVal][]) =>
+  xdr.ScVal.scvMap(fields.map(([k, v]) => new xdr.ScMapEntry({ key: sym(k), val: v })));
+
+/** The account's rule 0 and its one signer entry, as stellar-accounts stores
+ *  them (`ContextRuleData(0)`, `SignerData(0)`), for `key` under the
+ *  deployment's WebAuthn verifier; null for any other storage key. */
+function ruleStorage(account: string, storageKey: xdr.ScVal, key: Buffer): string | null {
+  if (storageKey.switch() !== xdr.ScValType.scvVec()) return null;
+  const [variant, id] = storageKey.vec() ?? [];
+  if (variant?.switch() !== xdr.ScValType.scvSymbol() || id?.switch() !== xdr.ScValType.scvU32() || id.u32() !== 0) return null;
+  let val: xdr.ScVal;
+  if (variant.sym().toString() === 'ContextRuleData') {
+    val = struct([
+      ['context_type', xdr.ScVal.scvVec([sym('CallContract'), Address.fromString(account).toScVal()])],
+      ['name', xdr.ScVal.scvString('admin')],
+      ['policy_ids', xdr.ScVal.scvVec([])],
+      ['signer_ids', xdr.ScVal.scvVec([xdr.ScVal.scvU32(0)])],
+      ['valid_until', xdr.ScVal.scvVoid()],
+    ]);
+  } else if (variant.sym().toString() === 'SignerData') {
+    val = struct([
+      ['count', xdr.ScVal.scvU32(1)],
+      ['signer', xdr.ScVal.scvVec([sym('External'), Address.fromString(deployment.webauthnVerifier).toScVal(), xdr.ScVal.scvBytes(key)])],
+    ]);
+  } else {
+    return null;
+  }
+  return xdr.LedgerEntryData.contractData(
+    new xdr.ContractDataEntry({
+      ext: new xdr.ExtensionPoint(0),
+      contract: Address.fromString(account).toScAddress(),
+      key: storageKey,
+      durability: xdr.ContractDataDurability.persistent(),
+      val,
+    }),
+  ).toXDR('base64');
+}
+
 /** The recorded configuration, with its admin passkey replaced by `key`. */
 function configurationFor(key: Buffer): string {
   const config = Buffer.from(reads.created.configuration, 'base64');
@@ -109,10 +154,10 @@ function configurationFor(key: Buffer): string {
  * successful setup would see them.
  */
 export async function mockSetupChain(context: BrowserContext, opts: SetupChainOptions = {}): Promise<SetupChain> {
-  const state: SetupChain = { bridgeLoads: 0, bridgeDown: false, handoffLoads: 0 };
+  const state: SetupChain = { bridgeLoads: 0, bridgeDown: false, handoffLoads: 0, rpcMethods: [] };
   const deployed = new Set(opts.deployed ?? []);
   let firstChainReadDelayMs = opts.firstChainReadDelayMs ?? 0;
-  const adminKeys = new Map<string, Buffer>();
+  const adminKeys = new Map<string, Buffer>(Object.entries(opts.adminKeys ?? {}));
   const ledger = 1_000;
 
   await serveProduction(context, APEX, [], DIST_MAINNET);
@@ -154,6 +199,7 @@ export async function mockSetupChain(context: BrowserContext, opts: SetupChainOp
     const reply = (result: unknown) => route.fulfill({ json: { jsonrpc: '2.0', id: body.id, result } });
     const fail = (message: string) =>
       route.fulfill({ json: { jsonrpc: '2.0', id: body.id, error: { code: -32600, message } } });
+    state.rpcMethods.push(body.method);
 
     if (body.method === 'getLatestLedger') return reply({ id: 'mock', protocolVersion: 23, sequence: ledger });
     if (body.method === 'getLedgerEntries') {
@@ -170,7 +216,14 @@ export async function mockSetupChain(context: BrowserContext, opts: SetupChainOp
         }
         if (k.switch() === xdr.LedgerEntryType.contractData()) {
           const contract = Address.fromScAddress(k.contractData().contract()).toString();
-          if (deployed.has(contract)) return [{ key, xdr: reads.created.instance, lastModifiedLedgerSeq: 1 }];
+          if (!deployed.has(contract)) return [];
+          const storageKey = k.contractData().key();
+          if (storageKey.switch() === xdr.ScValType.scvLedgerKeyContractInstance()) {
+            return [{ key, xdr: reads.created.instance, lastModifiedLedgerSeq: 1 }];
+          }
+          const admin = adminKeys.get(contract);
+          const stored = admin && ruleStorage(contract, storageKey, admin);
+          return stored ? [{ key, xdr: stored, lastModifiedLedgerSeq: 1, liveUntilLedgerSeq: ledger + 100_000 }] : [];
         }
         return [];
       });
