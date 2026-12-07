@@ -315,12 +315,13 @@ impl Doc {
     #[must_use]
     pub fn json(&self, w: &World) -> String {
         let verifier = strkey(&w.verifier);
+        let verifier_name = crate::webauthn_verifier_name();
         let signers: std::vec::Vec<String> = self
             .signers
             .iter()
             .map(|(id, pk)| {
                 format!(
-                    r#"{{"id":"{id}","verifier":"{verifier}","key":"{}"}}"#,
+                    r#"{{"id":"{id}","verifier":"{verifier}","verifier-name":"{verifier_name}","key":"{}"}}"#,
                     hex::encode(pk)
                 )
             })
@@ -482,8 +483,7 @@ pub fn world() -> World {
     );
 
     let admin = contract_at(&env, "deployer");
-    let verifier = contract_at(&env, "webauthn-verifier");
-    env.register_at(&verifier, PERCH_WEBAUTHN_VERIFIER_WASM, ());
+    let verifier = crate::deploy_webauthn_verifier(&env);
     let controller = contract_at(&env, "recovery-controller");
     env.register_at(&controller, PERCH_RECOVERY_WASM, ());
     let pool = contract_at(&env, "zk-pool");

@@ -9,15 +9,18 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { Networks, StrKey, hash } from '@stellar/stellar-sdk';
+import { Networks } from '@stellar/stellar-sdk';
 import { parsePolicyDocJson } from '@nidohq/passkey-sdk';
 import { adminBaseline } from './docDraft.js';
 import { buildSessionGrantOperation, parseDocDelegateParams, sessionSignerDraft } from './docRequest.js';
 import { PERIOD_LEDGERS } from '../spendingLimitParams.js';
 
 const FIXTURE = fileURLToPath(new URL('./testdata/app-grant-doc.json', import.meta.url));
-// `contract_at(env, "webauthn-verifier")` in crates/integration-tests.
-const VERIFIER = StrKey.encodeContract(hash(Buffer.from('nido-it/webauthn-verifier')));
+// The integration world's verifier: `deploy_webauthn_verifier` in
+// crates/integration-tests deploys Perch's WebAuthn verifier wasm through
+// perch/verifiers' registry (perch-testkit), so it lands at the address that
+// registry deploys it to. It moves only when that wasm does.
+const VERIFIER = 'CB5OHHMFCANLWLHXROFNUA2EBOBR6VCBIIT7YNQD6DM4TFVGBGEFFHTS';
 const APP_KEY = '04' + 'cd'.repeat(64);
 
 describe('a passkey request compiles (testdata/app-grant-doc.json)', () => {
