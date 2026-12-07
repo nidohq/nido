@@ -18,10 +18,6 @@ use stellar_accounts::smart_account::{do_check_auth, ContextRule, ContextRuleTyp
 
 const XLM: i128 = 10_000_000; // stroops
 
-/// This rule's id: `deploy_smart_account` creates the passkey Default rule at id
-/// 0, so the session-key rule installed second lands at id 1.
-const SESSION_RULE_ID: u32 = 1;
-
 #[allow(dead_code)]
 #[soroban_sdk::contractclient(name = "SpendingLimitPolicyClient")]
 trait SpendingLimitPolicyInterface {
@@ -60,7 +56,8 @@ fn transfer_context(
 ///
 /// Starts the ledger at sequence 1000 so the rolling window cutoff
 /// (`current - period`, saturating) never coincides with the entries'
-/// own ledger sequence.
+/// own ledger sequence. Returns the session rule's id as the account
+/// assigned it, rather than assuming where Perch's numbering puts it.
 fn setup(
     env: &Env,
     limit: i128,
@@ -72,6 +69,7 @@ fn setup(
     Address, // spending-limit policy
     SigningKey,
     Signer,
+    u32, // session rule id
 ) {
     env.mock_all_auths();
     env.ledger().set_sequence_number(1000);
@@ -83,7 +81,7 @@ fn setup(
 
     // DOC-ONLY: staged via the library backdoor (no add_context_rule
     // outside the recovery-completion window).
-    let _ = install_rule_direct(
+    let rule = install_rule_direct(
         env,
         &account_addr,
         &ContextRuleType::CallContract(sac.clone()),
@@ -92,7 +90,7 @@ fn setup(
         &vec![env, signer.clone()],
         &spending_limit_install_map(env, &policy_addr, limit, period_ledgers),
     );
-    (client, account_addr, sac, policy_addr, key, signer)
+    (client, account_addr, sac, policy_addr, key, signer, rule.id)
 }
 
 /// Assert a caught `do_check_auth` panic carries a specific contract error
@@ -150,11 +148,11 @@ fn approve_context(
 #[test]
 fn within_limit_transfer_authorizes() {
     let env = Env::default();
-    let (_client, account_addr, sac, _policy, key, signer) = setup(&env, 5 * XLM, 17280);
+    let (_client, account_addr, sac, _policy, key, signer, rule_id) = setup(&env, 5 * XLM, 17280);
     let to = Address::generate(&env);
 
     let hash = env.crypto().sha256(&Bytes::from_array(&env, &[0x51; 32]));
-    let signatures = one_sig(&env, &signer, &key, &hash, SESSION_RULE_ID);
+    let signatures = one_sig(&env, &signer, &key, &hash, rule_id);
     env.as_contract(&account_addr, || {
         do_check_auth(
             &env,
@@ -169,11 +167,11 @@ fn within_limit_transfer_authorizes() {
 #[test]
 fn over_limit_rejected() {
     let env = Env::default();
-    let (_client, account_addr, sac, _policy, key, signer) = setup(&env, 5 * XLM, 17280);
+    let (_client, account_addr, sac, _policy, key, signer, rule_id) = setup(&env, 5 * XLM, 17280);
     let to = Address::generate(&env);
 
     let hash = env.crypto().sha256(&Bytes::from_array(&env, &[0x52; 32]));
-    let signatures = one_sig(&env, &signer, &key, &hash, SESSION_RULE_ID);
+    let signatures = one_sig(&env, &signer, &key, &hash, rule_id);
 
     // 4 XLM is within the 5 XLM limit.
     env.as_contract(&account_addr, || {
@@ -211,11 +209,11 @@ fn over_limit_rejected() {
 fn window_roll_allows_again() {
     let env = Env::default();
     // 5 XLM per 100 ledgers.
-    let (_client, account_addr, sac, _policy, key, signer) = setup(&env, 5 * XLM, 100);
+    let (_client, account_addr, sac, _policy, key, signer, rule_id) = setup(&env, 5 * XLM, 100);
     let to = Address::generate(&env);
 
     let hash = env.crypto().sha256(&Bytes::from_array(&env, &[0x53; 32]));
-    let signatures = one_sig(&env, &signer, &key, &hash, SESSION_RULE_ID);
+    let signatures = one_sig(&env, &signer, &key, &hash, rule_id);
 
     // Exhaust the whole limit at ledger 1000.
     env.as_contract(&account_addr, || {
@@ -253,11 +251,12 @@ fn window_roll_allows_again() {
 #[test]
 fn raised_limit_mid_window_keeps_spent_total() {
     let env = Env::default();
-    let (client, account_addr, sac, policy_addr, key, signer) = setup(&env, 5 * XLM, 17280);
+    let (client, account_addr, sac, policy_addr, key, signer, rule_id) =
+        setup(&env, 5 * XLM, 17280);
     let to = Address::generate(&env);
 
     let hash = env.crypto().sha256(&Bytes::from_array(&env, &[0x54; 32]));
-    let signatures = one_sig(&env, &signer, &key, &hash, SESSION_RULE_ID);
+    let signatures = one_sig(&env, &signer, &key, &hash, rule_id);
 
     // Spend 4 of the 5 XLM limit.
     env.as_contract(&account_addr, || {
@@ -276,7 +275,7 @@ fn raised_limit_mid_window_keeps_spent_total() {
     // Raise the limit to 10 XLM mid-window through the wrapper's entry point.
     // The lib's `smart_account.require_auth()` is satisfied by mock_all_auths.
     let rule: ContextRule =
-        nido_integration_tests::same_xdr(&env, &client.get_context_rule(&1));
+        nido_integration_tests::same_xdr(&env, &client.get_context_rule(&rule_id));
     SpendingLimitPolicyClient::new(&env, &policy_addr).set_spending_limit(
         &(10 * XLM),
         &rule,
@@ -328,11 +327,11 @@ fn raised_limit_mid_window_keeps_spent_total() {
 #[test]
 fn non_transfer_context_is_refused() {
     let env = Env::default();
-    let (_client, account_addr, sac, _policy, key, signer) = setup(&env, 5 * XLM, 17280);
+    let (_client, account_addr, sac, _policy, key, signer, rule_id) = setup(&env, 5 * XLM, 17280);
     let spender = Address::generate(&env);
 
     let hash = env.crypto().sha256(&Bytes::from_array(&env, &[0x55; 32]));
-    let signatures = one_sig(&env, &signer, &key, &hash, SESSION_RULE_ID);
+    let signatures = one_sig(&env, &signer, &key, &hash, rule_id);
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         env.as_contract(&account_addr, || {
