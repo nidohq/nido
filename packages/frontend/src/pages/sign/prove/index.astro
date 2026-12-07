@@ -1,0 +1,175 @@
+---
+// The account's own sign page for an ownership proof
+// (lib/signing/proveOwnership.ts): the apex asks, with a challenge's nonce
+// and expiry, for this account's passkey to show this browser holds it. The
+// page builds what is signed itself, and returns only to this account's own
+// apex (/prove/). No dApp request reaches this page's ceremony: a dApp's
+// requests go to /sign/, which refuses this shape and this domain.
+import NidoLayout from "../../../layouts/NidoLayout.astro";
+import Logo from "../../../components/Logo.astro";
+import Icon from "../../../components/Icon.astro";
+import PasskeySheet from "../../../components/PasskeySheet.astro";
+---
+
+<NidoLayout title="Add this Nido" shell="focused">
+  <div class="topbar">
+    <Logo mark size={20} />
+  </div>
+
+  <div class="col-scroll">
+    <div class="pad screen-in">
+      <div class="eyebrow">
+        <span class="chip acc"><Icon name="shieldcheck" size={14} stroke={2} /> This device</span>
+      </div>
+
+      <h1 class="disp head">Add this Nido here</h1>
+      <p class="lead mut">
+        Confirm with this Nido's passkey to add it to the Nido list on this device.
+        Apps you connect to can then offer it.
+      </p>
+
+      <div class="card identity">
+        <div class="id-label mut">Nido</div>
+        <code class="id-addr mono" id="prove-account"></code>
+      </div>
+
+      <p class="mut note">
+        Nothing is sent to the network and nothing is paid. Your passkey signs a
+        one-time request that only this device's Nido list accepts, and only for
+        the next few minutes.
+      </p>
+
+      <div id="error-box" role="alert" class="alert danger" style="display:none"></div>
+      <p id="status" role="status" aria-live="polite" class="status mut"></p>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="btn-row">
+      <button id="cancel" type="button" class="btn ghost">Cancel</button>
+      <button id="approve" type="button" class="btn acc">
+        <Icon name="faceid" size={18} stroke={2} color="#fff" /> Confirm
+      </button>
+    </div>
+  </div>
+
+  <PasskeySheet />
+</NidoLayout>
+
+<style>
+  .topbar { justify-content: space-between; }
+  .eyebrow { margin: 4px 0 14px; }
+  .head { font-weight: 800; font-size: 30px; margin: 0 0 8px; }
+  .lead { font-size: 14.5px; line-height: 1.55; margin: 0 0 20px; }
+  .identity { display: flex; flex-direction: column; gap: 6px; padding: 15px 16px; margin-bottom: 14px; }
+  .id-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+  .id-addr { font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+  .note { font-size: 12.5px; line-height: 1.5; margin: 0 0 14px; }
+  .status { font-size: 13px; margin: 4px 0 0; min-height: 18px; }
+  .footer {
+    padding: 14px 22px calc(18px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line); background: var(--paper-2);
+  }
+</style>
+
+<script>
+  import {
+    accountUrl,
+    contractIdFromHostname,
+    hex2buf,
+    isContractId,
+    loadCredential,
+    saveCredential,
+    stripSubdomain,
+  } from "@nidohq/passkey-sdk";
+  import { NETWORK_PASSPHRASE, latestLedgerSequence } from "../../../lib/network.js";
+  import { readAccountConfiguration } from "../../../lib/policyChainFetch.js";
+  import { perchDeployment } from "../../../lib/recovery/deployment.js";
+  import { withPasskeySheet } from "../../../lib/passkeySheet";
+  import { checkPasskeySupport } from "../../../lib/passkeySupport.js";
+  import { runIdentifiedAssertionCeremony } from "../../../lib/walletSign.js";
+  import { parseProveSignQuery, PROVE_APEX_PATH, proofReturnFragment } from "../../../lib/registry/ownershipProof";
+  import { firstRuleSigners, proveExpiryProblem, signOwnershipProof } from "../../../lib/signing/proveOwnership";
+  import { detectPasskeyLabel } from "../../../lib/passkeyLabel";
+
+  const $err = document.getElementById("error-box")!;
+  const $status = document.getElementById("status")!;
+  const approve = document.getElementById("approve") as HTMLButtonElement;
+  const cancel = document.getElementById("cancel") as HTMLButtonElement;
+  const passkey = detectPasskeyLabel();
+
+  const account = contractIdFromHostname(window.location.hostname);
+  const req = parseProveSignQuery(window.location.search);
+  const apex = `${window.location.protocol}//${stripSubdomain(window.location.host)}`;
+
+  function refuse(message: string) {
+    $err.textContent = message;
+    $err.style.display = "block";
+    approve.disabled = true;
+  }
+
+  document.getElementById("prove-account")!.textContent = account ?? "(missing)";
+
+  cancel.addEventListener("click", () => {
+    window.location.href = account && isContractId(account)
+      ? `${window.location.protocol}${accountUrl(window.location.host, account, "/account/")}`
+      : `${apex}/`;
+  });
+
+  if (!account || !isContractId(account)) {
+    refuse("This page must be opened on a Nido's own address.");
+  } else if (!req) {
+    refuse("This request is missing what to sign. Start again from the Nido home page.");
+  } else {
+    const support = checkPasskeySupport();
+    if (!support.ok) refuse(support.message ?? "This browser can't use passkeys.");
+    void latestLedgerSequence()
+      .then((latest) => {
+        const problem = proveExpiryProblem(req.expirationLedger, latest);
+        if (problem) refuse(problem);
+      })
+      .catch(() => {});
+
+    approve.addEventListener("click", async () => {
+      approve.disabled = true;
+      $err.style.display = "none";
+      $status.textContent = `Confirming with ${passkey.label}…`;
+      try {
+        const result = await withPasskeySheet(
+          () =>
+            signOwnershipProof(
+              {
+                account,
+                networkPassphrase: NETWORK_PASSPHRASE,
+                page: { rpId: window.location.hostname, origin: window.location.origin },
+                latestLedger: () => latestLedgerSequence(),
+                ruleSigners: async (a) =>
+                  firstRuleSigners((await readAccountConfiguration(a)).rules, perchDeployment()?.webauthnVerifier),
+                stored: () => {
+                  const cred = loadCredential(account);
+                  return cred && { credentialId: cred.credentialId, publicKey: new Uint8Array(hex2buf(cred.publicKey)) };
+                },
+                getAssertion: (challenge, credentialId) => runIdentifiedAssertionCeremony(challenge, credentialId),
+                save: saveCredential,
+              },
+              req,
+            ),
+          { title: "Add this Nido here", sub: `Confirm with ${passkey.label}.` },
+        );
+        if (!result.ok) {
+          $status.textContent = "";
+          refuse(result.message);
+          return;
+        }
+        $status.textContent = "Done. Returning…";
+        window.location.assign(`${apex}${PROVE_APEX_PATH}${proofReturnFragment(req.nonceHex, result.entryXdr)}`);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        $status.textContent = "";
+        $err.textContent = msg === "Passkey signing was cancelled." ? "No passkey was picked." : `Failed: ${msg}`;
+        $err.style.display = "block";
+        approve.disabled = false;
+      }
+    });
+  }
+</script>
