@@ -21,10 +21,9 @@ soroban-sdk = "29.0.1"
 # admin-sep: SEP admin/upgrade contract traits (`Administratable` + `Upgradable`,
 # `#[contracttrait]` default methods). Used by the policy, verifier,
 # name-registry and factory contracts. Published by theahaco
-# (https://github.com/theahaco/admin-sep); Apache-2.0. Pinned to the
-# soroban-sdk 29 move (theahaco/admin-sep#22, bitswell-hq fork) until it is
-# released; crates.io's latest, 0.28.1, targets soroban-sdk 28.
-admin-sep = { git = "https://github.com/bitswell-hq/theahaco__admin-sep", rev = "7ef83abd064899e0e4b2636bd3961dd7b6dde5b3" }
+# (https://github.com/theahaco/admin-sep); Apache-2.0. 0.28.2 is the
+# soroban-sdk 29 release (theahaco/admin-sep#22).
+admin-sep = "0.28.2"
 # Perch's pinned OZ fork, the same rev vendor/perch/Cargo.toml pins:
 # theahaco/stellar-contracts-OZ PR #5 (head 3372676), stacked on PR #4 and the
 # CAP-0071 delegated-auth patch (PR #3, on upstream fbfde38). PR #4 adds the
@@ -37,9 +36,9 @@ admin-sep = { git = "https://github.com/bitswell-hq/theahaco__admin-sep", rev = 
 # bitswell-hq/theahaco__stellar-contracts-OZ, a fork of that fork with the
 # soroban-sdk 29 move; it must stay the rev Perch's Cargo.toml pins.
 stellar-accounts = { version = "0.7.1", git = "https://github.com/bitswell-hq/theahaco__stellar-contracts-OZ.git", rev = "42089fc90684fdab33a85eac3e8311259b69a61b", package = "stellar-accounts" }
-# soroban-sdk-tools 0.1.4 targets soroban-sdk 29; the rev Perch pins until
-# https://github.com/BlaineHeffron/soroban-sdk-tools/pull/44 is released.
-soroban-sdk-tools = { version = "0.1.4", git = "https://github.com/bitswell-hq/BlaineHeffron__soroban-sdk-tools", rev = "87748d5fc133c47515094abb9144722aaa92a292" }
+# soroban-sdk-tools 0.1.5 is the soroban-sdk 29 release
+# (https://github.com/BlaineHeffron/soroban-sdk-tools/pull/44).
+soroban-sdk-tools = "0.1.5"
 
 # The Perch stack (stellar-registry/perch epic #99), as git dependencies on
 # Perch's main. Perch publishes no crates yet; versions replace the rev once it

@@ -4,8 +4,9 @@ version = 4
 
 [[package]]
 name = "admin-sep"
-version = "0.28.1"
-source = "git+https://github.com/bitswell-hq/theahaco__admin-sep?rev=7ef83abd064899e0e4b2636bd3961dd7b6dde5b3#7ef83abd064899e0e4b2636bd3961dd7b6dde5b3"
+version = "0.28.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36b88b36fa938775bc6397d989d7c0fc8ffa0502734ea0d28e45cae0050c750f"
 dependencies = [
  "soroban-sdk",
 ]
@@ -1042,7 +1043,7 @@ dependencies = [
  "perch-testkit",
  "serde_json",
  "soroban-sdk",
- "soroban-sdk-tools",
+ "soroban-sdk-tools 0.1.5",
  "stellar-accounts",
 ]
 
@@ -1070,7 +1071,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "soroban-sdk",
- "soroban-sdk-tools",
+ "soroban-sdk-tools 0.1.5",
  "stellar-accounts",
 ]
 
@@ -1089,7 +1090,7 @@ version = "0.1.0"
 dependencies = [
  "admin-sep",
  "soroban-sdk",
- "soroban-sdk-tools",
+ "soroban-sdk-tools 0.1.5",
 ]
 
 [[package]]
@@ -1114,7 +1115,7 @@ name = "nido-status-message"
 version = "0.1.0"
 dependencies = [
  "soroban-sdk",
- "soroban-sdk-tools",
+ "soroban-sdk-tools 0.1.5",
  "stellar-accounts",
 ]
 
@@ -1235,7 +1236,7 @@ dependencies = [
  "perch-registry-resolve",
  "perch-rule-eval",
  "soroban-sdk",
- "soroban-sdk-tools",
+ "soroban-sdk-tools 0.1.4",
 ]
 
 [[package]]
@@ -1284,7 +1285,7 @@ dependencies = [
  "perch-doc-compiler",
  "perch-recovery-interface",
  "soroban-sdk",
- "soroban-sdk-tools",
+ "soroban-sdk-tools 0.1.4",
 ]
 
 [[package]]
@@ -1293,7 +1294,7 @@ version = "0.1.0"
 source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
 dependencies = [
  "soroban-sdk",
- "soroban-sdk-tools",
+ "soroban-sdk-tools 0.1.4",
 ]
 
 [[package]]
@@ -1342,7 +1343,7 @@ dependencies = [
  "perch-rule-eval",
  "rule-eval",
  "soroban-sdk",
- "soroban-sdk-tools",
+ "soroban-sdk-tools 0.1.4",
 ]
 
 [[package]]
@@ -1388,7 +1389,7 @@ source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25a
 dependencies = [
  "perch-zk-primitives",
  "soroban-sdk",
- "soroban-sdk-tools",
+ "soroban-sdk-tools 0.1.4",
 ]
 
 [[package]]
@@ -1967,13 +1968,40 @@ version = "0.1.4"
 source = "git+https://github.com/bitswell-hq/BlaineHeffron__soroban-sdk-tools?rev=87748d5fc133c47515094abb9144722aaa92a292#87748d5fc133c47515094abb9144722aaa92a292"
 dependencies = [
  "soroban-sdk",
- "soroban-sdk-tools-macro",
+ "soroban-sdk-tools-macro 0.1.4",
+]
+
+[[package]]
+name = "soroban-sdk-tools"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a318fecd849f3183bc1ec486d07609e3e5682bbbd35c2b3e56f95228b7a993c"
+dependencies = [
+ "soroban-sdk",
+ "soroban-sdk-tools-macro 0.1.5",
 ]
 
 [[package]]
 name = "soroban-sdk-tools-macro"
 version = "0.1.4"
 source = "git+https://github.com/bitswell-hq/BlaineHeffron__soroban-sdk-tools?rev=87748d5fc133c47515094abb9144722aaa92a292#87748d5fc133c47515094abb9144722aaa92a292"
+dependencies = [
+ "darling 0.23.0",
+ "heck",
+ "proc-macro2",
+ "quote",
+ "sha2",
+ "soroban-spec 28.0.0",
+ "soroban-spec-rust 28.0.0",
+ "stellar-xdr",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "soroban-sdk-tools-macro"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "844dd8d87b712d024c1927771c8668115796a1a8ab54082fa6fb57429db20b53"
 dependencies = [
  "darling 0.23.0",
  "heck",
