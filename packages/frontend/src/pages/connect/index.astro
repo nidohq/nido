@@ -34,6 +34,7 @@ import Toast from '../../components/Toast.astro';
         <p id="accounts-checking" class="note mut">Checking the accounts on this device…</p>
         <div id="accounts-list" class="picker"></div>
         <div id="unfinished-list" class="picker unfinished"></div>
+        <div id="known-list" class="picker unfinished"></div>
         <p id="accounts-unchecked" class="note mut hidden"></p>
         <div id="no-accounts" class="empty hidden">
           <Icon name="wallet" size={26} stroke={1.7} color="var(--mut)" />
@@ -117,7 +118,7 @@ import Toast from '../../components/Toast.astro';
   import { avatarBackground } from '../../lib/avatarStyle';
   import { nidoRowHref } from '../../lib/accountLinks';
   import { runAccountMigration } from '../../lib/runAccountMigration';
-  import { syncApexList } from '../../lib/registry/apexRegistry';
+  import { startProofOnApex, syncApexList } from '../../lib/registry/apexRegistry';
 
   // Deterministic identicon avatar using the shared avatarBackground formula
   // so picker rows built at runtime match the Nido avatar look.
@@ -145,6 +146,7 @@ import Toast from '../../components/Toast.astro';
   const $checking = document.getElementById('accounts-checking')!;
   const $list = document.getElementById('accounts-list')!;
   const $unfinished = document.getElementById('unfinished-list')!;
+  const $known = document.getElementById('known-list')!;
   const $unchecked = document.getElementById('accounts-unchecked')!;
   const $none = document.getElementById('no-accounts')!;
 
@@ -229,6 +231,37 @@ import Toast from '../../components/Toast.astro';
     return row;
   }
 
+  // An account this device knows but has not shown it can sign for: listed,
+  // not selectable, with a way to set it up here. Its passkey proves it on
+  // the account's own sign page, which returns to this chooser.
+  function knownRow(cAddress: string): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'account-row is-unfinished';
+    row.appendChild(avatarEl(cAddress));
+    const info = accountInfo(cAddress);
+    const state = document.createElement('div');
+    state.className = 'account-status';
+    state.textContent = 'Not set up on this device';
+    info.appendChild(state);
+    row.appendChild(info);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn soft sm finish-setup';
+    button.textContent = 'Set up here';
+    button.addEventListener('click', () => {
+      button.disabled = true;
+      const back = { kind: 'apex' as const, path: `${window.location.pathname}${window.location.search}` };
+      void startProofOnApex(cAddress, back)
+        .then((url) => window.location.assign(url))
+        .catch(() => {
+          button.disabled = false;
+          showError("We couldn't start setting up that Nido just now. Try again in a moment.");
+        });
+    });
+    row.appendChild(button);
+    return row;
+  }
+
   // Render the device's accounts as pick buttons, then its unfinished setups.
   // Only accounts owned here are offered: a known account, which this device
   // has not shown it can sign for, is never handed to a dApp. Returns the
@@ -246,7 +279,11 @@ import Toast from '../../components/Toast.astro';
         setupKey: e.state === 'pending' ? secrets.get(e.key.address) : undefined,
       }))
       .filter((p) => isContractId(p.contractId));
-    $none.classList.toggle('hidden', accounts.length + unfinished.length > 0);
+    const known = entries
+      .filter((e) => e.state === 'known')
+      .map((e) => e.key.address)
+      .filter(isContractId);
+    $none.classList.toggle('hidden', accounts.length + unfinished.length + known.length > 0);
 
     // Only treat `previous` as current if it's genuinely one of this device's
     // accounts (a dApp could send any address).
@@ -284,6 +321,7 @@ import Toast from '../../components/Toast.astro';
     }
 
     $unfinished.replaceChildren(...unfinished.map((p) => unfinishedRow(p.contractId, p.setupKey)));
+    $known.replaceChildren(...known.map(knownRow));
     return accounts;
   }
 

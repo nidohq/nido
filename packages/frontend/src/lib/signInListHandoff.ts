@@ -23,6 +23,7 @@
 
 import { accountUrl } from "@nidohq/passkey-sdk/url";
 import { buildClaimReturnUrl, parseReturnIntent } from "./claimFlow";
+import { PROVE_APEX_PATH } from "./registry/ownershipProof";
 import { isContractStrKey } from "./address";
 import {
   apexHostForHost,
@@ -116,6 +117,24 @@ export function ownHandoffUrl(
 ): string | null {
   const own = ownPasskey(location, store);
   return own && handoffUrl(location, { ...own, next: "account" }, store);
+}
+
+/**
+ * From an account origin's own pages, for an account the apex will not list
+ * from a hand-off (this browser did not set it up there): the apex's
+ * ownership proof start for this origin's account (lib/registry/proofFlow.ts).
+ * It returns to this account's page with the outcome and a new nonce, kept
+ * in `store`, as a hand-off does. Null on the apex or a non-account origin.
+ */
+export function ownProofUrl(
+  location: Pick<Location, "protocol" | "host">,
+  store: Pick<Storage, "setItem"> = localStorage,
+): string | null {
+  const contractId = ownAccount(location);
+  const apex = apexHostForHost(location.host);
+  if (!contractId || apex === location.host) return null;
+  const params = new URLSearchParams({ account: contractId, next: "account", n: issueHandoffNonce(contractId, store) });
+  return `${location.protocol}//${apex}${PROVE_APEX_PATH}?${params}`;
 }
 
 /** Read a hand-off link's fragment. Null unless it names a valid contract address. */
