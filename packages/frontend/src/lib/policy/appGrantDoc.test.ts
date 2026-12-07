@@ -68,10 +68,12 @@ describe('a passkey request compiles (testdata/app-grant-doc.json)', () => {
       expiryLabel: '24 hours',
     });
     // The app's key is the bare 65-byte key: the verifier-canonical form
-    // the compiler requires.
+    // the compiler requires. The signer names its verifier as perch/verifiers
+    // publishes it (perch#68), the name the integration world registers.
     expect(parsePolicyDocJson(op.docJson).signers.find((sg) => sg.id === 'session')).toEqual({
       id: 'session',
       verifier: VERIFIER,
+      'verifier-name': 'perch-webauthn-verifier@0.1.3',
       key: APP_KEY,
     });
 

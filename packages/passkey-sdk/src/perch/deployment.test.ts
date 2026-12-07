@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { fromPerchManifest, MAINNET, manifestWebauthnVerifier, TESTNET, type PerchManifest } from './deployment';
+import { MAINNET, manifestWebauthnVerifier, TESTNET, type PerchManifest } from './deployment';
+import { fromPerchManifest } from './parseDeployment';
 
 // The submodule's manifest is the source of truth; TESTNET is Nido's copy of
 // it plus Nido's factory. A Perch redeploy (or a testnet reset) fails here

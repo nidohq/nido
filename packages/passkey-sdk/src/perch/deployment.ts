@@ -5,12 +5,16 @@
  * deployment manifest per network (`vendor/perch/deployments/<network>.json`):
  * the content-addressed doc compiler, interpreter, spending limit, and
  * WebAuthn verifier, the constructorless recovery controller, ZK pool, and ZK
- * adapter, and the account wasm hash. `fromPerchManifest` reads one;
+ * adapter, and the account wasm hash. `fromPerchManifest`
+ * (./parseDeployment.ts) reads one;
  * `TESTNET` is Perch's testnet release plus Nido's factory, checked field by
  * field against the manifest in `deployment.test.ts`.
  */
 
-import { StrKey } from '@stellar/stellar-sdk';
+// No `@stellar-registry/perch` import here: Perch's JS is ESM-only, and the
+// Playwright helpers load this file as CommonJS for `TESTNET`
+// (tests/support/directDeploy.ts). What needs Perch's `parseVerifierName`
+// (`parsePerchDeployment`, `fromPerchManifest`) lives in ./parseDeployment.ts.
 
 export interface PerchDeployment {
   /** The network passphrase every document must name. */
@@ -23,6 +27,11 @@ export interface PerchDeployment {
   /** Perch's WebAuthn verifier, which passkey signers name and the factory
    *  pins. Constructorless, with no admin. */
   webauthnVerifier: string;
+  /** `webauthnVerifier`'s name in Perch's `perch/verifiers` registry
+   *  (`<name>@<version>`), which every passkey signer of an account document
+   *  carries as `verifier-name` (stellar-registry/perch#68). Absent for a
+   *  stack from before that registry, whose compiler refuses the field. */
+  webauthnVerifierName?: string;
   /** The registry Perch's infra is content-addressed under (the manifest's
    *  `registry.id`); the account derives its infra from it. */
   statelessRegistry: string;
@@ -47,6 +56,7 @@ export const TESTNET: PerchDeployment = {
   network: 'Test SDF Network ; September 2015',
   factory: 'CCBKEFAW7MB7G7IRKZD4MM3HTRLXLFJO547VP76RCFCYX6BYJCSYJ3SZ',
   webauthnVerifier: 'CB5OHHMFCANLWLHXROFNUA2EBOBR6VCBIIT7YNQD6DM4TFVGBGEFFHTS',
+  webauthnVerifierName: 'perch-webauthn-verifier@0.1.3',
   statelessRegistry: 'CDZGU4AIND6QRCGAN72I7DCS2EKRZ76JSKYY7KKJR4CG5IR2AMFIBZTM',
   docCompiler: 'CB66WZHQ5XH6BERTN45BYRGTM2GXOQ2ZZMFTJ7IYB4E4K2PLMOAEEXE4',
   interpreter: 'CC6HX5JUB326BHVXKUQYHBCLIOUD6XL7DMVWTL5GVP6QCYLH3JZ42GYC',
@@ -105,78 +115,31 @@ export function manifestWebauthnVerifier(manifest: PerchManifest): string | unde
   );
 }
 
-/** The deployment a Perch manifest describes, with Nido's `factory`. */
-export function fromPerchManifest(manifest: PerchManifest, factory: string): PerchDeployment {
-  const address = (name: string): string => {
-    const a = manifest.contracts[name]?.address;
-    if (!a) throw new Error(`perch manifest: no address for ${name}`);
-    return a;
-  };
-  const hash = manifest.contracts['perch-account']?.sha256;
-  if (!hash) throw new Error('perch manifest: no perch-account hash');
-  const webauthnVerifier = manifestWebauthnVerifier(manifest);
-  if (!webauthnVerifier) throw new Error('perch manifest: no address for perch-webauthn-verifier');
-  return parsePerchDeployment({
-    network: manifest.network_passphrase,
-    factory,
-    webauthnVerifier,
-    statelessRegistry: manifest.registry.id,
-    docCompiler: address('perch-doc-compiler'),
-    interpreter: address('perch-interpreter'),
-    spendingLimit: address('perch-spending-limit'),
-    recoveryController: address('perch-recovery'),
-    zkPool: address('perch-zk-pool'),
-    zkAdapter: address('perch-zk-adapter'),
-    circuitId: manifest.zk.circuit_id,
-    treeDepth: manifest.zk.tree_depth,
-    accountWasmHash: hash,
-  });
-}
-
-const CONTRACT_FIELDS = [
-  'factory',
-  'webauthnVerifier',
-  'statelessRegistry',
-  'docCompiler',
-  'interpreter',
-  'spendingLimit',
-  'recoveryController',
-  'zkPool',
-  'zkAdapter',
-] as const;
-
-const HEX32 = /^[0-9a-f]{64}$/;
-
-/** Validate a manifest (for example, one a build injects as JSON). Throws
- *  on any missing or malformed field rather than returning a partial
- *  deployment. */
-export function parsePerchDeployment(value: unknown): PerchDeployment {
-  if (typeof value !== 'object' || value === null) {
-    throw new Error('perch deployment: expected an object');
-  }
-  const v = value as Record<string, unknown>;
-  const str = (k: string): string => {
-    const x = v[k];
-    if (typeof x !== 'string' || x.length === 0) throw new Error(`perch deployment: missing ${k}`);
-    return x;
-  };
-  str('network');
-  for (const k of CONTRACT_FIELDS) {
-    if (!StrKey.isValidContract(str(k))) throw new Error(`perch deployment: ${k} is not a contract`);
-  }
-  for (const k of ['circuitId', 'accountWasmHash']) {
-    if (!HEX32.test(str(k))) throw new Error(`perch deployment: ${k} is not 32-byte lowercase hex`);
-  }
-  if (v.treeDepth !== 32 && v.treeDepth !== 24) {
-    throw new Error('perch deployment: treeDepth must be 32 or 24');
-  }
-  return value as PerchDeployment;
-}
-
 /** The deployment to use, or a clear error when a network has none. */
 export function requirePerchDeployment(deployment: PerchDeployment | undefined): PerchDeployment {
   if (deployment === undefined) {
     throw new Error('No Perch deployment configured for this network.');
   }
   return deployment;
+}
+
+/** The deployments Nido ships. */
+const KNOWN: readonly PerchDeployment[] = [TESTNET, MAINNET];
+
+/** The `perch/verifiers` name of the verifier at `verifier`, when it is a
+ *  shipped deployment's named WebAuthn verifier, or undefined. */
+export function verifierNameFor(verifier: string): string | undefined {
+  return KNOWN.find((d) => d.webauthnVerifierName !== undefined && d.webauthnVerifier === verifier)
+    ?.webauthnVerifierName;
+}
+
+/** `decl` with its verifier's `perch/verifiers` name, when the verifier is a
+ *  shipped deployment's named WebAuthn verifier and `decl` names none yet.
+ *  Perch's compiler refuses an account document with an external signer whose
+ *  verifier is unnamed (stellar-registry/perch#68), and binds the name into
+ *  `doc_hash`, so a passkey is named where it is declared. */
+export function withVerifierName<T extends { verifier: string; 'verifier-name'?: string }>(decl: T): T {
+  if (decl['verifier-name'] !== undefined) return decl;
+  const name = verifierNameFor(decl.verifier);
+  return name === undefined ? decl : { ...decl, 'verifier-name': name };
 }
