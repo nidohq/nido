@@ -4,16 +4,17 @@
 // the apex writes, through the storage bridge.
 
 import { Address, xdr } from "@stellar/stellar-sdk";
-import { loadUnfinishedAccounts } from "@nidohq/passkey-sdk";
+import { accountUrl, loadUnfinishedAccounts } from "@nidohq/passkey-sdk";
 import type { Entry } from "@nidohq/registry/types";
-import { NETWORK_NAME, RPC_URL } from "../network";
+import { latestLedgerSequence, NETWORK_NAME, RPC_URL } from "../network";
 import { apexHostForHost } from "../nidoSharedStorage";
 import { accountMigrationDone } from "../accountMigration";
 import { runAccountMigration } from "../runAccountMigration";
 import type { RegistryCommands } from "./core";
-import { apexRegistry } from "./apexCore";
+import { apexRegistry, apexVerifier } from "./apexCore";
 import { readLedgerSnapshot } from "./ledger";
 import { reconcileApexList, withLedger, writeProjection, type ApexListResult } from "./apexList";
+import { finishProof, startProof, type ProofBack, type ProofOutcome } from "./proofFlow";
 
 export { apexRegistry };
 
@@ -111,4 +112,41 @@ export async function removeOnApex(contractId: string): Promise<void> {
   const commands = await apexRegistry();
   commands.remove(key(contractId));
   await project(commands);
+}
+
+/**
+ * An ownership proof starts (proofFlow.ts): a challenge for `contractId`,
+ * kept in this browser. Answers the account sign page's URL to open.
+ */
+export async function startProofOnApex(contractId: string, back: ProofBack): Promise<string> {
+  const commands = await apexRegistry();
+  return startProof(
+    { network: NETWORK_NAME, commands, store: localStorage, location: window.location, latestLedger: () => latestLedgerSequence() },
+    contractId,
+    back,
+  );
+}
+
+/**
+ * The account's sign page returned a signed proof: check it, and on
+ * acceptance the account is owned here. The verifier (proofVerifier.ts) is
+ * loaded only now.
+ */
+export async function proveOnApex(nonceHex: string, entryXdr: Uint8Array): Promise<ProofOutcome> {
+  const commands = await apexRegistry();
+  const [{ ProofVerifier }, { perchDeployment }] = await Promise.all([
+    import("./proofVerifier"),
+    import("../recovery/deployment.js"),
+  ]);
+  const verifier = new ProofVerifier({
+    webauthnVerifier: perchDeployment()?.webauthnVerifier,
+    // The page the proof's passkey must have run on: the account's own.
+    accountPage: (account) => {
+      const accountPage = new URL(`${window.location.protocol}${accountUrl(window.location.host, account, "/")}`);
+      return { origin: accountPage.origin, rpId: accountPage.hostname };
+    },
+  });
+  const outcome = await finishProof({ commands, port: apexVerifier, verifier, readLedger }, nonceHex, entryXdr);
+  await project(commands);
+  return outcome;
 }

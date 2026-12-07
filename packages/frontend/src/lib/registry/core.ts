@@ -5,9 +5,12 @@
 // never imports this module.
 
 import type * as Commands from "@nidohq/registry/commands";
-import { localStamper, localStore, refusingVerifier, registryKeys } from "./ports";
+import { armableVerifier, localStamper, localStore, registryKeys } from "./ports";
 
 export type RegistryCommands = typeof Commands;
+
+/** The verifier port a core is built with (ports.ts `armableVerifier`). */
+export type RegistryVerifier = ReturnType<typeof armableVerifier>;
 
 type CoreModules = (path: string) => Promise<WebAssembly.Module>;
 
@@ -32,18 +35,21 @@ async function browserModules(): Promise<CoreModules> {
 /**
  * A registry core over `storage` for `network`. `modules` compiles each core
  * module of the component; it defaults to fetching the built assets.
+ * `verifier` is the port `prove` asks; it defaults to one that refuses every
+ * proof until armed.
  */
 export async function instantiateRegistry(
   network: string,
   storage: Pick<Storage, "getItem" | "setItem">,
   modules?: CoreModules,
+  verifier: RegistryVerifier = armableVerifier(),
 ): Promise<RegistryCommands> {
   const { instantiate } = await import("@nidohq/registry");
   const keys = registryKeys(network);
   const ports = {
     store: localStore(storage, keys.document),
     stamper: localStamper(storage, keys),
-    verifier: refusingVerifier,
+    verifier,
     types: {},
   };
   // The bindings' types name each import with its version; the bindings

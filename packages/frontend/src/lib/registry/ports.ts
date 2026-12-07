@@ -2,7 +2,7 @@
 // apex's localStorage. Pure over an injected store, so the tests run them
 // against a fake.
 
-import type { Stamp } from "@nidohq/registry/types";
+import type { LedgerSnapshot, Stamp } from "@nidohq/registry/types";
 
 type KeyValue = Pick<Storage, "getItem" | "setItem">;
 
@@ -63,9 +63,27 @@ export function localStamper(
   };
 }
 
-/** `verifier`: until ownership proofs ship (#392), every proof is refused. */
-export const refusingVerifier = {
-  check(): { tag: "refused"; val: string } {
-    return { tag: "refused", val: "this wallet cannot check ownership proofs yet" };
-  },
-};
+type Verdict =
+  | { tag: "accepted" }
+  | { tag: "refused"; val: string }
+  | { tag: "needs-state"; val: Uint8Array[] };
+type Check = (networkPassphrase: string, envelopeXdr: Uint8Array, snapshot: LedgerSnapshot) => Verdict;
+
+/**
+ * `verifier`: refuses every proof until a page checking one arms it with the
+ * ownership-proof verifier (proofVerifier.ts), which that page loads only
+ * then. `arm(null)` disarms it again.
+ */
+export function armableVerifier(): { check: Check; arm(verifier: { check: Check } | null): void } {
+  let armed: { check: Check } | null = null;
+  return {
+    check(networkPassphrase, envelopeXdr, snapshot) {
+      return armed
+        ? armed.check(networkPassphrase, envelopeXdr, snapshot)
+        : { tag: "refused", val: "no ownership proof is being checked" };
+    },
+    arm(verifier) {
+      armed = verifier;
+    },
+  };
+}
