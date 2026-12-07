@@ -5,13 +5,16 @@
  * deployment manifest per network (`vendor/perch/deployments/<network>.json`):
  * the content-addressed doc compiler, interpreter, spending limit, and
  * WebAuthn verifier, the constructorless recovery controller, ZK pool, and ZK
- * adapter, and the account wasm hash. `fromPerchManifest` reads one;
+ * adapter, and the account wasm hash. `fromPerchManifest`
+ * (./parseDeployment.ts) reads one;
  * `TESTNET` is Perch's testnet release plus Nido's factory, checked field by
  * field against the manifest in `deployment.test.ts`.
  */
 
-import { StrKey } from '@stellar/stellar-sdk';
-import { parseVerifierName } from '@stellar-registry/perch';
+// No `@stellar-registry/perch` import here: Perch's JS is ESM-only, and the
+// Playwright helpers load this file as CommonJS for `TESTNET`
+// (tests/support/directDeploy.ts). What needs Perch's `parseVerifierName`
+// (`parsePerchDeployment`, `fromPerchManifest`) lives in ./parseDeployment.ts.
 
 export interface PerchDeployment {
   /** The network passphrase every document must name. */
@@ -110,80 +113,6 @@ export function manifestWebauthnVerifier(manifest: PerchManifest): string | unde
     manifest.verifiers?.contracts['perch-webauthn-verifier']?.address ??
     manifest.contracts['perch-webauthn-verifier']?.address
   );
-}
-
-/** The deployment a Perch manifest describes, with Nido's `factory`. */
-export function fromPerchManifest(manifest: PerchManifest, factory: string): PerchDeployment {
-  const address = (name: string): string => {
-    const a = manifest.contracts[name]?.address;
-    if (!a) throw new Error(`perch manifest: no address for ${name}`);
-    return a;
-  };
-  const hash = manifest.contracts['perch-account']?.sha256;
-  if (!hash) throw new Error('perch manifest: no perch-account hash');
-  const webauthnVerifier = manifestWebauthnVerifier(manifest);
-  if (!webauthnVerifier) throw new Error('perch manifest: no address for perch-webauthn-verifier');
-  const webauthnVerifierName = manifest.verifiers?.contracts['perch-webauthn-verifier']?.name;
-  return parsePerchDeployment({
-    network: manifest.network_passphrase,
-    factory,
-    webauthnVerifier,
-    ...(webauthnVerifierName === undefined ? {} : { webauthnVerifierName }),
-    statelessRegistry: manifest.registry.id,
-    docCompiler: address('perch-doc-compiler'),
-    interpreter: address('perch-interpreter'),
-    spendingLimit: address('perch-spending-limit'),
-    recoveryController: address('perch-recovery'),
-    zkPool: address('perch-zk-pool'),
-    zkAdapter: address('perch-zk-adapter'),
-    circuitId: manifest.zk.circuit_id,
-    treeDepth: manifest.zk.tree_depth,
-    accountWasmHash: hash,
-  });
-}
-
-const CONTRACT_FIELDS = [
-  'factory',
-  'webauthnVerifier',
-  'statelessRegistry',
-  'docCompiler',
-  'interpreter',
-  'spendingLimit',
-  'recoveryController',
-  'zkPool',
-  'zkAdapter',
-] as const;
-
-const HEX32 = /^[0-9a-f]{64}$/;
-
-/** Validate a manifest (for example, one a build injects as JSON). Throws
- *  on any missing or malformed field rather than returning a partial
- *  deployment. */
-export function parsePerchDeployment(value: unknown): PerchDeployment {
-  if (typeof value !== 'object' || value === null) {
-    throw new Error('perch deployment: expected an object');
-  }
-  const v = value as Record<string, unknown>;
-  const str = (k: string): string => {
-    const x = v[k];
-    if (typeof x !== 'string' || x.length === 0) throw new Error(`perch deployment: missing ${k}`);
-    return x;
-  };
-  str('network');
-  for (const k of CONTRACT_FIELDS) {
-    if (!StrKey.isValidContract(str(k))) throw new Error(`perch deployment: ${k} is not a contract`);
-  }
-  for (const k of ['circuitId', 'accountWasmHash']) {
-    if (!HEX32.test(str(k))) throw new Error(`perch deployment: ${k} is not 32-byte lowercase hex`);
-  }
-  const name = v.webauthnVerifierName;
-  if (name !== undefined && (typeof name !== 'string' || parseVerifierName(name) === null)) {
-    throw new Error('perch deployment: webauthnVerifierName is not <name>@<MAJOR>.<MINOR>.<PATCH>');
-  }
-  if (v.treeDepth !== 32 && v.treeDepth !== 24) {
-    throw new Error('perch deployment: treeDepth must be 32 or 24');
-  }
-  return value as PerchDeployment;
 }
 
 /** The deployment to use, or a clear error when a network has none. */
