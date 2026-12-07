@@ -56,6 +56,8 @@ import {
   authEntryExpiryProblem,
   authTreeProblem,
   describeAuthTree,
+  proofMessageProblem,
+  proofShapeProblem,
   reviewAuthEntry,
   type AuthNode,
 } from './signing/authReview.js';
@@ -160,6 +162,8 @@ export async function previewTransactionAuth(args: {
   const tx = parseSorobanTx(args.txXdr, networkPassphrase);
   const { authEntry } = await simulateAccountAuth(new rpc.Server(RPC_URL), tx, args.account, networkPassphrase);
   const invocation = authEntry.rootInvocation();
+  const shape = proofShapeProblem(invocation);
+  if (shape) throw new Error(shape);
   const tree = describeAuthTree(invocation, args.account, args.nameRegistry);
   const problem = authTreeProblem(tree, args.account);
   if (problem) throw new Error(problem);
@@ -240,6 +244,8 @@ export async function signTransactionXdr(args: {
   );
   // Sign only what the user reviewed: the same tree, and one a dApp may ask for.
   const invocation = authEntry.rootInvocation();
+  const shape = proofShapeProblem(invocation);
+  if (shape) throw new Error(shape);
   const problem = authTreeProblem(describeAuthTree(invocation, args.account), args.account);
   if (problem) throw new Error(problem);
   if (invocation.toXDR('base64') !== args.reviewedInvocationXdr) {
@@ -534,6 +540,8 @@ function base64urlJson(o: unknown): string {
  * base64url-JSON WebAuthn assertion envelope (see `passkeyAssertEnvelope`).
  */
 export async function signMessageRaw(args: { account: string; message: string }): Promise<string> {
+  const refused = proofMessageProblem(args.message);
+  if (refused) throw new Error(refused);
   const digest = deriveMessageChallenge(args.message);
   return passkeyAssertEnvelope(args.account, digest);
 }

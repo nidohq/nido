@@ -229,6 +229,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   import {
     renderAuthTree,
     reviewAuthEntry,
+    proofMessageProblem,
     authEntryExpiryProblem,
     authEntryConsequence,
     TX_AUTH_CONSEQUENCE,
@@ -694,6 +695,10 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       reviewPending = true;
       void reviewAuthEntryRequest(payload, account);
     }
+    // A message carrying the ownership proof's domain is refused outright;
+    // only the account's own /sign/prove/ page signs under it.
+    const proofMessage = kind === 'message' ? proofMessageProblem(payload) : undefined;
+    if (proofMessage) refuseReview(proofMessage);
   }
 
   // Render the account's full authorization tree for a dApp transaction (from
