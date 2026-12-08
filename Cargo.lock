@@ -1249,7 +1249,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "stellar-strkey 0.0.16",
- "stellar-xdr",
+ "stellar-xdr 27.0.0",
 ]
 
 [[package]]
@@ -2042,7 +2042,7 @@ dependencies = [
  "soroban-env-macros",
  "soroban-wasmi",
  "static_assertions",
- "stellar-xdr",
+ "stellar-xdr 28.0.0",
  "wasmparser 0.116.1",
 ]
 
@@ -2104,7 +2104,7 @@ dependencies = [
  "quote",
  "serde",
  "serde_json",
- "stellar-xdr",
+ "stellar-xdr 28.0.0",
  "syn 2.0.119",
 ]
 
@@ -2214,7 +2214,7 @@ dependencies = [
  "soroban-env-common",
  "soroban-spec 29.0.1",
  "soroban-spec-rust 29.0.1",
- "stellar-xdr",
+ "stellar-xdr 28.0.0",
  "syn 2.0.119",
 ]
 
@@ -2249,7 +2249,7 @@ dependencies = [
  "sha2",
  "soroban-spec 28.0.0",
  "soroban-spec-rust 28.0.0",
- "stellar-xdr",
+ "stellar-xdr 28.0.0",
  "syn 2.0.119",
 ]
 
@@ -2266,7 +2266,7 @@ dependencies = [
  "sha2",
  "soroban-spec 28.0.0",
  "soroban-spec-rust 28.0.0",
- "stellar-xdr",
+ "stellar-xdr 28.0.0",
  "syn 2.0.119",
 ]
 
@@ -2278,9 +2278,9 @@ checksum = "2f48c8e183fc140ccd89e1fe1663cc605fb18641967c0bb591f64887599fde59"
 dependencies = [
  "base64",
  "sha2",
- "stellar-xdr",
+ "stellar-xdr 28.0.0",
  "thiserror",
- "wasmparser",
+ "wasmparser 0.116.1",
 ]
 
 [[package]]
@@ -2291,7 +2291,7 @@ checksum = "092d55c5563d973c681fb8016fb9bc47a9e8c3d3aa4a5dafcc1c3d4ebc415829"
 dependencies = [
  "base64",
  "sha2",
- "stellar-xdr",
+ "stellar-xdr 28.0.0",
  "thiserror",
  "wasmparser 0.116.1",
 ]
@@ -2307,7 +2307,7 @@ dependencies = [
  "quote",
  "sha2",
  "soroban-spec 28.0.0",
- "stellar-xdr",
+ "stellar-xdr 28.0.0",
  "syn 2.0.119",
  "thiserror",
 ]
@@ -2323,7 +2323,7 @@ dependencies = [
  "quote",
  "sha2",
  "soroban-spec 29.0.1",
- "stellar-xdr",
+ "stellar-xdr 28.0.0",
  "syn 2.0.119",
  "thiserror",
 ]
@@ -2398,6 +2398,20 @@ dependencies = [
  "crate-git-revision 0.0.6",
  "data-encoding",
  "heapless",
+]
+
+[[package]]
+name = "stellar-xdr"
+version = "27.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05ff843326969bdf1ef673dcdba94c08f4a3c8f1e58d6e6ef39b1bd4f749179a"
+dependencies = [
+ "crate-git-revision 0.0.6",
+ "escape-bytes",
+ "ethnum",
+ "hex",
+ "sha2",
+ "stellar-strkey 0.0.13",
 ]
 
 [[package]]
