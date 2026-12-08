@@ -74,14 +74,16 @@ export function sigDataBytes(publicKey: Uint8Array, signature: Uint8Array): Uint
 /** Read `sigDataBytes` back: its public key and signature. Throws on any
  *  other shape. */
 export function parseSigData(bytes: Uint8Array): { publicKey: Uint8Array; signature: Uint8Array } {
-  const val = xdr.ScVal.fromXDR(Buffer.from(bytes));
-  const entries = val.map();
+  const val = xdr.ScVal.fromXdr(bytes);
+  const entries = val.type === "scvMap" ? val.map : null;
   if (!entries || entries.length !== 2) throw new Error("sig_data: expected a two-field map");
-  const [pk, sig] = entries;
-  if (pk!.key().sym().toString() !== "public_key" || sig!.key().sym().toString() !== "signature") {
-    throw new Error("sig_data: expected the fields public_key, signature");
-  }
-  return { publicKey: new Uint8Array(pk!.val().bytes()), signature: new Uint8Array(sig!.val().bytes()) };
+  const field = (e: xdr.ScMapEntry, name: string): Uint8Array => {
+    if (e.key.type !== "scvSymbol" || e.key.sym.toString() !== name || e.val.type !== "scvBytes") {
+      throw new Error("sig_data: expected the fields public_key, signature");
+    }
+    return new Uint8Array(e.val.bytes.toBytes());
+  };
+  return { publicKey: field(entries[0]!, "public_key"), signature: field(entries[1]!, "signature") };
 }
 
 /** Sign `digest` and encode the result as `sig_data`. */

@@ -18,7 +18,7 @@ export async function readLedgerSnapshot(rpcUrl: string, keys: Uint8Array[]): Pr
         new xdr.LedgerEntry({
           lastModifiedLedgerSeq: e.lastModifiedLedgerSeq ?? 0,
           data: e.val,
-          ext: new xdr.LedgerEntryExt(0),
+          ext: xdr.LedgerEntryExt.v0(),
         }).toXDR(),
       ),
       liveUntilLedger: e.liveUntilLedgerSeq,

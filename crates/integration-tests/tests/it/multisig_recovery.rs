@@ -46,7 +46,7 @@ fn install_two_of_three_recovery(
     account_addr: &Address,
     verifier: &Address,
     friend_keys: [&SigningKey; 3],
-) -> (Signer, Signer, Signer, Address) {
+) -> (Signer, Signer, Signer, Address, u32) {
     env.mock_all_auths();
     let policy_addr = deploy_multisig_policy(env);
     let s1 = external_signer(env, verifier, friend_keys[0]);
@@ -56,7 +56,7 @@ fn install_two_of_three_recovery(
     // DOC-ONLY: staged via the library backdoor — the account no longer
     // exports rule mutators, and doc v1 cannot express M-of-N principals,
     // so this rule shape has NO doc route today (noted in the PR).
-    let _ = install_rule_direct(
+    let rule = install_rule_direct(
         env,
         account_addr,
         &ContextRuleType::CallContract(account_addr.clone()),
@@ -65,7 +65,7 @@ fn install_two_of_three_recovery(
         &vec![env, s1.clone(), s2.clone(), s3.clone()],
         &multisig_install_map(env, &policy_addr, 2u32),
     );
-    (s1, s2, s3, policy_addr)
+    (s1, s2, s3, policy_addr, rule.id)
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn one_friend_signature_is_rejected() {
     let f1 = test_key(2);
     let f2 = test_key(3);
     let f3 = test_key(4);
-    let (s1, _s2, _s3, _policy) = install_two_of_three_recovery(
+    let (s1, _s2, _s3, _policy, rule_id) = install_two_of_three_recovery(
         &env,
         &client,
         &account_addr,
@@ -84,7 +84,7 @@ fn one_friend_signature_is_rejected() {
     );
 
     let hash = env.crypto().sha256(&Bytes::from_array(&env, &[0xA1; 32]));
-    let context_rule_ids = vec![&env, 1u32];
+    let context_rule_ids = vec![&env, rule_id];
     let auth_digest = compute_auth_digest(&env, &hash, &context_rule_ids);
     // Only one friend signs; threshold is 2.
     let mut sig_map: Map<Signer, Bytes> = Map::new(&env);
@@ -120,7 +120,7 @@ fn two_friend_signatures_pass_for_self_scope() {
     let f1 = test_key(2);
     let f2 = test_key(3);
     let f3 = test_key(4);
-    let (s1, s2, _s3, _policy) = install_two_of_three_recovery(
+    let (s1, s2, _s3, _policy, rule_id) = install_two_of_three_recovery(
         &env,
         &client,
         &account_addr,
@@ -129,7 +129,7 @@ fn two_friend_signatures_pass_for_self_scope() {
     );
 
     let hash = env.crypto().sha256(&Bytes::from_array(&env, &[0xB2; 32]));
-    let context_rule_ids = vec![&env, 1u32];
+    let context_rule_ids = vec![&env, rule_id];
     let auth_digest = compute_auth_digest(&env, &hash, &context_rule_ids);
     let mut sig_map: Map<Signer, Bytes> = Map::new(&env);
     let (signer1, sig1) = signature_for(&env, &s1, &f1, &auth_digest);
@@ -159,7 +159,7 @@ fn two_friend_signatures_rejected_for_other_contract() {
     let f1 = test_key(2);
     let f2 = test_key(3);
     let f3 = test_key(4);
-    let (s1, s2, _s3, _policy) = install_two_of_three_recovery(
+    let (s1, s2, _s3, _policy, rule_id) = install_two_of_three_recovery(
         &env,
         &client,
         &account_addr,
@@ -168,7 +168,7 @@ fn two_friend_signatures_rejected_for_other_contract() {
     );
 
     let hash = env.crypto().sha256(&Bytes::from_array(&env, &[0xC3; 32]));
-    let context_rule_ids = vec![&env, 1u32];
+    let context_rule_ids = vec![&env, rule_id];
     let auth_digest = compute_auth_digest(&env, &hash, &context_rule_ids);
     let mut sig_map: Map<Signer, Bytes> = Map::new(&env);
     let (signer1, sig1) = signature_for(&env, &s1, &f1, &auth_digest);

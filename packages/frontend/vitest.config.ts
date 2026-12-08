@@ -10,6 +10,6 @@ export default defineConfig({
     // The network every unit test builds for unless it says otherwise; the
     // app has no default (src/lib/networkName.ts).
     env: { PUBLIC_STELLAR_NETWORK: 'testnet' },
-    setupFiles: ['./src/test/storageNetwork.ts'],
+    setupFiles: ['./src/test/nodeTypedArrays.ts', './src/test/storageNetwork.ts'],
   },
 });

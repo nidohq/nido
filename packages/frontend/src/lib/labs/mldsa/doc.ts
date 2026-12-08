@@ -15,7 +15,7 @@
  */
 
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { canonicalJson, checkVerifiers, docHash, parsePolicyDoc, type PolicyDoc } from "@stellar-registry/perch-v05";
+import { canonicalJson, checkVerifiers, docHash, parsePolicyDoc, type PolicyDoc } from "@stellar-registry/perch";
 import type { TestStack } from "../testStack";
 
 export const ADMIN_RULE = "admin";

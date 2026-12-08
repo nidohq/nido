@@ -132,13 +132,16 @@ pub struct Contract;
 impl Administratable for Contract {
     /// admin-sep's default, plus an `AdminChanged` event so watchers see who
     /// can change the factory.
-    fn set_admin(e: &Env, new_admin: Address) {
+    fn set_admin(e: &Env, new_admin: &Address) {
         let store = e.storage().instance();
         if let Some(current) = store.get::<_, Address>(admin_sep::STORAGE_KEY) {
             current.require_auth();
         }
-        store.set(admin_sep::STORAGE_KEY, &new_admin);
-        AdminChanged { admin: new_admin }.publish(e);
+        store.set(admin_sep::STORAGE_KEY, new_admin);
+        AdminChanged {
+            admin: new_admin.clone(),
+        }
+        .publish(e);
     }
 }
 
@@ -157,7 +160,7 @@ impl Contract {
         verifier: Option<Address>,
         manager: Option<Address>,
     ) {
-        Self::set_admin(e, admin);
+        Self::set_admin(e, &admin);
         if let Some(verifier) = verifier {
             Self::store_verifier(e, verifier);
         }
@@ -426,7 +429,7 @@ mod test {
     /// factory, the verifier, and the admin.
     fn setup(env: &Env) -> (Address, Address, Address) {
         env.mock_all_auths();
-        let verifier = env.register(StubVerifier, ());
+        let verifier = perch_testkit::verifiers::deploy(env, StubVerifier);
         env.register_at(
             &Address::from_str(env, REGISTRY),
             MockRegistry,
@@ -596,7 +599,7 @@ mod test {
         let env = Env::default();
         on_testnet(&env);
         install_account(&env);
-        let verifier = env.register(StubVerifier, ());
+        let verifier = perch_testkit::verifiers::deploy(&env, StubVerifier);
         let factory = factory_at(&env, 7);
         env.register_at(
             &factory,
@@ -892,7 +895,7 @@ mod test {
         let env = Env::default();
         let (factory, registry_verifier, _) = setup(&env);
         let client = ContractClient::new(&env, &factory);
-        let pinned = env.register(StubVerifier, ());
+        let pinned = perch_testkit::verifiers::deploy(&env, StubVerifier);
 
         let before = mint(&env, &factory, 20);
         assert_eq!(verifier_of(&env, &before), registry_verifier);
@@ -1022,7 +1025,7 @@ mod test {
         let env = Env::default();
         env.mock_all_auths();
         env.deployer().upload_contract_wasm(PREVIOUS_ACCOUNT_WASM);
-        let verifier = env.register(StubVerifier, ());
+        let verifier = perch_testkit::verifiers::deploy(&env, StubVerifier);
         let factory = env.register(
             Contract,
             (Address::generate(&env), Some(verifier), None::<Address>),
@@ -1047,7 +1050,7 @@ mod test {
         let env = Env::default();
         env.register_at(&Address::from_str(&env, REGISTRY), PanicRegistry, ());
         install_account(&env);
-        let pinned = env.register(StubVerifier, ());
+        let pinned = perch_testkit::verifiers::deploy(&env, StubVerifier);
         let factory = env.register(
             Contract,
             (

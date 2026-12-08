@@ -70,14 +70,14 @@ export interface SetupChain {
 }
 
 function invocation(txXdr: string) {
-  const tx = TransactionBuilder.fromXDR(txXdr, Networks.PUBLIC) as unknown as {
-    operations: { func: xdr.HostFunction }[];
-  };
-  const call = tx.operations[0]!.func.invokeContract();
+  const tx = TransactionBuilder.fromXDR(txXdr, Networks.PUBLIC);
+  const op = tx.operations[0];
+  if (!op || op.type !== 'invokeHostFunction') throw new Error('setupFlowMock: expected a contract invocation');
+  const call = xdr.expectUnionVariant(op.func, 'hostFunctionTypeInvokeContract').invokeContract;
   return {
-    contract: Address.fromScAddress(call.contractAddress()).toString(),
-    fn: call.functionName().toString(),
-    args: call.args(),
+    contract: Address.fromScAddress(call.contractAddress).toString(),
+    fn: call.functionName.toString(),
+    args: call.args,
   };
 }
 
@@ -94,7 +94,7 @@ function classicAccountEntry(g: string) {
       homeDomain: '',
       thresholds: Buffer.from([1, 0, 0, 0]),
       signers: [],
-      ext: new xdr.AccountEntryExt(0),
+      ext: xdr.AccountEntryExt.v0(),
     }),
   ).toXDR('base64');
 }
@@ -107,11 +107,11 @@ const struct = (fields: [string, xdr.ScVal][]) =>
  *  them (`ContextRuleData(0)`, `SignerData(0)`), for `key` under the
  *  deployment's WebAuthn verifier; null for any other storage key. */
 function ruleStorage(account: string, storageKey: xdr.ScVal, key: Buffer): string | null {
-  if (storageKey.switch() !== xdr.ScValType.scvVec()) return null;
-  const [variant, id] = storageKey.vec() ?? [];
-  if (variant?.switch() !== xdr.ScValType.scvSymbol() || id?.switch() !== xdr.ScValType.scvU32() || id.u32() !== 0) return null;
+  if (storageKey.type !== 'scvVec') return null;
+  const [variant, id] = storageKey.vec ?? [];
+  if (variant?.type !== 'scvSymbol' || id?.type !== 'scvU32' || id.u32 !== 0) return null;
   let val: xdr.ScVal;
-  if (variant.sym().toString() === 'ContextRuleData') {
+  if (variant.sym.toString() === 'ContextRuleData') {
     val = struct([
       ['context_type', xdr.ScVal.scvVec([sym('CallContract'), Address.fromString(account).toScVal()])],
       ['name', xdr.ScVal.scvString('admin')],
@@ -119,7 +119,7 @@ function ruleStorage(account: string, storageKey: xdr.ScVal, key: Buffer): strin
       ['signer_ids', xdr.ScVal.scvVec([xdr.ScVal.scvU32(0)])],
       ['valid_until', xdr.ScVal.scvVoid()],
     ]);
-  } else if (variant.sym().toString() === 'SignerData') {
+  } else if (variant.sym.toString() === 'SignerData') {
     val = struct([
       ['count', xdr.ScVal.scvU32(1)],
       ['signer', xdr.ScVal.scvVec([sym('External'), Address.fromString(deployment.webauthnVerifier).toScVal(), xdr.ScVal.scvBytes(key)])],
@@ -129,10 +129,10 @@ function ruleStorage(account: string, storageKey: xdr.ScVal, key: Buffer): strin
   }
   return xdr.LedgerEntryData.contractData(
     new xdr.ContractDataEntry({
-      ext: new xdr.ExtensionPoint(0),
+      ext: xdr.ExtensionPoint.v0(),
       contract: Address.fromString(account).toScAddress(),
       key: storageKey,
-      durability: xdr.ContractDataDurability.persistent(),
+      durability: xdr.ContractDataDurability.persistent,
       val,
     }),
   ).toXDR('base64');
@@ -210,15 +210,15 @@ export async function mockSetupChain(context: BrowserContext, opts: SetupChainOp
       }
       const entries = (body.params.keys as string[]).flatMap((key) => {
         const k = xdr.LedgerKey.fromXDR(key, 'base64');
-        if (k.switch() === xdr.LedgerEntryType.account()) {
-          const g = Address.account(k.account().accountId().ed25519()).toString();
+        if (k.type === 'account') {
+          const g = Address.account(k.account.accountId.ed25519.toBytes()).toString();
           return g === SIM_SOURCE ? [{ key, xdr: classicAccountEntry(g), lastModifiedLedgerSeq: 1 }] : [];
         }
-        if (k.switch() === xdr.LedgerEntryType.contractData()) {
-          const contract = Address.fromScAddress(k.contractData().contract()).toString();
+        if (k.type === 'contractData') {
+          const contract = Address.fromScAddress(k.contractData.contract).toString();
           if (!deployed.has(contract)) return [];
-          const storageKey = k.contractData().key();
-          if (storageKey.switch() === xdr.ScValType.scvLedgerKeyContractInstance()) {
+          const storageKey = k.contractData.key;
+          if (storageKey.type === 'scvLedgerKeyContractInstance') {
             return [{ key, xdr: reads.created.instance, lastModifiedLedgerSeq: 1 }];
           }
           const admin = adminKeys.get(contract);
@@ -236,7 +236,7 @@ export async function mockSetupChain(context: BrowserContext, opts: SetupChainOp
     if (call.contract === deployment.factory && call.fn === 'get_c_address') {
       retval = Address.fromString(ACCOUNT).toScVal();
     } else if (call.contract === deployment.factory && call.fn === 'create_account') {
-      adminKeys.set(ACCOUNT, Buffer.from(call.args[1]!.bytes()));
+      adminKeys.set(ACCOUNT, Buffer.from(xdr.expectUnionVariant(call.args[1]!, 'scvBytes').bytes.toBytes()));
       retval = xdr.ScVal.scvVoid();
     } else if (call.fn === 'configuration' && deployed.has(call.contract)) {
       const key = adminKeys.get(call.contract);

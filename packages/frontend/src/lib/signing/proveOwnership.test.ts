@@ -74,10 +74,10 @@ describe("signOwnershipProof", () => {
     expect(saved).toEqual([{ credentialId: key.credentialId, publicKey: key.publicKey }]);
 
     const entry = xdr.SorobanAuthorizationEntry.fromXDR(Buffer.from((result as { entryXdr: Uint8Array }).entryXdr));
-    const creds = entry.credentials().address();
-    expect(creds.signatureExpirationLedger()).toBe(REQ.expirationLedger);
-    expect(BigInt(creds.nonce().toString())).toBe(0x0102030405060708n);
-    expect(entry.rootInvocation().toXDR("hex")).toBe(proofInvocation(ACCOUNT).toXDR("hex"));
+    const creds = xdr.expectUnionVariant(entry.credentials, "sorobanCredentialsAddress").address;
+    expect(creds.signatureExpirationLedger).toBe(REQ.expirationLedger);
+    expect(creds.nonce).toBe(0x0102030405060708n);
+    expect(entry.rootInvocation.toXDR("hex")).toBe(proofInvocation(ACCOUNT).toXDR("hex"));
   });
 
   it("uses this origin's passkey record when it has one, and saves nothing", async () => {

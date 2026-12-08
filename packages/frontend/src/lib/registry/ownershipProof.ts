@@ -90,19 +90,19 @@ export function proofInvocation(account: string): xdr.SorobanAuthorizedInvocatio
 /** Whether `inv` is a proof's invocation for some account: a call of
  *  `execute` naming PROOF_TARGET, at any depth. */
 export function isProofInvocation(inv: xdr.SorobanAuthorizedInvocation): boolean {
-  const fn = inv.function();
-  if (fn.switch() === xdr.SorobanAuthorizedFunctionType.sorobanAuthorizedFunctionTypeContractFn()) {
-    const call = fn.contractFn();
-    const target = call.args()[0];
+  const fn = inv.function;
+  if (fn.type === "sorobanAuthorizedFunctionTypeContractFn") {
+    const call = fn.contractFn;
+    const target = call.args[0];
     if (
-      call.functionName().toString() === "execute" &&
-      target?.switch() === xdr.ScValType.scvAddress() &&
+      call.functionName.toString() === "execute" &&
+      target?.type === "scvAddress" &&
       Address.fromScVal(target).toString() === PROOF_TARGET
     ) {
       return true;
     }
   }
-  return inv.subInvocations().some(isProofInvocation);
+  return inv.subInvocations.some(isProofInvocation);
 }
 
 /** The Soroban authorization payload (HashIdPreimage XDR) of the challenge

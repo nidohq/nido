@@ -137,7 +137,9 @@ async function simulateAccountAuth(
     .setTimeout(0)
     .build();
 
-  const sim = await server.simulateTransaction(simTx);
+  // Classic address credentials, as before stellar-sdk 17 (whose default is
+  // CAP-71's address-bound v2); the signer handles either.
+  const sim = await server.simulateTransaction(simTx, undefined, undefined, false);
   if (rpc.Api.isSimulationError(sim)) {
     throw new Error(`Simulation failed: ${(sim as rpc.Api.SimulateTransactionErrorResponse).error}`);
   }
@@ -161,13 +163,13 @@ export async function previewTransactionAuth(args: {
   const networkPassphrase = args.networkPassphrase ?? NETWORK_PASSPHRASE;
   const tx = parseSorobanTx(args.txXdr, networkPassphrase);
   const { authEntry } = await simulateAccountAuth(new rpc.Server(RPC_URL), tx, args.account, networkPassphrase);
-  const invocation = authEntry.rootInvocation();
+  const invocation = authEntry.rootInvocation;
   const shape = proofShapeProblem(invocation);
   if (shape) throw new Error(shape);
   const tree = describeAuthTree(invocation, args.account, args.nameRegistry);
   const problem = authTreeProblem(tree, args.account);
   if (problem) throw new Error(problem);
-  return { invocationXdr: invocation.toXDR('base64'), tree };
+  return { invocationXdr: invocation.toXdr('base64'), tree };
 }
 
 /**
@@ -243,12 +245,12 @@ export async function signTransactionXdr(args: {
     networkPassphrase,
   );
   // Sign only what the user reviewed: the same tree, and one a dApp may ask for.
-  const invocation = authEntry.rootInvocation();
+  const invocation = authEntry.rootInvocation;
   const shape = proofShapeProblem(invocation);
   if (shape) throw new Error(shape);
   const problem = authTreeProblem(describeAuthTree(invocation, args.account), args.account);
   if (problem) throw new Error(problem);
-  if (invocation.toXDR('base64') !== args.reviewedInvocationXdr) {
+  if (invocation.toXdr('base64') !== args.reviewedInvocationXdr) {
     throw new Error(
       'What this transaction asks your account to authorize changed after you ' +
         'reviewed it. Nothing was signed; reload to review it again.',
@@ -270,12 +272,13 @@ export async function signTransactionXdr(args: {
   const scheme = await perch.authDigestScheme({ account: args.account, rpcUrl: RPC_URL, networkPassphrase });
   const challengeBytes = computeAuthDigest(args.account, signaturePayload, contextRuleIds, scheme);
 
-  const assembledTx = rpc.assembleTransaction(simTx, successSim).build();
+  // Reassigned with the signed copy: stellar-sdk 17 transactions are immutable.
+  let assembledTx = rpc.assembleTransaction(simTx, successSim).build();
 
   if (requiredSignatures <= 1) {
     // Single-passkey ceremony (the overwhelmingly common case).
     const parsedSig = await runAssertionCeremony(challengeBytes, cred.credentialId);
-    injectPasskeySignature(
+    assembledTx = injectPasskeySignature(
       assembledTx,
       parsedSig,
       verifierAddress,
@@ -296,7 +299,7 @@ export async function signTransactionXdr(args: {
       storedCred: cred,
       onStatus: args.onStatus,
     });
-    injectSignedAuthPayload(assembledTx, signers, lastLedger, expirationOffset, contextRuleIds);
+    assembledTx = injectSignedAuthPayload(assembledTx, signers, lastLedger, expirationOffset, contextRuleIds);
   }
 
   // Re-simulate in enforce mode to recompute the footprint that __check_auth
@@ -307,14 +310,9 @@ export async function signTransactionXdr(args: {
   }
   const successFinalSim = finalSim as rpc.Api.SimulateTransactionSuccessResponse;
   const newSorobanData = successFinalSim.transactionData.build();
-  const newResourceFee = BigInt(newSorobanData.resourceFee().toString());
-  const classicFee =
-    BigInt(assembledTx.fee) -
-    BigInt(
-      (assembledTx.toEnvelope().v1().tx().ext().value() as xdr.SorobanTransactionData | undefined)
-        ?.resourceFee()
-        .toString() ?? '0',
-    );
+  const newResourceFee = newSorobanData.resourceFee;
+  const ext = xdr.expectUnionVariant(assembledTx.toEnvelope(), 'envelopeTypeTx').v1.tx.ext;
+  const classicFee = BigInt(assembledTx.fee) - (ext.type === 'sorobanData' ? ext.sorobanData.resourceFee : 0n);
   const refitted = TransactionBuilder.cloneFrom(assembledTx, {
     fee: (classicFee + newResourceFee).toString(),
     sorobanData: newSorobanData,

@@ -54,7 +54,7 @@ function oz(account: string, variant: string, id: number): xdr.LedgerKey {
     new xdr.LedgerKeyContractData({
       contract: Address.fromString(account).toScAddress(),
       key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(variant), xdr.ScVal.scvU32(id)]),
-      durability: xdr.ContractDataDurability.persistent(),
+      durability: xdr.ContractDataDurability.persistent,
     }),
   );
 }
@@ -70,17 +70,17 @@ const keyHex = (k: xdr.LedgerKey | Uint8Array) => bytesToHex(k instanceof Uint8A
 function lookup(snapshot: LedgerSnapshot, key: xdr.LedgerKey): xdr.ScVal | "absent" | "unknown" {
   const wanted = keyHex(key);
   if (snapshot.absentKeys.some((k) => keyHex(k) === wanted)) return "absent";
-  const data = key.contractData();
+  const data = xdr.expectUnionVariant(key, "contractData").contractData;
   for (const e of snapshot.entries) {
-    const entry = xdr.LedgerEntry.fromXDR(Buffer.from(e.entryXdr));
-    if (entry.data().switch() !== xdr.LedgerEntryType.contractData()) continue;
-    const d = entry.data().contractData();
+    const entry = xdr.LedgerEntry.fromXDR(e.entryXdr);
+    if (entry.data.type !== "contractData") continue;
+    const d = entry.data.contractData;
     if (
-      d.contract().toXDR("hex") === data.contract().toXDR("hex") &&
-      d.key().toXDR("hex") === data.key().toXDR("hex") &&
-      d.durability() === data.durability()
+      d.contract.toXDR("hex") === data.contract.toXDR("hex") &&
+      d.key.toXDR("hex") === data.key.toXDR("hex") &&
+      d.durability === data.durability
     ) {
-      return d.val();
+      return d.val;
     }
   }
   return "unknown";
@@ -88,8 +88,8 @@ function lookup(snapshot: LedgerSnapshot, key: xdr.LedgerKey): xdr.ScVal | "abse
 
 /** A Soroban struct (an ScMap with Symbol keys) as a field lookup. */
 function struct(val: xdr.ScVal): Map<string, xdr.ScVal> {
-  if (val.switch() !== xdr.ScValType.scvMap()) throw new Error("not a struct");
-  return new Map((val.map() ?? []).map((e) => [e.key().sym().toString(), e.val()]));
+  if (val.type !== "scvMap") throw new Error("not a struct");
+  return new Map((val.map ?? []).map((e) => [xdr.expectUnionVariant(e.key, "scvSymbol").sym.toString(), e.val]));
 }
 
 function field(s: Map<string, xdr.ScVal>, name: string): xdr.ScVal {
@@ -99,8 +99,8 @@ function field(s: Map<string, xdr.ScVal>, name: string): xdr.ScVal {
 }
 
 function bytesOf(val: xdr.ScVal): Uint8Array {
-  if (val.switch() !== xdr.ScValType.scvBytes()) throw new Error("not bytes");
-  return new Uint8Array(val.bytes());
+  if (val.type !== "scvBytes") throw new Error("not bytes");
+  return new Uint8Array(val.bytes.toBytes());
 }
 
 /** An External signer as an `ScVal::Vec([Symbol("External"), Address, Bytes])`. */
@@ -110,10 +110,11 @@ interface External {
 }
 
 function external(val: xdr.ScVal): External | null {
-  if (val.switch() !== xdr.ScValType.scvVec()) return null;
-  const parts = val.vec() ?? [];
-  if (parts.length !== 3 || parts[0]!.switch() !== xdr.ScValType.scvSymbol()) return null;
-  if (parts[0]!.sym().toString() !== "External") return null;
+  if (val.type !== "scvVec") return null;
+  const parts = val.vec ?? [];
+  const tag = parts[0];
+  if (parts.length !== 3 || tag?.type !== "scvSymbol") return null;
+  if (tag.sym.toString() !== "External") return null;
   return { verifier: Address.fromScVal(parts[1]!).toString(), key: bytesOf(parts[2]!) };
 }
 
@@ -125,13 +126,15 @@ interface ProofSignature extends External {
 
 /** The signers and rule ids of an entry's `AuthPayload`. */
 function readPayload(entry: xdr.SorobanAuthorizationEntry): { ruleIds: number[]; signers: ProofSignature[] } {
-  const payload = struct(entry.credentials().address().signature());
-  const ruleIds = (field(payload, "context_rule_ids").vec() ?? []).map((v) => v.u32());
+  const payload = struct(xdr.expectUnionVariant(entry.credentials, "sorobanCredentialsAddress").address.signature);
+  const ruleIds = (xdr.expectUnionVariant(field(payload, "context_rule_ids"), "scvVec").vec ?? []).map(
+    (v) => xdr.expectUnionVariant(v, "scvU32").u32,
+  );
   const signers: ProofSignature[] = [];
-  for (const e of field(payload, "signers").map() ?? []) {
-    const signer = external(e.key());
+  for (const e of xdr.expectUnionVariant(field(payload, "signers"), "scvMap").map ?? []) {
+    const signer = external(e.key);
     if (!signer) throw new Error("a signer that is not a passkey");
-    const sig = struct(xdr.ScVal.fromXDR(Buffer.from(bytesOf(e.val()))));
+    const sig = struct(xdr.ScVal.fromXDR(bytesOf(e.val)));
     signers.push({
       ...signer,
       authenticatorData: bytesOf(field(sig, "authenticator_data")),
@@ -215,7 +218,7 @@ export class ProofVerifier {
   async prepare(entryXdr: Uint8Array): Promise<void> {
     let signers: ProofSignature[];
     try {
-      signers = readPayload(xdr.SorobanAuthorizationEntry.fromXDR(Buffer.from(entryXdr))).signers;
+      signers = readPayload(xdr.SorobanAuthorizationEntry.fromXDR(entryXdr)).signers;
     } catch {
       return;
     }
@@ -228,11 +231,12 @@ export class ProofVerifier {
    *  not one proof call, which the core never builds. */
   check(networkPassphrase: string, envelopeXdr: Uint8Array, snapshot: LedgerSnapshot): Verdict {
     const refuse = (val: string): Verdict => ({ tag: "refused", val });
-    const op = xdr.TransactionEnvelope.fromXDR(Buffer.from(envelopeXdr)).v1().tx().operations()[0];
-    const entry = op?.body().invokeHostFunctionOp().auth()[0];
+    const envelope = xdr.expectUnionVariant(xdr.TransactionEnvelope.fromXDR(envelopeXdr), "envelopeTypeTx").v1;
+    const op = envelope.tx.operations[0];
+    const entry = op ? xdr.expectUnionVariant(op.body, "invokeHostFunction").invokeHostFunctionOp.auth[0] : undefined;
     if (!entry) throw new Error("the envelope carries no authorization entry");
-    const credentials = entry.credentials().address();
-    const account = Address.fromScAddress(credentials.address()).toString();
+    const credentials = xdr.expectUnionVariant(entry.credentials, "sorobanCredentialsAddress").address;
+    const account = Address.fromScAddress(credentials.address).toString();
 
     const verifier = this.config.webauthnVerifier;
     if (!verifier) return refuse("this build has no WebAuthn verifier to check a passkey against");
@@ -258,10 +262,12 @@ export class ProofVerifier {
     try {
       const r = struct(rule);
       const validUntil = field(r, "valid_until");
-      if (validUntil.switch() === xdr.ScValType.scvU32() && validUntil.u32() < snapshot.sequence) {
+      if (validUntil.type === "scvU32" && validUntil.u32 < snapshot.sequence) {
         return refuse("the account's first rule has expired");
       }
-      signerIds = (field(r, "signer_ids").vec() ?? []).map((v) => v.u32());
+      signerIds = (xdr.expectUnionVariant(field(r, "signer_ids"), "scvVec").vec ?? []).map(
+        (v) => xdr.expectUnionVariant(v, "scvU32").u32,
+      );
     } catch {
       return refuse("the account's first rule is not readable");
     }
@@ -285,8 +291,8 @@ export class ProofVerifier {
       proofPreimage(
         networkPassphrase,
         account,
-        BigInt.asUintN(64, BigInt(credentials.nonce().toString())).toString(16).padStart(16, "0"),
-        credentials.signatureExpirationLedger(),
+        BigInt.asUintN(64, credentials.nonce).toString(16).padStart(16, "0"),
+        credentials.signatureExpirationLedger,
       ),
     );
     const problem = assertionProblem(proof, challenge, this.config.accountPage(account));

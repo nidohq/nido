@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { fromPerchManifest, MAINNET, TESTNET, type PerchManifest } from './deployment';
+import { MAINNET, manifestWebauthnVerifier, TESTNET, type PerchManifest } from './deployment';
+import { fromPerchManifest } from './parseDeployment';
 
 // The submodule's manifest is the source of truth; TESTNET is Nido's copy of
 // it plus Nido's factory. A Perch redeploy (or a testnet reset) fails here
@@ -23,6 +24,11 @@ describe('TESTNET', () => {
     expect(fromPerchManifest(manifest, TESTNET.factory)).toEqual(TESTNET);
   });
 
+  it('names the WebAuthn verifier perch/verifiers deployed, which the account constructor requires', () => {
+    expect(TESTNET.webauthnVerifier).toBe(manifest.verifiers?.contracts['perch-webauthn-verifier']?.address);
+    expect(TESTNET.webauthnVerifier).not.toBe(manifest.contracts['perch-webauthn-verifier']?.address);
+  });
+
   it('refuses a manifest missing a contract', () => {
     const partial = { ...manifest, contracts: { ...manifest.contracts } };
     delete partial.contracts['perch-recovery'];
@@ -41,7 +47,7 @@ describe("Nido's testnet factory", () => {
   // committed with the re-pin.
   it("deploys the manifest's account and pins its verifier", () => {
     expect(factory.account_wasm_hash).toBe(manifest.contracts['perch-account']?.sha256);
-    expect(factory.pinned_verifier).toBe(manifest.contracts['perch-webauthn-verifier']?.address);
+    expect(factory.pinned_verifier).toBe(manifestWebauthnVerifier(manifest));
   });
 });
 
@@ -72,6 +78,6 @@ describe("Nido's mainnet factory", () => {
 
   it("deploys the manifest's account and pins its verifier", () => {
     expect(mainnetFactory.account_wasm_hash).toBe(mainnetManifest.contracts['perch-account']?.sha256);
-    expect(mainnetFactory.pinned_verifier).toBe(mainnetManifest.contracts['perch-webauthn-verifier']?.address);
+    expect(mainnetFactory.pinned_verifier).toBe(manifestWebauthnVerifier(mainnetManifest));
   });
 });

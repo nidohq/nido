@@ -39,18 +39,18 @@
     "@nidohq/spending-limit-policy": "^0.1.0",
     "@noble/curves": "^2.2.0",
     "@noble/hashes": "^2.2.0",
-    "@stellar-registry/perch": "0.4.0",
-    "@stellar-registry/perch-interpreter": "^0.1.0",
-    "@stellar-registry/perch-zk": "0.1.0"
+    "@stellar-registry/perch": "0.5.0",
+    "@stellar-registry/perch-interpreter": "^0.2.0",
+    "@stellar-registry/perch-zk": "0.2.0"
   },
   "publishConfig": {
     "access": "public"
   },
   "peerDependencies": {
-    "@stellar/stellar-sdk": "^15.1.0"
+    "@stellar/stellar-sdk": "^17.0.1"
   },
   "devDependencies": {
-    "@stellar/stellar-sdk": "^15.1.0",
+    "@stellar/stellar-sdk": "^17.0.1",
     "@types/node": "^22.0.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.7"

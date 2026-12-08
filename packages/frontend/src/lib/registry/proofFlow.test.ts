@@ -22,6 +22,7 @@ import {
 } from "./ownershipProof";
 import { finishProof, startProof, takeProofBack } from "./proofFlow";
 import { ProofVerifier, ruleLedgerKey, signerLedgerKey } from "./proofVerifier";
+import { mapOf, symKey } from "../testXdr";
 
 const NETWORK = Networks.TESTNET;
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 0x31));
@@ -76,14 +77,14 @@ function contractData(account: string, key: xdr.ScVal, val: xdr.ScVal): xdr.Ledg
     lastModifiedLedgerSeq: 1,
     data: xdr.LedgerEntryData.contractData(
       new xdr.ContractDataEntry({
-        ext: new xdr.ExtensionPoint(0),
+        ext: xdr.ExtensionPoint.v0(),
         contract: Address.fromString(account).toScAddress(),
         key,
-        durability: xdr.ContractDataDurability.persistent(),
+        durability: xdr.ContractDataDurability.persistent,
         val,
       }),
     ),
-    ext: new xdr.LedgerEntryExt(0),
+    ext: xdr.LedgerEntryExt.v0(),
   });
 }
 
@@ -100,7 +101,7 @@ function chain(account: string, keys: Uint8Array[], opts: { validUntil?: number;
     ruleLedgerKey(account, 0),
     contractData(
       account,
-      ruleLedgerKey(account, 0).contractData().key(),
+      xdr.expectUnionVariant(ruleLedgerKey(account, 0), "contractData").contractData.key,
       map([
         ["context_type", xdr.ScVal.scvVec([sym("CallContract"), Address.fromString(account).toScVal()])],
         ["name", xdr.ScVal.scvString("admin")],
@@ -115,7 +116,7 @@ function chain(account: string, keys: Uint8Array[], opts: { validUntil?: number;
       signerLedgerKey(account, i),
       contractData(
         account,
-        signerLedgerKey(account, i).contractData().key(),
+        xdr.expectUnionVariant(signerLedgerKey(account, i), "contractData").contractData.key,
         map([
           ["count", xdr.ScVal.scvU32(1)],
           [
@@ -271,16 +272,32 @@ describe("ownership proof", () => {
     };
     const flipLast = (entry: Uint8Array) => {
       // The entry ends with the invocation; the signature bytes sit before it.
-      const e = xdr.SorobanAuthorizationEntry.fromXDR(Buffer.from(entry));
-      const payload = e.credentials().address().signature();
-      const signer = payload.map()!.find((m) => m.key().sym().toString() === "signers")!.val().map()![0]!;
-      const sig = xdr.ScVal.fromXDR(signer.val().bytes());
-      const raw = sig.map()!.find((m) => m.key().sym().toString() === "signature")!.val();
-      const bytes = Buffer.from(raw.bytes());
-      bytes[10] ^= 1;
-      sig.map()!.find((m) => m.key().sym().toString() === "signature")!.val(xdr.ScVal.scvBytes(bytes));
-      signer.val(xdr.ScVal.scvBytes(sig.toXDR()));
-      return new Uint8Array(e.toXDR());
+      // XDR values are immutable: rebuild the path down to the signature.
+      const e = xdr.SorobanAuthorizationEntry.fromXDR(entry);
+      const creds = xdr.expectUnionVariant(e.credentials, "sorobanCredentialsAddress").address;
+      const withField = (m: xdr.ScVal, name: string, f: (v: xdr.ScVal) => xdr.ScVal) =>
+        xdr.ScVal.scvMap(mapOf(m).map((x) => (symKey(x) === name ? new xdr.ScMapEntry({ key: x.key, val: f(x.val) }) : x)));
+      const payload = withField(creds.signature, "signers", (signers) => {
+        const [signer, ...rest] = mapOf(signers);
+        const sig = withField(xdr.ScVal.fromXDR(xdr.expectUnionVariant(signer!.val, "scvBytes").bytes.toBytes()), "signature", (raw) => {
+          const bytes = Buffer.from(xdr.expectUnionVariant(raw, "scvBytes").bytes.toBytes());
+          bytes[10] ^= 1;
+          return xdr.ScVal.scvBytes(bytes);
+        });
+        return xdr.ScVal.scvMap([new xdr.ScMapEntry({ key: signer!.key, val: xdr.ScVal.scvBytes(Buffer.from(sig.toXDR())) }), ...rest]);
+      });
+      const tampered = new xdr.SorobanAuthorizationEntry({
+        credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+          new xdr.SorobanAddressCredentials({
+            address: creds.address,
+            nonce: creds.nonce,
+            signatureExpirationLedger: creds.signatureExpirationLedger,
+            signature: payload,
+          }),
+        ),
+        rootInvocation: e.rootInvocation,
+      });
+      return new Uint8Array(tampered.toXDR());
     };
     expect(await run(flipLast)).toEqual({ kind: "refused", reason: "the passkey's signature does not verify" });
     expect(await run((e) => e, { at: { origin: "https://evil.example", rpId: page(ACCOUNT).rpId } })).toEqual({

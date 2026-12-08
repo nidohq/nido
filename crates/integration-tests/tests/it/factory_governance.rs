@@ -14,12 +14,11 @@
 use nido_integration_tests::world::{
     contract_at, world, Account, Doc, FactoryClient, Passkey, SetupKey, World,
 };
-use nido_integration_tests::{
-    FACTORY_WASM, OLD_PERCH_ACCOUNT_WASM, PERCH_ACCOUNT_WASM, PERCH_WEBAUTHN_VERIFIER_WASM,
-};
+use nido_integration_tests::{FACTORY_WASM, OLD_PERCH_ACCOUNT_WASM, PERCH_ACCOUNT_WASM};
 use soroban_sdk::xdr::SorobanAuthorizationEntry;
 use soroban_sdk::{Address, BytesN, Executable, Symbol};
-use stellar_accounts::smart_account::Signer;
+use nido_integration_tests::same_xdr;
+use perch_smart_account::Signer;
 
 /// A factory administered by one Nido account and managed by another,
 /// beside the world's own.
@@ -251,8 +250,9 @@ fn only_the_admin_can_upgrade_pin_set_the_manager_or_set_the_admin() {
 #[test]
 fn a_repin_reaches_only_accounts_created_after_it() {
     let g = governed();
-    let next = contract_at(&g.w.env, "webauthn-verifier-next");
-    g.w.env.register_at(&next, PERCH_WEBAUTHN_VERIFIER_WASM, ());
+    // A second verifier perch/verifiers deployed and named: the account
+    // constructor admits an admin passkey only on such a verifier (perch#68).
+    let next = perch_testkit::verifiers::deploy_auto(&g.w.env, perch_testkit::AnyKeyVerifier);
     g.w.env.set_auths(&[]);
 
     let before = g.mint("before-repin");
@@ -409,7 +409,10 @@ fn the_manager_cannot_put_another_passkey_at_a_users_address() {
         admin.signers,
         soroban_sdk::vec![
             &g.w.env,
-            Passkey::labelled("victim").signer(&g.w.env, &g.w.verifier)
+            same_xdr::<_, Signer>(
+                &g.w.env,
+                &Passkey::labelled("victim").signer(&g.w.env, &g.w.verifier)
+            )
         ]
     );
 }

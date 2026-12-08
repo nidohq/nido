@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { isAccountDocument } from "@stellar-registry/perch-v05";
+import { isAccountDocument } from "@stellar-registry/perch";
 import { backstopDoc, docBytes, PQ_RULE } from "./doc";
 
 const stack = {

@@ -26,7 +26,8 @@ const PROOF_SIGNING_DOMAIN = 'Nido ownership proof (v1):\n';
 const sha256 = (b: string | Buffer) => createHash('sha256').update(b).digest();
 function proofPreimage(network: string, account: string, nonce: bigint, expirationLedger: number): Buffer {
   const target = StrKey.encodeContract(sha256('nido/registry/prove-ownership/v1'));
-  return xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
+  // stellar-sdk 17's toXDR() returns a Uint8Array: Buffer it for base64.
+  return Buffer.from(xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
     new xdr.HashIdPreimageSorobanAuthorization({
       networkId: sha256(network),
       nonce: xdr.Int64.fromString(nonce.toString()),
@@ -42,7 +43,7 @@ function proofPreimage(network: string, account: string, nonce: bigint, expirati
         subInvocations: [],
       }),
     }),
-  ).toXDR();
+  ).toXDR());
 }
 
 async function syncedPasskey(): Promise<{ credentialIdB64u: string; publicKey: Buffer }> {
