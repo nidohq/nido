@@ -118,6 +118,104 @@ import Nest from '../../components/Nest.astro';
           </section>
         </div>
 
+        <!-- ============ Post-quantum key ============
+             Shown only where a verifier can check one: Perch's published
+             ML-DSA verifier (a backup key), or on a PR preview with the
+             test-stack setting on (a test key). lib/pqKey/card.ts fills it. -->
+        <div class="grid-cell" id="pq-cell" hidden>
+          <section id="pq-section">
+            <span id="pq-section-label" class="section-label" style="display:block;margin:24px 0 10px;">Post-quantum key</span>
+            <div class="card" style="overflow:hidden;padding:0;">
+              <div class="navrow" style="cursor:default;border-bottom:none;">
+                <div style="width:38px;height:38px;border-radius:11px;background:var(--acc-soft);display:grid;place-items:center;">
+                  <Icon name="shield" size={20} color="var(--acc)" />
+                </div>
+                <div style="flex:1;">
+                  <div id="pq-title" style="font-weight:700;font-size:14.5px;">Post-quantum backup key</div>
+                  <div id="pq-sub" class="mut" style="font-size:12.5px;"></div>
+                </div>
+                <span id="pq-chip" class="chip mut" style="font-size:11px;">Off</span>
+              </div>
+              <label id="pq-test-toggle-row" class="navrow pq-row" hidden>
+                <input id="pq-test-toggle" type="checkbox" style="width:18px;height:18px;margin:0 4px 0 10px;" />
+                <div style="flex:1;">
+                  <div style="font-weight:700;font-size:14px;">Preview: use the Perch test stack's verifier</div>
+                  <div class="mut" style="font-size:12.5px;">A throwaway testnet verifier, on PR previews only. Off until you turn it on.</div>
+                </div>
+              </label>
+              <div id="pq-body" class="pq-body" hidden>
+                <div id="pq-test-note" class="alert warn" role="note" hidden>
+                  <div>
+                    <strong>Test verifier, not a backup.</strong> Perch hasn't published its ML-DSA verifier in its
+                    verifier registry yet, so this preview uses the throwaway test stack's. Until the real one is
+                    published, the key can only sign XLM transfers from this Nido. It can't administer or recover it.
+                  </div>
+                </div>
+                <div id="pq-nag" class="alert warn" role="alert" hidden>
+                  <div>You haven't confirmed this key's 24-word backup. <button id="pq-reveal" type="button" class="linkbtn">Confirm it now</button></div>
+                </div>
+                <dl id="pq-key" class="pq-facts" hidden>
+                  <dt>Key</dt><dd id="pq-key-id" class="mono"></dd>
+                  <dt>On this device</dt><dd id="pq-custody"></dd>
+                  <dt>Checked by</dt><dd id="pq-verifier" class="mono"></dd>
+                </dl>
+                <div id="pq-phrase-box" class="pq-phrase-box" hidden>
+                  <p class="mut" style="font-size:12.5px;margin:0;">
+                    These 24 words are the key. Write them down and keep them offline: they are the only copy that
+                    survives losing your passkey.
+                  </p>
+                  <ol id="pq-phrase" class="pq-phrase mono"></ol>
+                  <button id="pq-written" type="button" class="btn acc sm">I have written it down</button>
+                </div>
+                <div id="pq-confirm-box" hidden>
+                  <p style="font-size:13px;margin:0 0 8px;">Type these words from your backup:</p>
+                  <div id="pq-confirm-inputs" class="pq-confirm"></div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+                    <button id="pq-confirm" type="button" class="btn acc sm">Confirm backup</button>
+                    <button id="pq-show-again" type="button" class="btn soft sm">Show the words again</button>
+                  </div>
+                  <p id="pq-confirm-msg" class="mut" role="status" style="font-size:12.5px;margin:6px 0 0;"></p>
+                </div>
+                <div id="pq-noprf" class="alert danger" role="alert" hidden>
+                  <div>
+                    This passkey can't encrypt the key (no WebAuthn PRF), so nothing was changed. For development you can
+                    keep the key <strong>unencrypted</strong> in this browser instead, where any script on this site could
+                    read it.
+                    <div style="margin-top:10px;"><button id="pq-devraw" type="button" class="btn soft sm">Use the dev fallback (unencrypted)</button></div>
+                  </div>
+                </div>
+                <div id="pq-test-actions" class="pq-actions" hidden>
+                  <button id="pq-sign" type="button" class="btn acc sm">Sign a test transfer with this key</button>
+                  <button id="pq-sign-passkey" type="button" class="btn soft sm">Same transfer with your passkey</button>
+                  <button id="pq-tamper" type="button" class="btn ghost sm">Check a tampered signature is refused</button>
+                </div>
+                <p id="pq-tamper-result" class="mut" role="status" style="font-size:12.5px;margin:0;" hidden></p>
+                <table id="pq-cost" class="pq-cost" hidden>
+                  <thead><tr><th></th><th>ML-DSA-65 key</th><th>Passkey</th></tr></thead>
+                  <tbody>
+                    <tr><th>CPU instructions</th><td id="pq-cost-key-instructions">—</td><td id="pq-cost-passkey-instructions">—</td></tr>
+                    <tr><th>Resource fee</th><td id="pq-cost-key-fee">—</td><td id="pq-cost-passkey-fee">—</td></tr>
+                    <tr><th>Signature data</th><td id="pq-cost-key-sig">—</td><td id="pq-cost-passkey-sig">—</td></tr>
+                    <tr><th>Transaction size</th><td id="pq-cost-key-tx">—</td><td id="pq-cost-passkey-tx">—</td></tr>
+                    <tr><th>Transaction</th><td id="pq-cost-key-hash">—</td><td id="pq-cost-passkey-hash">—</td></tr>
+                  </tbody>
+                </table>
+                <p id="pq-cost-note" class="mut" style="font-size:12px;line-height:1.5;margin:0;" hidden>
+                  Both send 0 XLM from this Nido to itself. Figures are what the network declared for the signed
+                  transaction, including your Nido's check of the signature. The first transfer from a Nido also creates
+                  its XLM balance entry and pays that entry's rent, so compare the second.
+                </p>
+                <div class="pq-actions">
+                  <button id="pq-add" type="button" class="btn acc sm" hidden>Add a backup key</button>
+                  <button id="pq-remove" type="button" class="btn ghost sm" hidden>Remove this key</button>
+                </div>
+                <p id="pq-status" class="mut" role="status" style="font-size:12.5px;margin:0;"></p>
+                <div id="pq-error" class="alert danger" role="alert" hidden><div id="pq-error-text"></div></div>
+              </div>
+            </div>
+          </section>
+        </div>
+
         <!-- ============ Account policy (full inspector + builder) ============ -->
         <div class="grid-cell">
           <section id="policy-link-section">
@@ -178,6 +276,7 @@ import Nest from '../../components/Nest.astro';
   import { perchDeployment } from '../../lib/recovery/deployment.js';
   import { readRecoveryState } from '../../lib/recovery/chain.js';
   import { MODE_TEXT, PROFILE_TEXT } from '../../lib/recovery/model.js';
+  import { mountPqKeyCard } from '../../lib/pqKey/card.js';
 
   let account = contractIdFromHostname(window.location.hostname);
 
@@ -253,6 +352,9 @@ import Nest from '../../components/Nest.astro';
   // Passkey details for this device (relocated here from the account page).
   const deviceCred = account ? loadCredential(account) : null;
   renderDeviceCard(deviceCred);
+
+  // The post-quantum key card: hidden unless a verifier can check one.
+  void mountPqKeyCard(deviceCred ? account : null);
 
   function renderDeviceCard(cred: ReturnType<typeof loadCredential>): void {
     const chip = document.getElementById('passkey-status-chip') as HTMLElement | null;
@@ -440,4 +542,26 @@ import Nest from '../../components/Nest.astro';
     text-underline-offset: 2px; word-break: break-all;
   }
   :global(.rule-card .revoke[disabled]) { opacity: 0.55; cursor: default; }
+  /* Post-quantum key card. Its boxes use display rules, which would
+     otherwise override the hidden attribute. */
+  #pq-section [hidden] { display: none !important; }
+  .pq-row { cursor: pointer; border-bottom: none; border-top: 1px solid var(--line-soft); }
+  .pq-body { border-top: 1px solid var(--line-soft); padding: 14px 16px; display: grid; gap: 12px; }
+  .pq-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 12.5px; margin: 0; }
+  .pq-facts dt { color: var(--mut); }
+  .pq-facts dd { margin: 0; word-break: break-all; }
+  .pq-phrase-box { display: grid; gap: 10px; }
+  .pq-phrase { columns: 3; font-size: 13px; margin: 0; padding-left: 26px; }
+  .pq-confirm { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .pq-confirm :global(label) { font-size: 12px; color: var(--mut); display: grid; gap: 4px; }
+  .pq-confirm :global(input) { height: 38px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; font: inherit; }
+  .pq-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pq-cost { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .pq-cost th, .pq-cost td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  .pq-cost td { font-family: var(--mono); word-break: break-all; }
+  .linkbtn { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: inherit; text-decoration: underline; cursor: pointer; }
+  @media (max-width: 520px) {
+    .pq-phrase { columns: 2; }
+    .pq-confirm { grid-template-columns: 1fr; }
+  }
 </style>

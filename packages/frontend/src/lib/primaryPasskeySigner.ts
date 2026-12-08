@@ -157,24 +157,64 @@ async function prepareInvocation(operation: xdr.Operation): Promise<PreparedInvo
 
 /** A WebAuthn assertion over `challenge` by the stored credential. */
 async function passkeyAssertion(challenge: Uint8Array, credentialId: unknown): Promise<PasskeySignature> {
-  const challengeBuf = new ArrayBuffer(challenge.byteLength);
-  new Uint8Array(challengeBuf).set(challenge);
+  return (await passkeyCeremony(challenge, credentialId)).signature;
+}
+
+/** Ask a passkey ceremony for the WebAuthn PRF secret of `salt` too, and hand
+ *  it (or `null` where the authenticator gives none) to `use` before anything
+ *  is submitted. `use` may throw to stop the operation there. */
+export interface PrfRequest {
+  salt: Uint8Array;
+  use(output: Uint8Array | null): void | Promise<void>;
+}
+
+function arrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const out = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(out).set(bytes);
+  return out;
+}
+
+/** One passkey ceremony over `challenge`: its assertion, and the PRF secret
+ *  for `prfSalt` when one is asked for and the authenticator gives it. */
+async function passkeyCeremony(
+  challenge: Uint8Array,
+  credentialId: unknown,
+  prfSalt?: Uint8Array,
+): Promise<{ signature: PasskeySignature; prfOutput: Uint8Array | null }> {
   const assertion = (await navigator.credentials.get({
     publicKey: {
-      challenge: challengeBuf,
+      challenge: arrayBuffer(challenge),
       rpId: window.location.hostname,
       allowCredentials: [{ id: credentialId as Uint8Array<ArrayBuffer>, type: 'public-key' }],
       userVerification: 'required',
       timeout: 60000,
+      ...(prfSalt
+        ? { extensions: { prf: { eval: { first: arrayBuffer(prfSalt) } } } as AuthenticationExtensionsClientInputs }
+        : {}),
     },
   })) as PublicKeyCredential | null;
   if (!assertion) throw new Error('Passkey signing was cancelled.');
   const response = assertion.response as AuthenticatorAssertionResponse;
-  return parseAssertionResponse({
-    authenticatorData: response.authenticatorData,
-    clientDataJSON: response.clientDataJSON,
-    signature: response.signature,
-  });
+  const prf = (assertion.getClientExtensionResults() as { prf?: { results?: { first?: ArrayBuffer } } }).prf;
+  const first = prfSalt ? prf?.results?.first : undefined;
+  return {
+    signature: parseAssertionResponse({
+      authenticatorData: response.authenticatorData,
+      clientDataJSON: response.clientDataJSON,
+      signature: response.signature,
+    }),
+    prfOutput: first ? new Uint8Array(first) : null,
+  };
+}
+
+/** The PRF secret for `salt` from one passkey ceremony over a random
+ *  challenge that signs nothing: what unlocks a key sealed with it. `null`
+ *  where the authenticator gives none. */
+export async function passkeyPrfSecret(account: string, salt: Uint8Array): Promise<Uint8Array | null> {
+  const cred = loadCredential(account);
+  if (!cred) throw new Error(NO_DEVICE_PASSKEY);
+  const challenge = crypto.getRandomValues(new Uint8Array(32));
+  return (await passkeyCeremony(challenge, cred.credentialId, salt)).prfOutput;
 }
 
 /** Submit a prepared invocation whose `AuthPayload` is injected, and wait
@@ -237,6 +277,8 @@ export async function signAndSubmit(args: {
    *  rule, scoped to the recovery controller) instead of the rule holding
    *  this passkey that is scoped to the account itself. */
   ruleName?: string;
+  /** Also ask the signing ceremony for a PRF secret. */
+  prf?: PrfRequest;
 }): Promise<rpc.Api.SendTransactionResponse & { authHashHex: string }> {
   const cred = loadCredential(args.account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
@@ -272,7 +314,8 @@ export async function signAndSubmit(args: {
   const authHashHex = buf2hex(challengeBytes);
 
   args.onProgress?.({ phase: "sign" });
-  const parsed = await passkeyAssertion(challengeBytes, cred.credentialId);
+  const { signature: parsed, prfOutput } = await passkeyCeremony(challengeBytes, cred.credentialId, args.prf?.salt);
+  await args.prf?.use(prfOutput);
   // stellar-sdk 17 transactions are immutable: submit the signed copy.
   const assembledTx = injectPasskeySignature(
     prepared.assembledTx,
@@ -307,6 +350,8 @@ export async function applyDocWithPasskey(args: {
   baseRevision: bigint;
   approvalValidUntil?: number;
   onProgress?: Progress;
+  /** Also ask the signing ceremony for a PRF secret. */
+  prf?: PrfRequest;
 }): Promise<{ hash: string; revision: bigint }> {
   const cred = loadCredential(args.account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
@@ -368,7 +413,12 @@ export async function applyDocWithPasskey(args: {
       async sign(request) {
         args.onProgress?.({ phase: "sign" });
         // In the account's own digest dialect, not perch-js's `request.digest`.
-        const parsed = await passkeyAssertion(perch.signRequestDigest(reader, request), cred.credentialId);
+        const { signature: parsed, prfOutput } = await passkeyCeremony(
+          perch.signRequestDigest(reader, request),
+          cred.credentialId,
+          args.prf?.salt,
+        );
+        await args.prf?.use(prfOutput);
         return [
           {
             signer: { kind: 'external', verifier: signer.verifier, key: hex2buf(cred.publicKey) },
@@ -393,4 +443,103 @@ export async function applyDocWithPasskey(args: {
     if (err instanceof perch.OverLimits) throw new Error(overLimitsMessage(err, args.doc));
     throw err;
   }
+}
+
+/** What a call signed by a non-passkey key cost, from the enforce-mode
+ *  simulation of the signed transaction (which runs the account's check of
+ *  the signature and its verifier). */
+export interface KeySignedCall {
+  hash: string;
+  /** CPU instructions the signed transaction declares. */
+  instructions: number;
+  /** Its resource fee, in stroops. */
+  resourceFee: bigint;
+  /** Bytes of the signer's signature data. */
+  sigDataBytes: number;
+  /** Bytes of the signed transaction envelope. */
+  txBytes: number;
+}
+
+/** The account refused a key's signature in the enforce-mode simulation;
+ *  nothing was submitted. */
+export class KeySignatureRefused extends Error {
+  constructor(simulationError: string) {
+    super(`The account refused the signature: ${simulationError}`);
+    this.name = 'KeySignatureRefused';
+  }
+}
+
+/**
+ * Like {@link signAndSubmit}, but the account's authorization comes from
+ * `sign`: a key other than this device's passkey (an ML-DSA key), under the
+ * rule `ruleId` (an account rule, or a grant's). `sign` gets the account's
+ * auth digest and returns the signer and its signature data. The signed
+ * transaction is simulated in enforce mode first, which prices it and
+ * refuses a bad signature ({@link KeySignatureRefused}) before anything is
+ * sent; `submit: false` stops there.
+ */
+export async function signAndSubmitWithKey(args: {
+  account: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  operation: any;
+  ruleId: number;
+  sign(digest: Uint8Array): Promise<{ signer: perch.SignerKey; signature: Uint8Array }>;
+  submit?: boolean;
+  onProgress?: Progress;
+}): Promise<KeySignedCall> {
+  args.onProgress?.({ phase: "build" });
+  const prepared = await prepareInvocation(args.operation);
+  const scheme = await perch.authDigestScheme({
+    account: args.account,
+    rpcUrl: RPC_URL,
+    networkPassphrase: NETWORK_PASSPHRASE,
+  });
+  const contextRuleIds = [args.ruleId];
+  const digest = computeAuthDigest(args.account, prepared.signaturePayload, contextRuleIds, scheme);
+  args.onProgress?.({ phase: "sign" });
+  const part = await args.sign(digest);
+  const payload = perch.buildAuthPayload(
+    { account: args.account, revision: 0n, ruleIds: contextRuleIds },
+    [part],
+  );
+  const assembledTx = injectAuthPayloadXdr(
+    prepared.assembledTx,
+    payload,
+    prepared.lastLedger,
+    prepared.expirationOffset,
+  );
+  const enforced = await prepared.server.simulateTransaction(assembledTx, undefined, 'enforce', false);
+  if (rpc.Api.isSimulationError(enforced)) throw new KeySignatureRefused(enforced.error);
+  const data = (enforced as rpc.Api.SimulateTransactionSuccessResponse).transactionData.build();
+  const cost = {
+    instructions: data.resources.instructions,
+    resourceFee: BigInt(String(data.resourceFee)),
+    sigDataBytes: part.signature.length,
+    txBytes: assembledTx.toEnvelope().toXDR().length,
+  };
+  if (args.submit === false) return { hash: '', ...cost };
+  const sent = await submitPrepared({ ...prepared, assembledTx }, args.onProgress);
+  return { hash: sent.hash, ...cost };
+}
+
+/** This device's passkey as a {@link signAndSubmitWithKey} signer, under the
+ *  rule that holds it (scoped to the account itself). */
+export async function devicePasskeySigner(account: string): Promise<{
+  ruleId: number;
+  sign(digest: Uint8Array): Promise<{ signer: perch.SignerKey; signature: Uint8Array }>;
+}> {
+  const cred = loadCredential(account);
+  if (!cred) throw new Error(NO_DEVICE_PASSKEY);
+  const resolved = await resolveSignerRule(account, cred.publicKey);
+  if (!resolved) throw new Error(NOT_REGISTERED);
+  return {
+    ruleId: resolved.ruleId,
+    async sign(digest) {
+      const { signature } = await passkeyCeremony(digest, cred.credentialId);
+      return {
+        signer: { kind: 'external', verifier: resolved.verifier, key: hex2buf(cred.publicKey) },
+        signature: webAuthnSigDataBytes(signature),
+      };
+    },
+  };
 }

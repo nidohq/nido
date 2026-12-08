@@ -163,27 +163,32 @@ describe.each(NETWORKS)("a $network build", ({ network, label, other, appName })
   });
 });
 
-// The labs ML-DSA demo's throwaway Perch test stack (lib/labs/testStack.ts):
+// The post-quantum key's preview test verifier (lib/pqKey/testStack.ts):
 // absent from a mainnet build, and in a testnet build a chunk of its own that
-// only the labs page can import, on demand, once the person opts in.
-describe("the labs test-stack config", () => {
-  const testStack = JSON.parse(readFileSync(join(FRONTEND, "src/lib/labs/perch-test-stack.testnet.json"), "utf8"));
+// only the Security page can import, on demand, on a preview host once the
+// person opts in. test.nido.fyi serves this same testnet build; the host
+// check keeps it from loading there (testStack.test.ts).
+describe("the test-stack config", () => {
+  const testStack = JSON.parse(readFileSync(join(FRONTEND, "src/lib/pqKey/perch-test-stack.testnet.json"), "utf8"));
 
-  /** Every emitted file of a build that names the test stack's factory. */
+  /** Every emitted file of a build that names the test stack's ML-DSA
+   *  verifier or its registry. */
   function naming(network: string): string[] {
     const dir = outDirs.get(network)!;
     return readdirSync(dir, { recursive: true, encoding: "utf8" })
       .filter((f) => /\.(js|html|json)$/.test(f))
-      .filter((f) => readFileSync(join(dir, f), "utf8").includes(testStack.factory));
+      .filter((f) => {
+        const text = readFileSync(join(dir, f), "utf8");
+        return text.includes(testStack.mldsaVerifier) || text.includes(testStack.verifiersRegistry);
+      });
   }
 
-  it("is not in a mainnet build, whose labs page says labs are testnet-only", () => {
+  it("is not in a mainnet build, whose Security page keeps the key card hidden", () => {
     expect(naming("mainnet")).toEqual([]);
-    expect(page("mainnet", "labs/mldsa").querySelector("#labs-unavailable")).not.toBeNull();
-    expect(page("mainnet", "labs/mldsa").querySelector("#labs-toggle")).toBeNull();
+    expect(page("mainnet", "security").querySelector("#pq-cell")?.hasAttribute("hidden")).toBe(true);
   });
 
-  it("is never loaded up front by a testnet build's pages, and only the labs page can import it", () => {
+  it("is never loaded up front by a testnet build's pages, and only the Security page can import it", () => {
     const files = naming("testnet");
     expect(files).toHaveLength(1);
     const chunk = files[0]!.replace(/^.*\//, "");
@@ -192,7 +197,7 @@ describe("the labs test-stack config", () => {
       const scripts = staticScripts("testnet", html);
       expect([html, scripts.some((s) => s.endsWith(`/${chunk}`))]).toEqual([html, false]);
       const mentions = scripts.some((s) => readFileSync(join(outDirs.get("testnet")!, s), "utf8").includes(chunk));
-      expect([html, mentions]).toEqual([html, html === "labs/mldsa/index.html"]);
+      expect([html, mentions]).toEqual([html, html === "security/index.html"]);
     }
   });
 });
