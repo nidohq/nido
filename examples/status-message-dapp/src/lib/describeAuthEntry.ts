@@ -27,13 +27,13 @@ const CONTRACT_FN = "sorobanAuthorizedFunctionTypeContractFn"
 export function decodeContractCall(
 	invocation: xdr.SorobanAuthorizedInvocation,
 ): DecodedCall | null {
-	const fn = invocation.function()
-	if (fn.switch().name !== CONTRACT_FN) return null
-	const call = fn.contractFn()
+	const fn = invocation.function
+	if (fn.type !== CONTRACT_FN) return null
+	const call = fn.contractFn
 	return {
-		contract: Address.fromScAddress(call.contractAddress()).toString(),
-		fn: call.functionName().toString(),
-		args: call.args().map((a) => scValToNative(a)),
+		contract: Address.fromScAddress(call.contractAddress).toString(),
+		fn: call.functionName.toString(),
+		args: call.args.map((a) => scValToNative(a)),
 	}
 }
 
