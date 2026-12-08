@@ -28,7 +28,9 @@ import {
   executeArgs,
   fundThrowaway,
   readAccount,
+  NotLanded,
   ruleId,
+  TX_TIMEOUT_SECONDS,
   type CallResult,
   type SignerPart,
 } from "./chain";
@@ -42,6 +44,10 @@ import { assertDemoPasskey, createDemoPasskey } from "./passkey";
  *  point is the account's authorization of it. */
 export const DEMO_CALL_FN = "version";
 
+/** How long after signing a pending enrolment may still land: the
+ *  transaction's time bound and a minute's margin, in milliseconds. */
+export const PENDING_WINDOW_MS = (TX_TIMEOUT_SECONDS + 60) * 1000;
+
 export interface DemoState {
   v: 1;
   /** The stack this state belongs to (its factory); state from another stack
@@ -53,6 +59,12 @@ export interface DemoState {
   createTx?: string;
   enrolTx?: string;
   key?: KeyRecord;
+  /** A key whose enrolment was signed but is not yet known to have landed,
+   *  with the hash of the document that enrols it and the time (ms) after
+   *  which its transaction can no longer land. */
+  pendingKey?: KeyRecord;
+  pendingDocHash?: string;
+  pendingUntil?: number;
 }
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -68,6 +80,10 @@ export function loadDemoState(stack: Pick<TestStack, "factory">, store: Store = 
       const s = JSON.parse(raw) as DemoState;
       if (s.v === 1 && s.factory === stack.factory) {
         if (s.key) s.key = parseKeyRecord(JSON.stringify(s.key)) ?? undefined;
+        if (s.pendingKey) s.pendingKey = parseKeyRecord(JSON.stringify(s.pendingKey)) ?? undefined;
+        if (!s.pendingKey || typeof s.pendingDocHash !== "string" || typeof s.pendingUntil !== "number") {
+          clearPending(s);
+        }
         return s;
       }
     }
@@ -75,6 +91,12 @@ export function loadDemoState(stack: Pick<TestStack, "factory">, store: Store = 
     // An unreadable state starts over.
   }
   return { v: 1, factory: stack.factory };
+}
+
+function clearPending(state: DemoState): void {
+  delete state.pendingKey;
+  delete state.pendingDocHash;
+  delete state.pendingUntil;
 }
 
 export function saveDemoState(state: DemoState, store: Store = localStorage): void {
@@ -188,18 +210,58 @@ export async function enrolMlDsa(
       } else {
         throw new NoPrf();
       }
+      state.pendingKey = record;
+      state.pendingDocHash = hash;
+      state.pendingUntil = Date.now() + PENDING_WINDOW_MS;
+      saveDemoState(state);
       progress("Submitting the document…");
       return passkeyPart(stack, state, signature);
     },
+  }).catch((err: unknown) => {
+    if (err instanceof NotLanded) {
+      clearPending(state);
+      saveDemoState(state);
+    }
+    throw err;
   });
   state.key = record;
   state.enrolTx = result.landed?.hash;
+  clearPending(state);
   saveDemoState(state);
 
   const after = await readAccount(chain, fee, state.account);
   ruleId(after, PQ_RULE);
   if (after.docHash !== hash) throw new Error("The account's applied document is not the one just signed.");
   return { phrase: seedToMnemonic(seed), result, docHash: hash };
+}
+
+/** What to do with a pending enrolment, given the account's applied document:
+ *  promote its key if that document is the one applied, drop it once its
+ *  transaction can no longer land, and wait until then. */
+export function settlePending(
+  pending: { docHash: string; until: number },
+  appliedDocHash: string | null,
+  now: number,
+): "promote" | "drop" | "wait" {
+  if (appliedDocHash === pending.docHash) return "promote";
+  return now > pending.until ? "drop" : "wait";
+}
+
+/** Finish an enrolment whose outcome was never seen (the page closed, or the
+ *  wait for the transaction failed), by reading the account. */
+export async function resumeEnrolment(stack: TestStack, state: DemoState, progress: Progress): Promise<void> {
+  if (!state.pendingKey || !state.account) return;
+  progress("Checking whether the last enrolment landed…");
+  const account = await readAccount(chainFor(stack), await payer(state, progress), state.account);
+  const outcome = settlePending(
+    { docHash: state.pendingDocHash!, until: state.pendingUntil! },
+    account.docHash,
+    Date.now(),
+  );
+  if (outcome === "wait") return;
+  if (outcome === "promote") state.key = state.pendingKey;
+  clearPending(state);
+  saveDemoState(state);
 }
 
 /** The enrolled key's seed: a passkey ceremony for a PRF record, none for

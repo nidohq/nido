@@ -44,6 +44,9 @@ test.describe('@testnet labs: ML-DSA signer on the Perch test stack', () => {
     await expect(page.locator('#backup-nag')).toBeVisible();
 
     const words = await page.locator('#phrase li').allTextContents();
+    await expect(page.locator('#confirm-box')).toBeHidden();
+    await page.locator('#written-btn').click();
+    await expect(page.locator('#phrase')).toBeHidden();
     for (const input of await page.locator('#confirm-inputs input').all()) {
       const position = Number(await input.getAttribute('data-position'));
       await input.fill(words[position - 1]!);

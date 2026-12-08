@@ -29,6 +29,8 @@ import {
 } from "@stellar/stellar-sdk";
 
 export const FRIENDBOT_URL = "https://friendbot.stellar.org";
+/** Seconds a built transaction stays valid: after that it cannot land. */
+export const TX_TIMEOUT_SECONDS = 300;
 /** Ledgers an auth entry's signature stays valid: about ten minutes. */
 export const SIGNATURE_LEDGERS = 120;
 
@@ -55,7 +57,7 @@ async function build(chain: Chain, payer: Keypair, contract: string, fn: string,
   const source = await chain.server.getAccount(payer.publicKey());
   return new TransactionBuilder(source, { fee: "10000000", networkPassphrase: chain.passphrase })
     .addOperation(Operation.invokeContractFunction({ contract, function: fn, args }))
-    .setTimeout(300)
+    .setTimeout(TX_TIMEOUT_SECONDS)
     .build();
 }
 
@@ -79,17 +81,31 @@ export interface Landed {
   feeCharged: bigint;
 }
 
-async function sendAndWait(chain: Chain, tx: Transaction): Promise<Landed> {
+/** A signed transaction that did not take effect and no longer can: it was
+ *  never sent, the network turned it away, or it landed and failed. Any other
+ *  error leaves its outcome unknown. */
+export class NotLanded extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotLanded";
+  }
+}
+
+/** Submit and wait for the result. Throws `NotLanded` when the transaction
+ *  certainly took no effect. */
+export async function sendAndWait(chain: Pick<Chain, "server">, tx: Transaction): Promise<Landed> {
   const sent = await chain.server.sendTransaction(tx);
   if (sent.status === "ERROR") {
-    throw new Error(`The network refused the transaction: ${sent.errorResult?.result().switch().name ?? "unknown"}`);
+    throw new NotLanded(`The network refused the transaction: ${sent.errorResult?.result().switch().name ?? "unknown"}`);
   }
+  if (sent.status === "TRY_AGAIN_LATER") throw new NotLanded("The network is busy and did not take the transaction.");
   if (sent.status !== "PENDING") throw new Error(`The network answered ${sent.status} for ${sent.hash}.`);
   let got = await chain.server.getTransaction(sent.hash);
   for (let i = 0; got.status === "NOT_FOUND" && i < 40; i++) {
     await new Promise((r) => setTimeout(r, 1500));
     got = await chain.server.getTransaction(sent.hash);
   }
+  if (got.status === "FAILED") throw new NotLanded(`Transaction ${sent.hash} FAILED.`);
   if (got.status !== "SUCCESS") throw new Error(`Transaction ${sent.hash} ${got.status}.`);
   return { hash: sent.hash, ledger: got.ledger, feeCharged: BigInt(got.resultXdr.feeCharged().toString()) };
 }
@@ -202,8 +218,19 @@ function accountEntry(entries: xdr.SorobanAuthorizationEntry[], account: string)
   return i;
 }
 
+/** The enforce-mode simulation of a signed call failed: the account, or its
+ *  verifier, did not accept the signature. Nothing was submitted. */
+export class SignatureRefused extends NotLanded {
+  constructor(simulationError: string) {
+    super(`The account refused the signature: ${simulationError}`);
+    this.name = "SignatureRefused";
+  }
+}
+
 /** Call `contract.fn(args)` authorized by one signer of `account`, and report
- *  its cost. An enforce-mode simulation that refuses the signature throws. */
+ *  its cost. An enforce-mode simulation that refuses the signature throws
+ *  `SignatureRefused`; any other failure between signing and sending throws
+ *  `NotLanded`. */
 export async function authorizedCall(chain: Chain, payer: Keypair, call: AuthorizedCall): Promise<CallResult> {
   const tx = await build(chain, payer, call.contract, call.fn, call.args);
   const recorded = await chain.server.simulateTransaction(tx);
@@ -218,6 +245,26 @@ export async function authorizedCall(chain: Chain, payer: Keypair, call: Authori
   const payload = buildAuthHashAt(entry, chain.passphrase, expiration);
   const digest = signingDigest(call.account, payload, [call.ruleId]);
   const part = await call.sign(digest);
+  const { assembled, cost } = await prepare(chain, payer, call, entries, at, entry, expiration, part).catch(
+    (err: unknown) => {
+      throw err instanceof NotLanded ? err : new NotLanded(err instanceof Error ? err.message : String(err));
+    },
+  );
+  if (call.submit === false) return cost;
+  return { ...cost, landed: await sendAndWait(chain, assembled) };
+}
+
+/** The signed, priced transaction for an authorized call, and its cost. */
+async function prepare(
+  chain: Chain,
+  payer: Keypair,
+  call: AuthorizedCall,
+  entries: xdr.SorobanAuthorizationEntry[],
+  at: number,
+  entry: xdr.SorobanAuthorizationEntry,
+  expiration: number,
+  part: SignerPart,
+): Promise<{ assembled: Transaction; cost: CallCost }> {
   const creds = entry.credentials().address();
   creds.signatureExpirationLedger(expiration);
   creds.signature(
@@ -230,11 +277,11 @@ export async function authorizedCall(chain: Chain, payer: Keypair, call: Authori
     .addOperation(
       Operation.invokeContractFunction({ contract: call.contract, function: call.fn, args: call.args, auth: signedEntries }),
     )
-    .setTimeout(300)
+    .setTimeout(TX_TIMEOUT_SECONDS)
     .build();
   const enforced = await chain.server.simulateTransaction(signedTx, undefined, "enforce");
   const refused = simError(enforced);
-  if (refused) throw new Error(`The account refused the signature: ${refused}`);
+  if (refused) throw new SignatureRefused(refused);
   const final = enforced as rpc.Api.SimulateTransactionSuccessResponse;
   const assembled = rpc.assembleTransaction(signedTx, final).build();
   assembled.sign(payer);
@@ -246,8 +293,7 @@ export async function authorizedCall(chain: Chain, payer: Keypair, call: Authori
     sigDataBytes: part.signature.length,
     txBytes: assembled.toEnvelope().toXDR().length,
   };
-  if (call.submit === false) return cost;
-  return { ...cost, landed: await sendAndWait(chain, assembled) };
+  return { assembled, cost };
 }
 
 /** `apply_doc(doc_json, 0, Some(expected_revision))`. */

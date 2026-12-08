@@ -89,6 +89,9 @@ const labsBuild = import.meta.env.PUBLIC_STELLAR_NETWORK === "testnet";
                 </div>
               </div>
             </div>
+            <p id="pending-note" class="small" role="status" hidden>
+              An enrolment may still be landing. Reload this page in a few minutes.
+            </p>
             <dl id="enrol-info" class="facts" hidden>
               <dt>Key storage</dt><dd id="custody"></dd>
               <dt>Signer key</dt><dd id="commitment" class="mono"></dd>
@@ -101,6 +104,7 @@ const labsBuild = import.meta.env.PUBLIC_STELLAR_NETWORK === "testnet";
                 passkey. This is a throwaway test key; never reuse these words.
               </p>
               <ol id="phrase" class="phrase mono" hidden></ol>
+              <button id="written-btn" type="button" class="btn acc sm" hidden>I have written it down</button>
               <button id="reveal-btn" type="button" class="btn soft sm" hidden>Show the phrase again</button>
               <div id="confirm-box" hidden>
                 <p class="small">Type these words from the phrase to confirm you have it:</p>
@@ -193,21 +197,26 @@ const labsBuild = import.meta.env.PUBLIC_STELLAR_NETWORK === "testnet";
     forgetDemoState,
     loadDemoState,
     NoPrf,
+    resumeEnrolment,
     saveDemoState,
     unlockSeed,
     type DemoState,
   } from "../../../lib/labs/mldsa/demo";
   import { confirmationPositions, confirmsPhrase, seedToMnemonic } from "../../../lib/labs/mldsa/custody";
-  import type { CallResult } from "../../../lib/labs/mldsa/chain";
+  import { SignatureRefused, type CallResult } from "../../../lib/labs/mldsa/chain";
 
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
   const explorer = (hash: string) => `https://stellar.expert/explorer/testnet/tx/${hash}`;
 
   let stack: TestStack | null = null;
   let state: DemoState | null = null;
-  /** The phrase while it is on screen; never stored. */
+  /** The phrase while it is being shown or confirmed; never stored. */
   let phrase: string | null = null;
+  /** The words are hidden and the confirmation inputs are up. */
+  let confirming = false;
   let positions: number[] = [];
+  /** A demo action is in progress: every action button is disabled. */
+  let busy = false;
 
   function show(id: string, on: boolean) {
     const el = $(id);
@@ -236,20 +245,22 @@ const labsBuild = import.meta.env.PUBLIC_STELLAR_NETWORK === "testnet";
   }
 
   function renderPhrase() {
-    const list = $("phrase");
-    if (!list) return;
-    list.replaceChildren(
-      ...(phrase ?? "").split(" ").filter(Boolean).map((w) => {
+    const unconfirmed = state?.key?.backupConfirmed === false;
+    const wordsShown = phrase !== null && !confirming;
+    const asking = phrase !== null && confirming && unconfirmed;
+    $("phrase")?.replaceChildren(
+      ...(wordsShown ? phrase!.split(" ") : []).map((w) => {
         const li = document.createElement("li");
         li.textContent = w;
         return li;
       }),
     );
-    show("phrase", phrase !== null);
-    show("reveal-btn", phrase === null && state?.key?.backupConfirmed === false);
-    show("confirm-box", phrase !== null && state?.key?.backupConfirmed === false);
+    show("phrase", wordsShown);
+    show("written-btn", wordsShown && unconfirmed);
+    show("reveal-btn", !wordsShown && unconfirmed);
+    show("confirm-box", asking);
     const inputs = $("confirm-inputs");
-    if (inputs && phrase !== null && positions.length === 0) {
+    if (inputs && asking && positions.length === 0) {
       positions = confirmationPositions();
       inputs.replaceChildren(
         ...positions.map((p) => {
@@ -270,13 +281,22 @@ const labsBuild = import.meta.env.PUBLIC_STELLAR_NETWORK === "testnet";
     const s = state;
     const hasAccount = Boolean(s?.account);
     const hasKey = Boolean(s?.key);
+    const pending = Boolean(s?.pendingKey);
+    show("pending-note", pending);
     show("account-info", hasAccount);
     text("account-addr", s?.account ?? "");
     link("account-tx", s?.createTx);
-    ($<HTMLButtonElement>("create-btn")!).disabled = hasAccount;
-    ($<HTMLButtonElement>("enrol-btn")!).disabled = !hasAccount || hasKey;
-    for (const id of ["mldsa-btn", "tamper-btn"]) ($<HTMLButtonElement>(id)!).disabled = !hasKey;
-    ($<HTMLButtonElement>("passkey-btn")!).disabled = !hasAccount;
+    const enable = (id: string, on: boolean) => {
+      const btn = $<HTMLButtonElement>(id);
+      if (btn) btn.disabled = busy || !on;
+    };
+    enable("create-btn", !hasAccount);
+    enable("enrol-btn", hasAccount && !hasKey && !pending);
+    enable("devraw-btn", hasAccount && !hasKey && !pending);
+    enable("mldsa-btn", hasKey);
+    enable("tamper-btn", hasKey);
+    enable("passkey-btn", hasAccount);
+    for (const id of ["reveal-btn", "reset-btn"]) enable(id, true);
     show("enrol-info", hasKey);
     if (s?.key) {
       text(
@@ -318,15 +338,17 @@ const labsBuild = import.meta.env.PUBLIC_STELLAR_NETWORK === "testnet";
     }
   }
 
-  async function run(button: string, work: () => Promise<void>) {
-    const btn = $<HTMLButtonElement>(button);
+  async function run(work: () => Promise<void>) {
+    if (busy) return;
+    busy = true;
     clearError();
-    if (btn) btn.disabled = true;
+    render();
     try {
       await work();
     } catch (err) {
       fail(err);
     } finally {
+      busy = false;
       render();
     }
   }
@@ -336,6 +358,7 @@ const labsBuild = import.meta.env.PUBLIC_STELLAR_NETWORK === "testnet";
     try {
       const out = await enrolMlDsa(stack!, state!, allowDevRaw, status);
       phrase = out.phrase;
+      confirming = false;
       positions = [];
       status("Enrolled. The account now has the pq-backstop rule.");
     } catch (err) {
@@ -350,19 +373,25 @@ const labsBuild = import.meta.env.PUBLIC_STELLAR_NETWORK === "testnet";
 
   function wire() {
     $("create-btn")?.addEventListener("click", () =>
-      run("create-btn", async () => {
+      run(async () => {
         await createDemoAccount(stack!, state!, status);
         status("Account created.");
       }),
     );
-    $("enrol-btn")?.addEventListener("click", () => run("enrol-btn", () => enrol(false)));
-    $("devraw-btn")?.addEventListener("click", () => run("devraw-btn", () => enrol(true)));
+    $("enrol-btn")?.addEventListener("click", () => run(() => enrol(false)));
+    $("devraw-btn")?.addEventListener("click", () => run(() => enrol(true)));
     $("reveal-btn")?.addEventListener("click", () =>
-      run("reveal-btn", async () => {
-        phrase = seedToMnemonic(await unlockSeed(state!));
+      run(async () => {
+        phrase ??= seedToMnemonic(await unlockSeed(state!));
+        confirming = false;
         positions = [];
+        text("confirm-msg", "");
       }),
     );
+    $("written-btn")?.addEventListener("click", () => {
+      confirming = true;
+      render();
+    });
     $("confirm-btn")?.addEventListener("click", () => {
       const answers: Record<number, string> = {};
       for (const input of document.querySelectorAll<HTMLInputElement>("#confirm-inputs input")) {
@@ -372,6 +401,7 @@ const labsBuild = import.meta.env.PUBLIC_STELLAR_NETWORK === "testnet";
         state.key.backupConfirmed = true;
         saveDemoState(state);
         phrase = null;
+        confirming = false;
         text("confirm-msg", "");
         render();
       } else {
@@ -379,7 +409,7 @@ const labsBuild = import.meta.env.PUBLIC_STELLAR_NETWORK === "testnet";
       }
     });
     $("mldsa-btn")?.addEventListener("click", () =>
-      run("mldsa-btn", async () => {
+      run(async () => {
         status("Unlocking the ML-DSA key…");
         const seed = await unlockSeed(state!);
         const r = await callWithMlDsa(stack!, state!, seed, status);
@@ -388,23 +418,25 @@ const labsBuild = import.meta.env.PUBLIC_STELLAR_NETWORK === "testnet";
       }),
     );
     $("passkey-btn")?.addEventListener("click", () =>
-      run("passkey-btn", async () => {
+      run(async () => {
         const r = await callWithPasskey(stack!, state!, status);
         renderCost("passkey", r);
         status("Submitted with the passkey.");
       }),
     );
     $("tamper-btn")?.addEventListener("click", () =>
-      run("tamper-btn", async () => {
+      run(async () => {
         status("Unlocking the ML-DSA key…");
+        show("tamper-result", false);
         const seed = await unlockSeed(state!);
-        show("tamper-result", true);
         try {
           await callWithMlDsa(stack!, state!, seed, status, true);
           text("tamper-result", "The tampered signature was NOT refused.");
         } catch (err) {
-          text("tamper-result", `Refused, as it should be: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`);
+          if (!(err instanceof SignatureRefused)) throw err;
+          text("tamper-result", `Refused, as it should be: ${err.message.slice(0, 200)}`);
         }
+        show("tamper-result", true);
         status("");
       }),
     );
@@ -412,6 +444,7 @@ const labsBuild = import.meta.env.PUBLIC_STELLAR_NETWORK === "testnet";
       forgetDemoState();
       state = stack ? loadDemoState(stack) : null;
       phrase = null;
+      confirming = false;
       positions = [];
       status("");
       clearError();
@@ -429,6 +462,12 @@ const labsBuild = import.meta.env.PUBLIC_STELLAR_NETWORK === "testnet";
     text("labs-stack-label", stack.label);
     state = loadDemoState(stack);
     render();
+    if (state.pendingKey) {
+      await run(async () => {
+        await resumeEnrolment(stack!, state!, status);
+        status("");
+      });
+    }
   }
 
   if (LABS_BUILD) {

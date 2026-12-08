@@ -20,6 +20,7 @@ import {
   fundThrowaway,
   readAccount,
   ruleId,
+  SignatureRefused,
   type SignerPart,
 } from "./chain";
 import { ADMIN_RULE, backstopDoc, docBytes, PQ_RULE } from "./doc";
@@ -97,7 +98,7 @@ describe.skipIf(!live)("the demo on the live test stack", () => {
           return { signer: { kind: "external", verifier: stack.mldsaVerifier, key: key.commitment }, signature };
         },
       }),
-    ).rejects.toThrow(/refused/);
+    ).rejects.toBeInstanceOf(SignatureRefused);
 
     console.log(
       JSON.stringify(

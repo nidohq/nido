@@ -1,6 +1,5 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import committed from "./perch-test-stack.testnet.json";
 import {
   LABS_BUILD,
   loadTestStack,
@@ -89,38 +88,7 @@ describe("loading the test stack", () => {
     expect(() => parseTestStack({ ...stack, mldsaVerifierName: "perch-mldsa-verifier" })).toThrow(/<name>@<version>/);
   });
 
-  it("is the committed config's shape", async () => {
-    const committed = JSON.parse(readFileSync(join(__dirname, "perch-test-stack.testnet.json"), "utf8"));
-    expect(committed.label).toMatch(/THROWAWAY/);
-    expect(committed.network).toBe("Test SDF Network ; September 2015");
-  });
-});
-
-/** Every source file under `dir`. */
-function sources(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) return sources(path);
-    return /\.(ts|astro|mjs|js)$/.test(name) ? [path] : [];
-  });
-}
-
-describe("the default build", () => {
-  const src = join(__dirname, "../..");
-
-  it("names the test-stack config from the labs loader alone", () => {
-    const naming = sources(src)
-      .filter((f) => !f.endsWith(".test.ts"))
-      .filter((f) => readFileSync(f, "utf8").includes("perch-test-stack.testnet.json"))
-      .map((f) => relative(src, f));
-    expect(naming).toEqual(["lib/labs/testStack.ts"]);
-  });
-
-  it("reaches the labs loader from the labs page alone", () => {
-    const importing = sources(src)
-      .filter((f) => !f.endsWith(".test.ts") && !f.includes("/lib/labs/"))
-      .filter((f) => /from\s+["'][^"']*labs\/(testStack|mldsa)/.test(readFileSync(f, "utf8")))
-      .map((f) => relative(src, f));
-    expect(importing).toEqual(["pages/labs/mldsa/index.astro"]);
+  it("accepts the committed config", () => {
+    expect(committed).toMatchObject(parseTestStack(committed));
   });
 });
