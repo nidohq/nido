@@ -71,8 +71,8 @@ export function hasSessionKey(account: string, contractId: string): boolean {
 /** Param names for a contract function (from its spec) — labels the sheet's args. */
 function specParamNames(client: Client, fnName: string): string[] {
 	try {
-		const f = client.spec.funcs().find((x) => x.name().toString() === fnName)
-		return f ? f.inputs().map((i) => i.name().toString()) : []
+		const f = client.spec.funcs().find((x) => x.name.toString() === fnName)
+		return f ? f.inputs.map((i) => i.name.toString()) : []
 	} catch {
 		return []
 	}
@@ -167,7 +167,7 @@ export async function signSessionCallInPage<T extends InjectableTx>(opts: {
 	// (what-you-see-is-what-you-sign) rather than restating app inputs, so the
 	// sheet provably reflects the signed payload. Values render via textContent,
 	// so decoded user input (the message) can't inject into the dialog.
-	const call = decodeContractCall(authEntry.rootInvocation())
+	const call = decodeContractCall(authEntry.rootInvocation)
 	const details = call
 		? buildApprovalDetails(call, paramNames?.(call.fn) ?? [])
 		: [{ label: "Warning", value: "Could not decode this authorization." }]
@@ -184,8 +184,10 @@ export async function signSessionCallInPage<T extends InjectableTx>(opts: {
 	)
 
 	// Inject the session-key signature into the built tx's auth entry in OZ
-	// v0.7 AuthPayload shape, threading the same contextRuleIds.
-	injectPasskeySignature(
+	// v0.7 AuthPayload shape, threading the same contextRuleIds. stellar-sdk 17
+	// serializes a Transaction from its own copy of the XDR, so the signature
+	// lands only in the transaction this returns; `tx` stays unsigned.
+	const signed = injectPasskeySignature(
 		tx,
 		parsed,
 		verifierAddress,
@@ -194,7 +196,7 @@ export async function signSessionCallInPage<T extends InjectableTx>(opts: {
 		opts.expirationOffset,
 		contextRuleIds,
 	)
-	return { tx }
+	return { tx: signed as T }
 }
 
 /**
