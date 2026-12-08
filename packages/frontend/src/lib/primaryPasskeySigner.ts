@@ -34,8 +34,11 @@ import { RELAYER_SIM_SOURCE, RPC_URL, NETWORK_PASSPHRASE } from './network';
 import { relayerSubmitAndConfirm, classicSubmitAndPoll } from './signing/submit';
 
 // Friendbot has no mainnet equivalent (testnet-only faucet) -- not migrated
-// to network.ts. getSubmitter() below is only reached in classic (non-relayer)
-// mode, which mainnet account creation doesn't use yet (see docs/TODO_meridian.md).
+// to network.ts. The signing paths here reach getSubmitter() below in classic
+// (non-relayer) mode, which mainnet account creation doesn't use yet (see
+// docs/TODO_meridian.md), and on a relayer build only through the `classic`
+// option: the post-quantum test transfers, which exist on testnet PR previews
+// only (pqKey/chain.ts).
 const FRIENDBOT_URL = 'https://friendbot.stellar.org';
 
 // The expiration offset (relayer-mode auth-entry validity window) is computed by
@@ -105,7 +108,8 @@ async function prepareInvocation(
   //    Relayer mode: no ephemeral G is created or funded — recording-mode
   //    simulation just needs SOME existing on-chain source account, so we use
   //    the relayer's (public) fund address. It never signs and never pays here.
-  //    Classic mode: friendbot-funded ephemeral G as before.
+  //    Classic mode, or `opts.classic` on a relayer build: friendbot-funded
+  //    ephemeral G.
   const submitter = viaRelayer ? null : await getSubmitter();
   if (viaRelayer && !RELAYER_SIM_SOURCE) {
     throw new Error('Relayer misconfigured: PUBLIC_RELAYER_URL is set but PUBLIC_RELAYER_SIM_SOURCE is not.');
@@ -262,8 +266,10 @@ async function submitPrepared(
  *    matches the registered credential.
  *  - Classic mode only: the persisted ephemeral G-address submitter exists or
  *    can be minted via friendbot (handled internally). In relayer mode
- *    (PUBLIC_RELAYER_URL set) no ephemeral keypair is created — the relayer
- *    submits and the response is synthesized from its confirmation.
+ *    (PUBLIC_RELAYER_URL set) this function creates no ephemeral keypair — the
+ *    relayer submits and the response is synthesized from its confirmation.
+ *    (`signAndSubmitWithKey`'s `classic` option is the one relayer-build path
+ *    that does mint it.)
  *
  * Returns the send-transaction response. Throws if no passkey is found or
  * if WebAuthn is denied.
