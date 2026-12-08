@@ -333,6 +333,9 @@ export function zeroTransfer(account: string): xdr.Operation {
 }
 
 /** The zero transfer, signed by the test key alone under its grant rule.
+ *  Both test transfers are sent from this browser's Friendbot-funded
+ *  testnet key, not the relayer: they exist on previews only, and the
+ *  relayer refuses busy roots such as the XLM token (`POOL_CAPACITY`).
  *  `tamper` flips one signature bit and only simulates, to show the
  *  account refuses it. */
 export async function transferWithKey(
@@ -348,6 +351,7 @@ export async function transferWithKey(
     operation: zeroTransfer(account),
     ruleId,
     submit: !tamper,
+    classic: true,
     async sign(digest) {
       const signature = signSigData(key, digest);
       // A byte inside the 3,309-byte signature (the XDR ends in 3 padding
@@ -369,5 +373,5 @@ export async function transferWithPasskey(account: string): Promise<KeySignedCal
     xdr.ScVal.scvVec([me, me, nativeToScVal(0n, { type: "i128" })]),
   );
   const passkey = await devicePasskeySigner(account);
-  return signAndSubmitWithKey({ account, operation, ruleId: passkey.ruleId, sign: passkey.sign });
+  return signAndSubmitWithKey({ account, operation, ruleId: passkey.ruleId, sign: passkey.sign, classic: true });
 }

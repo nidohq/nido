@@ -86,12 +86,18 @@ interface PreparedInvocation {
   fee: bigint;
   submitter: Keypair | null;
   server: rpc.Server;
+  /** Submit through the relayer (else from `submitter`). */
+  viaRelayer: boolean;
 }
 
 /** Simulate `operation` against the account (recording mode, which learns
  *  the account's auth entry) and assemble it. */
-async function prepareInvocation(operation: xdr.Operation): Promise<PreparedInvocation> {
+async function prepareInvocation(
+  operation: xdr.Operation,
+  opts: { classic?: boolean } = {},
+): Promise<PreparedInvocation> {
   const server = new rpc.Server(RPC_URL);
+  const viaRelayer = relayerEnabled() && !opts.classic;
 
   // 1. Pick the simulation source account. This is the tx source/fee-payer,
   //    NOT the smart account itself.
@@ -100,8 +106,8 @@ async function prepareInvocation(operation: xdr.Operation): Promise<PreparedInvo
   //    simulation just needs SOME existing on-chain source account, so we use
   //    the relayer's (public) fund address. It never signs and never pays here.
   //    Classic mode: friendbot-funded ephemeral G as before.
-  const submitter = relayerEnabled() ? null : await getSubmitter();
-  if (relayerEnabled() && !RELAYER_SIM_SOURCE) {
+  const submitter = viaRelayer ? null : await getSubmitter();
+  if (viaRelayer && !RELAYER_SIM_SOURCE) {
     throw new Error('Relayer misconfigured: PUBLIC_RELAYER_URL is set but PUBLIC_RELAYER_SIM_SOURCE is not.');
   }
   const sourceAccount = submitter
@@ -152,6 +158,7 @@ async function prepareInvocation(operation: xdr.Operation): Promise<PreparedInvo
     fee: BigInt(successSim.minResourceFee ?? '0'),
     submitter,
     server,
+    viaRelayer,
   };
 }
 
@@ -224,7 +231,7 @@ async function submitPrepared(
   onProgress?: Progress,
 ): Promise<rpc.Api.SendTransactionResponse> {
   onProgress?.({ phase: "submit" });
-  if (relayerEnabled()) {
+  if (p.viaRelayer) {
     // The Channels plugin re-simulates server-side in enforce mode, builds
     // the footprint itself, and a channel account becomes the tx source with
     // the fund account fee-bumping — the enforce re-sim + fee refit + G
@@ -485,10 +492,13 @@ export async function signAndSubmitWithKey(args: {
   ruleId: number;
   sign(digest: Uint8Array): Promise<{ signer: perch.SignerKey; signature: Uint8Array }>;
   submit?: boolean;
+  /** Submit from this browser's Friendbot-funded testnet key, not the
+   *  relayer (testnet only: Friendbot has no mainnet). */
+  classic?: boolean;
   onProgress?: Progress;
 }): Promise<KeySignedCall> {
   args.onProgress?.({ phase: "build" });
-  const prepared = await prepareInvocation(args.operation);
+  const prepared = await prepareInvocation(args.operation, { classic: args.classic });
   const scheme = await perch.authDigestScheme({
     account: args.account,
     rpcUrl: RPC_URL,
