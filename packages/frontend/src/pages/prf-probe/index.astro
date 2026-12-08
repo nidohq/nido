@@ -12,6 +12,14 @@ import { APP_NAME } from "../../lib/network";
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- Holds the page to its own files: the host injects an analytics beacon
+         into served pages, and this keeps it from loading or reporting. The
+         built page has no inline script or style (astro dev does, so this page
+         renders unstyled there). -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="robots" content="noindex, nofollow" />
     <meta name="color-scheme" content="light" />
