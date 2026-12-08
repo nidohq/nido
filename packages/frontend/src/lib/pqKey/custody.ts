@@ -1,5 +1,5 @@
 /**
- * Where the demo keeps an ML-DSA key (nidohq/nido#145's chosen option).
+ * Where the wallet keeps an ML-DSA key (nidohq/nido#145's chosen option).
  *
  * - **The seed, not the key.** The record holds the 32-byte keygen seed;
  *   `keyFromSeed` re-derives the 4,032-byte secret key when signing.
@@ -125,7 +125,7 @@ export type Custody =
   /** In clear: the dev fallback for an authenticator without PRF. */
   | { kind: "dev-raw"; seed: string };
 
-/** What the demo stores for one enrolled ML-DSA key. Hex throughout. */
+/** What the wallet stores for one enrolled ML-DSA key. Hex throughout. */
 export interface KeyRecord {
   v: 1;
   publicKey: string;
