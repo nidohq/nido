@@ -1,0 +1,167 @@
+---
+// WebAuthn PRF support probe. A throwaway page for checking, on real devices,
+// what the WebAuthn PRF extension does there. Deliberately standalone: no
+// NidoLayout (its storage, sidebar and web-font requests), no navigation link,
+// noindex, and the script (./_probe.ts) makes no network request at all.
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#FFF8F0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>WebAuthn PRF probe</title>
+  </head>
+  <body>
+    <div class="stage">
+      <div class="appwrap">
+        <main class="col">
+          <div class="col-scroll">
+            <div class="probe">
+              <header>
+                <p class="chip warn">Test page · testnet preview</p>
+                <h1 class="disp">WebAuthn PRF probe</h1>
+                <p>
+                  This page checks whether this browser and your passkey provider support the
+                  WebAuthn <b>PRF</b> extension. It creates one throwaway passkey called
+                  <b>“Nido PRF probe (throwaway)”</b>, reads it back, and shows what came back.
+                </p>
+                <p>
+                  Nothing is sent anywhere: no account, no wallet, no network requests, no
+                  analytics. The secret value a passkey returns is never shown; the page shows a
+                  short fingerprint of it (8 characters), which is enough to tell whether two
+                  devices got the same value.
+                </p>
+                <p class="probe-note">
+                  Press the steps in order. Each button opens at most one passkey prompt.
+                  Cancelling a prompt is fine: it is recorded as a result.
+                </p>
+              </header>
+
+              <div id="out-page" class="probe-out" aria-live="polite"></div>
+
+              <section class="card probe-step">
+                <h2><span class="probe-n">1</span> Environment</h2>
+                <p>Browser, platform and what WebAuthn says it can do.</p>
+                <button id="btn-env" type="button" class="btn soft sm">Check environment</button>
+                <div id="out-env" class="probe-out" aria-live="polite"></div>
+              </section>
+
+              <section class="card probe-step">
+                <h2><span class="probe-n">2</span> Create a throwaway probe passkey</h2>
+                <p>
+                  Creates a passkey for <span class="mono" id="rp-id"></span>, named
+                  “Nido PRF probe (throwaway)”, with a user name like
+                  <span class="mono">prf-probe-2026-01-31-1430</span>. It is separate from any
+                  real Nido passkey.
+                </p>
+                <button id="btn-create" type="button" class="btn acc sm">Create probe passkey</button>
+                <div id="out-create" class="probe-out" aria-live="polite"></div>
+              </section>
+
+              <section class="card probe-step">
+                <h2><span class="probe-n">3</span> Read PRF twice</h2>
+                <p>
+                  Asks the passkey from step 2 for its PRF value, twice, and compares the two.
+                  Available after step 2 succeeds.
+                </p>
+                <div class="btn-row">
+                  <button id="btn-read-1" type="button" class="btn soft sm" disabled>Read 1</button>
+                  <button id="btn-read-2" type="button" class="btn soft sm" disabled>Read 2</button>
+                </div>
+                <div id="out-read" class="probe-out" aria-live="polite"></div>
+              </section>
+
+              <section class="card probe-step">
+                <h2><span class="probe-n">4</span> Read PRF from any probe passkey</h2>
+                <p>
+                  Lets you pick any probe passkey for this site: one synced from another of your
+                  devices, or one on your phone through the QR code option. Run it on each
+                  device and compare fingerprints.
+                </p>
+                <button id="btn-any" type="button" class="btn soft sm">Read from any probe passkey</button>
+                <div id="out-any" class="probe-out" aria-live="polite"></div>
+              </section>
+
+              <section class="card probe-step">
+                <h2><span class="probe-n">5</span> Copy results</h2>
+                <p>Copies a short summary and the full results (as JSON) to paste back.</p>
+                <button id="btn-copy" type="button" class="btn acc sm">Copy results</button>
+                <p id="copy-status" class="probe-note" aria-live="polite"></p>
+                <textarea id="copy-text" class="input mono probe-copy" rows="8" readonly
+                  aria-label="Results text"></textarea>
+              </section>
+
+              <section class="card probe-step">
+                <h2>Delete the probe passkey afterwards</h2>
+                <p>Look for <b>“Nido PRF probe (throwaway)”</b> or a user name starting <span class="mono">prf-probe-</span>.</p>
+                <ul class="probe-del">
+                  <li><b>iPhone, iPad, Mac (iCloud Keychain):</b> Passwords app (or Settings → Passwords) → search the site name → Delete.</li>
+                  <li><b>Google Password Manager (Android, Chrome):</b> passwords.google.com or Chrome → Settings → Passwords → the site → Delete.</li>
+                  <li><b>1Password:</b> find the item, ⋯ → Delete (then empty Recently Deleted).</li>
+                  <li><b>Bitwarden:</b> open the login item → Delete (then empty Trash).</li>
+                  <li><b>Dashlane:</b> Passkeys → the item → Delete.</li>
+                  <li><b>Windows Hello:</b> Settings → Accounts → Passkeys → ⋯ next to it → Delete passkey.</li>
+                  <li><b>YubiKey:</b> Yubico Authenticator (formerly YubiKey Manager) → Passkeys → select it → Delete (needs the key's PIN).</li>
+                </ul>
+              </section>
+
+              <p class="probe-note probe-foot">PRF salt (fixed for every run): <span class="mono" id="salt"></span></p>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </body>
+</html>
+
+<style is:global>
+  @import "../../styles/nido.css";
+
+  .probe { padding: 22px 18px 32px; display: flex; flex-direction: column; gap: 16px; }
+  .probe h1 { font-size: clamp(28px, 7vw, 36px); margin: 10px 0 8px; }
+  .probe header p { margin: 8px 0; line-height: 1.5; }
+  .probe-step { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .probe-step h2 { font-size: 17px; margin: 0; display: flex; align-items: center; gap: 10px; }
+  .probe-step p { margin: 0; line-height: 1.5; font-size: 14.5px; color: var(--ink-soft); }
+  .probe-step .btn.sm { align-self: flex-start; }
+  .probe-step .btn-row .btn.sm { width: 100%; }
+  .probe-step .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .probe-step .btn[data-busy="1"] { opacity: .6; cursor: progress; }
+  .probe-n {
+    display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+    background: var(--acc-soft); color: var(--acc-ink); font-size: 13px; font-weight: 800; flex: 0 0 auto;
+  }
+  .probe-note { font-size: 13px; color: var(--mut); margin: 0; line-height: 1.5; }
+  .probe-out:empty { display: none; }
+  .probe-out { display: flex; flex-direction: column; gap: 8px; }
+  .probe-err {
+    background: var(--acc-soft); color: var(--danger); border-radius: var(--r-sm);
+    padding: 10px 12px; font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; word-break: break-word;
+  }
+  .probe-kv {
+    margin: 0; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 12px;
+    background: var(--paper-3); border-radius: var(--r-sm); padding: 10px 12px; font-size: 12.5px;
+  }
+  .probe-kv dt { color: var(--ink-soft); font-weight: 700; word-break: break-word; }
+  .probe-kv dd { margin: 0; font-family: var(--mono); word-break: break-word; }
+  .probe-kv dd.yes { color: var(--good-ink); font-weight: 600; }
+  .probe-kv dd.no { color: var(--danger); font-weight: 600; }
+  .probe-run-h { font-size: 12.5px; font-weight: 700; color: var(--ink-soft); margin: 4px 0 0; }
+  .probe-copy { font-size: 11.5px; }
+  .probe-del { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.5; color: var(--ink-soft); }
+  .probe-del li { margin: 4px 0; }
+  .probe-foot { word-break: break-all; }
+  @media (max-width: 420px) {
+    .probe-kv { grid-template-columns: 1fr; gap: 2px; }
+    .probe-kv dd { margin-bottom: 6px; }
+  }
+</style>
+
+<script>
+  import "./_probe";
+</script>
