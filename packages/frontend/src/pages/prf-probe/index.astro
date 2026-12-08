@@ -3,6 +3,9 @@
 // what the WebAuthn PRF extension does there. Deliberately standalone: no
 // NidoLayout (its storage, sidebar and web-font requests), no navigation link,
 // noindex, and the script (./_probe.ts) makes no network request at all.
+// The manifest and home-screen tags match NidoLayout's, which every built
+// page carries (src/lib/networkLabelBuild.test.ts).
+import { APP_NAME } from "../../lib/network";
 ---
 
 <!doctype html>
@@ -14,6 +17,11 @@
     <meta name="color-scheme" content="light" />
     <meta name="theme-color" content="#FFF8F0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content={APP_NAME} />
     <title>WebAuthn PRF probe</title>
   </head>
   <body>
@@ -31,8 +39,8 @@
                   <b>“Nido PRF probe (throwaway)”</b>, reads it back, and shows what came back.
                 </p>
                 <p>
-                  Nothing is sent anywhere: no account, no wallet, no network requests, no
-                  analytics. The secret value a passkey returns is never shown; the page shows a
+                  Nothing is sent anywhere: no account, no wallet, no analytics; the page
+                  loads only its own files. The secret value a passkey returns is never shown; the page shows a
                   short fingerprint of it (8 characters), which is enough to tell whether two
                   devices got the same value.
                 </p>
