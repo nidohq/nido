@@ -18,8 +18,13 @@ const TIMEOUT_MS = 180_000;
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 type ErrorInfo = { name: string; message: string };
 
+/** Shown on the page and in the copy, so a run can tell which build it saw. */
+const PROBE_VERSION = "2";
+
 interface ReadResult {
   at: string;
+  /** get() resolved with a credential. Field errors after that are in
+   *  `processingErrors`; they never turn a read into a failed one. */
   ok: boolean;
   error?: ErrorInfo;
   credentialIdPrefix?: string;
@@ -27,8 +32,11 @@ interface ReadResult {
   authenticatorAttachment?: string | null;
   userVerified?: boolean;
   prfResultsReturned?: boolean;
+  prfResultForm?: string | null;
   prfFingerprint?: string | null;
+  prfShape?: Json;
   extensionResultKeys?: string[];
+  processingErrors?: string[];
 }
 
 const results: {
@@ -41,7 +49,7 @@ const results: {
   readTwice: { first: ReadResult | null; second: ReadResult | null; equal: boolean | null };
   readDiscoverable: ReadResult[];
 } = {
-  probe: "nido-prf-probe/1",
+  probe: `nido-prf-probe/${PROBE_VERSION}`,
   page: location.origin + location.pathname,
   startedAt: new Date().toISOString(),
   salt: SALT_HEX,
@@ -88,8 +96,8 @@ function errorInfo(e: unknown): ErrorInfo {
   return { name: typeof e, message: String(e) };
 }
 
-async function sha256Hex(buf: ArrayBuffer): Promise<string> {
-  return toHex(await crypto.subtle.digest("SHA-256", buf));
+async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  return toHex(await crypto.subtle.digest("SHA-256", bytes));
 }
 
 function stamp(d = new Date()): string {
@@ -97,21 +105,195 @@ function stamp(d = new Date()): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
 }
 
-/** The PRF entry of the client extension results, read defensively: older
- *  type definitions and some browsers omit it entirely. */
-function prfOf(cred: PublicKeyCredential): {
+// ------------------------------------------------------------ PRF reading
+//
+// What a browser puts in getClientExtensionResults().prf is the measurement,
+// so nothing here assumes the spec's shape: an odd value is recorded as what
+// it was, never thrown on. A value that could be the PRF output itself is
+// only ever shown as its length and fingerprint.
+
+const tagOf = (v: unknown): string => Object.prototype.toString.call(v);
+const isByte = (x: unknown): boolean => typeof x === "number" && Number.isInteger(x) && x >= 0 && x <= 255;
+const isIndexKeyed = (keys: string[]): boolean => keys.length > 0 && keys.every((k, i) => k === String(i));
+
+/** A value's shape without its content: type, constructor, tag, keys, sizes.
+ *  Strings and index-keyed objects give only their size (they may be bytes). */
+function shapeOf(v: unknown, depth = 0): Json {
+  if (v === undefined) return "undefined";
+  if (v === null) return "null";
+  if (typeof v === "boolean") return `boolean ${v}`;
+  if (typeof v === "number") return "number";
+  if (typeof v === "string") return `string (${v.length} chars)`;
+  if (typeof v !== "object") return typeof v;
+  const out: Record<string, Json> = { tag: tagOf(v) };
+  try {
+    out.ctor = (v as { constructor?: { name?: string } }).constructor?.name ?? "none";
+  } catch (e) {
+    out.ctor = `unreadable (${errorInfo(e).name})`;
+  }
+  try {
+    if (/^\[object (Shared)?ArrayBuffer\]$/.test(out.tag as string)) {
+      out.byteLength = (v as ArrayBuffer).byteLength;
+    } else if (ArrayBuffer.isView(v)) {
+      out.byteLength = v.byteLength;
+    } else if (Array.isArray(v)) {
+      out.length = v.length;
+      out.items = [...new Set(v.map((x) => typeof x))].join("|") || "none";
+    } else {
+      const keys = Object.keys(v);
+      if (isIndexKeyed(keys)) out.indexKeys = keys.length;
+      else {
+        out.keys = keys.slice(0, 16);
+        if (depth < 3) {
+          const fields: Record<string, Json> = {};
+          for (const k of keys.slice(0, 16)) {
+            try {
+              fields[k] = shapeOf((v as Record<string, unknown>)[k], depth + 1);
+            } catch (e) {
+              fields[k] = `unreadable (${errorInfo(e).name}: ${errorInfo(e).message})`;
+            }
+          }
+          out.fields = fields;
+        }
+      }
+    }
+  } catch (e) {
+    out.error = `${errorInfo(e).name}: ${errorInfo(e).message}`;
+  }
+  return out;
+}
+
+function decodeBase64(s: string): Uint8Array<ArrayBuffer> {
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+  const bin = atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+/** The exact bytes of a value that holds bytes in any form we recognise, as
+ *  a fresh copy; null when it is not bytes. */
+function asBytes(v: unknown): { form: string; bytes: Uint8Array<ArrayBuffer> } | null {
+  if (v === null || v === undefined) return null;
+  const tag = tagOf(v);
+  if (tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]") {
+    return { form: tag.slice(8, -1), bytes: new Uint8Array(v as ArrayBuffer).slice() };
+  }
+  if (ArrayBuffer.isView(v)) {
+    const view = new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice();
+    return { form: (v as { constructor?: { name?: string } }).constructor?.name ?? tag, bytes: view };
+  }
+  if (Array.isArray(v) && v.length > 0 && v.every(isByte)) {
+    return { form: "array of numbers", bytes: Uint8Array.from(v as number[]) };
+  }
+  if (typeof v === "string") {
+    if (/^[0-9a-f]+$/i.test(v) && v.length % 2 === 0 && v.length >= 32) return { form: "hex string", bytes: hexToBytes(v) };
+    if (/^[A-Za-z0-9_\-+/]+={0,2}$/.test(v)) {
+      try {
+        return { form: "base64 string", bytes: decodeBase64(v) };
+      } catch {
+        // not base64 after all; fall through
+      }
+    }
+    return { form: "string (fingerprint of its UTF-8)", bytes: new TextEncoder().encode(v) as Uint8Array<ArrayBuffer> };
+  }
+  if (typeof v === "object") {
+    const keys = Object.keys(v);
+    const vals = keys.map((k) => (v as Record<string, unknown>)[k]);
+    if (isIndexKeyed(keys) && vals.every(isByte)) return { form: "index-keyed object", bytes: Uint8Array.from(vals as number[]) };
+  }
+  return null;
+}
+
+interface PrfReport {
+  /** `prf` is a key of getClientExtensionResults(). */
   present: boolean;
-  enabled?: boolean;
-  first?: ArrayBuffer;
+  shape: Json;
+  enabled: Json;
+  /** results.first: absent, bytes in some form, or present but not bytes. */
+  first: "absent" | "bytes" | "other";
+  form: string | null;
+  fingerprint: string | null;
+  digest?: string;
   keys: string[];
-} {
-  const ext = cred.getClientExtensionResults() as Record<string, unknown>;
-  const prf = ext.prf as { enabled?: boolean; results?: { first?: ArrayBuffer } } | undefined;
-  return {
-    present: prf !== undefined,
-    enabled: prf?.enabled,
-    first: prf?.results?.first,
-    keys: Object.keys(ext),
+  errors: string[];
+}
+
+/** Everything the page reports about PRF from one ceremony. Never throws:
+ *  each part that fails is recorded against its field. */
+async function readPrf(cred: PublicKeyCredential): Promise<PrfReport> {
+  const rep: PrfReport = { present: false, shape: "undefined", enabled: null, first: "absent", form: null, fingerprint: null, keys: [], errors: [] };
+  const fail = (field: string, e: unknown) => {
+    const ei = errorInfo(e);
+    rep.errors.push(`${field}: ${ei.name}: ${ei.message}`);
+  };
+  let prf: unknown;
+  try {
+    const ext = cred.getClientExtensionResults() as Record<string, unknown>;
+    rep.keys = Object.keys(ext);
+    rep.present = "prf" in ext;
+    prf = ext.prf;
+  } catch (e) {
+    fail("getClientExtensionResults()", e);
+    return rep;
+  }
+  try {
+    rep.shape = shapeOf(prf);
+  } catch (e) {
+    fail("prf shape", e);
+  }
+  const p = prf as { enabled?: unknown; results?: { first?: unknown } } | null | undefined;
+  try {
+    const enabled = p?.enabled;
+    rep.enabled = enabled === undefined ? null : typeof enabled === "boolean" ? enabled : shapeOf(enabled);
+  } catch (e) {
+    fail("prf.enabled", e);
+  }
+  let first: unknown;
+  try {
+    first = p?.results?.first;
+  } catch (e) {
+    fail("prf.results.first", e);
+  }
+  if (first === undefined || first === null) {
+    if (first === null) rep.form = "null";
+    return rep;
+  }
+  let bytes: { form: string; bytes: Uint8Array<ArrayBuffer> } | null = null;
+  try {
+    bytes = asBytes(first);
+  } catch (e) {
+    fail("prf.results.first (reading its bytes)", e);
+  }
+  if (!bytes) {
+    rep.first = "other";
+    try {
+      rep.form = `not bytes: ${JSON.stringify(shapeOf(first))}`;
+    } catch (e) {
+      rep.form = "not bytes";
+      fail("prf.results.first shape", e);
+    }
+    return rep;
+  }
+  rep.first = "bytes";
+  rep.form = `${bytes.form}, ${bytes.bytes.length} bytes`;
+  try {
+    rep.digest = await sha256Hex(bytes.bytes);
+    rep.fingerprint = rep.digest.slice(0, 8);
+  } catch (e) {
+    fail("prf.results.first (fingerprint)", e);
+  }
+  return rep;
+}
+
+/** Runs one field's read; a throw is recorded against the field, not raised. */
+function fieldReader(errs: string[]) {
+  return <T>(field: string, fn: () => T): T | undefined => {
+    try {
+      return fn();
+    } catch (e) {
+      const ei = errorInfo(e);
+      errs.push(`${field}: ${ei.name}: ${ei.message}`);
+      return undefined;
+    }
   };
 }
 
@@ -345,65 +527,103 @@ function runCreate(btn: HTMLButtonElement): void {
   busy(btn, true);
   render("out-create", [], undefined, "Waiting for the passkey prompt…");
   // No await between the click and this call.
+  // The ceremony's own rejection is the only "not created" outcome; once it
+  // resolves, onCreated reports every field it can and errors per field.
   navigator.credentials
     .create(options)
-    .then(async (c) => {
-      const cred = c as PublicKeyCredential | null;
-      if (!cred) throw new Error("create() returned null");
-      const resp = cred.response as AuthenticatorAttestationResponse;
-      let ad: Uint8Array;
-      if (typeof resp.getAuthenticatorData === "function") ad = new Uint8Array(resp.getAuthenticatorData());
-      else ad = cborAuthData(resp.attestationObject);
-      const { flags, aaguid } = parseAuthData(ad);
-      const transports = typeof resp.getTransports === "function" ? resp.getTransports() : null;
-      const prf = prfOf(cred);
-      let fp: string | null = null;
-      if (prf.first) {
-        digests.create = await sha256Hex(prf.first);
-        fp = digests.create.slice(0, 8);
-      }
-      const idPrefix = b64url(cred.rawId).slice(0, 12);
-      probeCredential = { rawId: cred.rawId, transports: transports ?? [], idPrefix };
-      results.create = {
-        ok: true,
-        userName,
-        rpId: location.hostname,
-        credentialIdPrefix: idPrefix,
-        authenticatorAttachment: cred.authenticatorAttachment ?? null,
-        transports: transports ?? "getTransports() does not exist",
-        aaguid,
-        authenticatorName: authenticatorName(aaguid),
-        flags,
-        prfInExtensionResults: prf.present,
-        prfEnabled: prf.enabled ?? null,
-        prfResultsAtCreate: !!prf.first,
-        prfFingerprintAtCreate: fp,
-        extensionResultKeys: prf.keys,
-      };
-      const r = results.create;
-      render("out-create", [
-        ["Passkey user name", r.userName],
-        ["Credential id (prefix)", r.credentialIdPrefix],
-        ["authenticatorAttachment", r.authenticatorAttachment],
-        ["getTransports()", r.transports],
-        ["AAGUID", r.aaguid],
-        ["Authenticator", r.authenticatorName],
-        ["User verified", flags.userVerified],
-        ["Backup eligible (syncable)", flags.backupEligible],
-        ["Backed up", flags.backedUp],
-        ["prf in extension results", r.prfInExtensionResults],
-        ["prf.enabled", r.prfEnabled],
-        ["PRF results at create", r.prfResultsAtCreate],
-        ["PRF fingerprint at create", r.prfFingerprintAtCreate],
-      ]);
-      for (const id of ["btn-read-1", "btn-read-2"]) ($(id) as HTMLButtonElement).disabled = false;
-    })
+    .then(
+      (c) => onCreated(c as PublicKeyCredential | null, userName),
+      (e) => {
+        const error = errorInfo(e);
+        results.create = { ok: false, created: false, error };
+        render("out-create", [], error, "The passkey was not created. A cancelled or refused prompt is a result too.");
+      },
+    )
     .catch((e) => {
+      // onCreated catches per field; this is a last line, and the passkey exists.
       const error = errorInfo(e);
-      results.create = { ok: false, error };
-      render("out-create", [], error, "The passkey was not created. A cancelled or refused prompt is a result too.");
+      results.create = { ...(results.create ?? {}), ok: true, created: true, processingErrors: [`report: ${error.name}: ${error.message}`] };
+      render("out-create", [], error, "The passkey was created, but reporting it failed.");
     })
     .finally(() => busy(btn, false));
+}
+
+async function onCreated(cred: PublicKeyCredential | null, userName: string): Promise<void> {
+  if (!cred) {
+    const error = { name: "NullCredential", message: "create() resolved with null" };
+    results.create = { ok: false, created: false, error };
+    render("out-create", [], error, "The browser returned no passkey.");
+    return;
+  }
+  const errs: string[] = [];
+  const field = fieldReader(errs);
+  const resp = field("response", () => cred.response as AuthenticatorAttestationResponse);
+  const rawId = field("rawId", () => cred.rawId);
+  const idPrefix = rawId ? field("rawId (encode)", () => b64url(rawId).slice(0, 12)) : undefined;
+  const transports = resp
+    ? field("getTransports()", () => (typeof resp.getTransports === "function" ? resp.getTransports() : null))
+    : undefined;
+  if (rawId) {
+    probeCredential = { rawId, transports: Array.isArray(transports) ? transports : [], idPrefix: idPrefix ?? "" };
+    for (const id of ["btn-read-1", "btn-read-2"]) ($(id) as HTMLButtonElement).disabled = false;
+  }
+  const ad = resp
+    ? field("authenticator data", () =>
+        typeof resp.getAuthenticatorData === "function"
+          ? new Uint8Array(resp.getAuthenticatorData())
+          : cborAuthData(resp.attestationObject),
+      )
+    : undefined;
+  const parsed = ad ? field("authenticator data (parse)", () => parseAuthData(ad)) : undefined;
+  const attachment = field("authenticatorAttachment", () => cred.authenticatorAttachment ?? null);
+  const prf = await readPrf(cred);
+  errs.push(...prf.errors);
+  if (prf.digest) digests.create = prf.digest;
+  else delete digests.create;
+  const aaguid = parsed?.aaguid ?? null;
+  results.create = {
+    ok: true,
+    created: true,
+    userName,
+    rpId: location.hostname,
+    credentialIdPrefix: idPrefix ?? null,
+    authenticatorAttachment: attachment ?? null,
+    transports: transports === undefined ? null : (transports ?? "getTransports() does not exist"),
+    aaguid,
+    authenticatorName: parsed ? authenticatorName(aaguid) : null,
+    flags: parsed?.flags ?? null,
+    prfInExtensionResults: prf.present,
+    prfEnabled: prf.enabled,
+    prfResultsAtCreate: prf.first !== "absent",
+    prfResultForm: prf.form,
+    prfFingerprintAtCreate: prf.fingerprint,
+    prfShape: prf.shape,
+    extensionResultKeys: prf.keys,
+    processingErrors: errs,
+  };
+  const r = results.create;
+  render(
+    "out-create",
+    [
+      ["Passkey user name", r.userName],
+      ["Credential id (prefix)", r.credentialIdPrefix],
+      ["authenticatorAttachment", r.authenticatorAttachment],
+      ["getTransports()", r.transports],
+      ["AAGUID", r.aaguid],
+      ["Authenticator", r.authenticatorName],
+      ["User verified", parsed?.flags.userVerified],
+      ["Backup eligible (syncable)", parsed?.flags.backupEligible],
+      ["Backed up", parsed?.flags.backedUp],
+      ["prf in extension results", r.prfInExtensionResults],
+      ["prf.enabled", r.prfEnabled],
+      ["PRF results at create", r.prfResultsAtCreate],
+      ["PRF result form", r.prfResultForm],
+      ["PRF fingerprint at create", r.prfFingerprintAtCreate],
+      ["prf extension shape", r.prfShape],
+    ],
+    errs.length ? { name: "Some fields could not be read", message: errs.join("; ") } : undefined,
+    "The passkey was created.",
+  );
 }
 
 // --------------------------------------------------------- reads (3, 4)
@@ -438,30 +658,47 @@ function startGet(allow: boolean): Promise<PublicKeyCredential> {
 
 async function readResult(p: Promise<PublicKeyCredential>): Promise<{ r: ReadResult; digest?: string }> {
   const at = new Date().toISOString();
+  // Only the ceremony's rejection is a failed read; after it resolves, each
+  // field that cannot be read is recorded against that field.
+  let cred: PublicKeyCredential;
   try {
-    const cred = await p;
-    const resp = cred.response as AuthenticatorAssertionResponse;
-    const { flags } = parseAuthData(new Uint8Array(resp.authenticatorData));
-    const prf = prfOf(cred);
-    const digest = prf.first ? await sha256Hex(prf.first) : undefined;
-    const idPrefix = b64url(cred.rawId).slice(0, 12);
-    return {
-      digest,
-      r: {
-        at,
-        ok: true,
-        credentialIdPrefix: idPrefix,
-        sameAsStep2Credential: probeCredential ? probeCredential.idPrefix === idPrefix : null,
-        authenticatorAttachment: cred.authenticatorAttachment ?? null,
-        userVerified: flags.userVerified,
-        prfResultsReturned: !!prf.first,
-        prfFingerprint: digest ? digest.slice(0, 8) : null,
-        extensionResultKeys: prf.keys,
-      },
-    };
+    cred = await p;
   } catch (e) {
     return { r: { at, ok: false, error: errorInfo(e) } };
   }
+  const errs: string[] = [];
+  const field = fieldReader(errs);
+  const rawId = field("rawId", () => cred.rawId);
+  const idPrefix = rawId ? field("rawId (encode)", () => b64url(rawId).slice(0, 12)) : undefined;
+  const flags = field("authenticator data", () =>
+    parseAuthData(new Uint8Array((cred.response as AuthenticatorAssertionResponse).authenticatorData)).flags,
+  );
+  const attachment = field("authenticatorAttachment", () => cred.authenticatorAttachment ?? null);
+  const prf = await readPrf(cred);
+  errs.push(...prf.errors);
+  return {
+    digest: prf.digest,
+    r: {
+      at,
+      ok: true,
+      credentialIdPrefix: idPrefix,
+      sameAsStep2Credential: probeCredential && idPrefix ? probeCredential.idPrefix === idPrefix : null,
+      authenticatorAttachment: attachment ?? null,
+      userVerified: flags?.userVerified,
+      prfResultsReturned: prf.first !== "absent",
+      prfResultForm: prf.form,
+      prfFingerprint: prf.fingerprint,
+      prfShape: prf.shape,
+      extensionResultKeys: prf.keys,
+      processingErrors: errs,
+    },
+  };
+}
+
+function fieldErrors(r: ReadResult): ErrorInfo | undefined {
+  return r.processingErrors?.length
+    ? { name: "Some fields could not be read", message: r.processingErrors.join("; ") }
+    : undefined;
 }
 
 function readRows(r: ReadResult): Row[] {
@@ -471,7 +708,9 @@ function readRows(r: ReadResult): Row[] {
     ["authenticatorAttachment", r.authenticatorAttachment],
     ["User verified", r.userVerified],
     ["PRF results returned", r.prfResultsReturned],
+    ["PRF result form", r.prfResultForm],
     ["PRF fingerprint", r.prfFingerprint],
+    ["prf extension shape", r.prfShape],
   ];
 }
 
@@ -482,7 +721,12 @@ function renderReadTwice(note?: string): void {
   for (const [label, r] of [["Read 1", first], ["Read 2", second]] as const) {
     if (!r) { rows.push([label, "not run yet"]); continue; }
     if (!r.ok) { rows.push([label, "failed"]); errs.push(`${label}: ${r.error!.name}: ${r.error!.message}`); continue; }
-    rows.push([`${label}: PRF results returned`, r.prfResultsReturned], [`${label}: PRF fingerprint`, r.prfFingerprint]);
+    rows.push(
+      [`${label}: PRF results returned`, r.prfResultsReturned],
+      [`${label}: PRF result form`, r.prfResultForm],
+      [`${label}: PRF fingerprint`, r.prfFingerprint],
+    );
+    if (r.processingErrors?.length) errs.push(`${label}: ${r.processingErrors.join("; ")}`);
   }
   results.readTwice.equal =
     digests.first && digests.second ? digests.first === digests.second : null;
@@ -490,7 +734,7 @@ function renderReadTwice(note?: string): void {
   if (digests.create && (digests.first || digests.second)) {
     rows.push(["Equal to the PRF output at create", (digests.first ?? digests.second) === digests.create]);
   }
-  render("out-read", rows, errs.length ? { name: "Read failed", message: errs.join("; ") } : undefined, note);
+  render("out-read", rows, errs.length ? { name: "Read problems", message: errs.join("; ") } : undefined, note);
 }
 
 function runReadTwice(which: "first" | "second", btn: HTMLButtonElement): void {
@@ -525,7 +769,7 @@ function runDiscoverable(btn: HTMLButtonElement): void {
   readResult(p)
     .then(({ r }) => {
       results.readDiscoverable.push(r);
-      render(holder.id, r.ok ? readRows(r) : [], r.error);
+      render(holder.id, r.ok ? readRows(r) : [], r.error ?? fieldErrors(r));
     })
     .finally(() => busy(btn, false));
 }
@@ -534,7 +778,7 @@ function runDiscoverable(btn: HTMLButtonElement): void {
 
 function summary(): string {
   const yn = (v: unknown) => (v === true ? "yes" : v === false ? "no" : v == null ? "—" : String(v));
-  const lines = [`Nido PRF probe · ${new Date().toISOString()}`, `Page: ${results.page}`];
+  const lines = [`Nido PRF probe v${PROBE_VERSION} · ${new Date().toISOString()}`, `Page: ${results.page}`];
   const env = results.environment;
   if (env) {
     lines.push(`UA: ${env.userAgent}`);
@@ -550,10 +794,10 @@ function summary(): string {
   else if (!c.ok) lines.push(`Create: failed (${(c.error as ErrorInfo).name}: ${(c.error as ErrorInfo).message})`);
   else
     lines.push(
-      `Create: ${c.authenticatorName} (${c.aaguid}), attachment ${yn(c.authenticatorAttachment)}, prf.enabled ${yn(c.prfEnabled)}, results at create ${yn(c.prfResultsAtCreate)}${c.prfFingerprintAtCreate ? ` fp ${c.prfFingerprintAtCreate}` : ""}`,
+      `Create: ${c.authenticatorName} (${c.aaguid}), attachment ${yn(c.authenticatorAttachment)}, prf.enabled ${yn(c.prfEnabled)}, results at create ${yn(c.prfResultsAtCreate)}${c.prfResultsAtCreate ? ` (${c.prfResultForm})` : ""}${c.prfFingerprintAtCreate ? ` fp ${c.prfFingerprintAtCreate}` : ""}${(c.processingErrors as string[] | undefined)?.length ? ` · field errors: ${(c.processingErrors as string[]).join("; ")}` : ""}`,
     );
   const one = (r: ReadResult | null) =>
-    !r ? "not run" : !r.ok ? `failed (${r.error!.name}: ${r.error!.message})` : `PRF ${yn(r.prfResultsReturned)}${r.prfFingerprint ? ` fp ${r.prfFingerprint}` : ""}`;
+    !r ? "not run" : !r.ok ? `failed (${r.error!.name}: ${r.error!.message})` : `PRF ${yn(r.prfResultsReturned)}${r.prfResultsReturned ? ` (${r.prfResultForm})` : ""}${r.prfFingerprint ? ` fp ${r.prfFingerprint}` : ""}${r.processingErrors?.length ? ` · field errors: ${r.processingErrors.join("; ")}` : ""}`;
   lines.push(`Read 1: ${one(results.readTwice.first)} · Read 2: ${one(results.readTwice.second)} · equal ${yn(results.readTwice.equal)}`);
   if (!results.readDiscoverable.length) lines.push("Any-probe-passkey read: not run");
   results.readDiscoverable.forEach((r, i) =>
@@ -604,6 +848,7 @@ function runCopy(): void {
 // ------------------------------------------------------------------ wire
 
 $("salt").textContent = SALT_HEX;
+$("probe-version").textContent = PROBE_VERSION;
 $("rp-id").textContent = location.hostname;
 $("btn-env").addEventListener("click", (ev) => {
   const btn = ev.currentTarget as HTMLButtonElement;
