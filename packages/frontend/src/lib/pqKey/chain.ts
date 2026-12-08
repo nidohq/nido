@@ -4,13 +4,15 @@
  * own signing path (the relayer where the build has one).
  *
  * The key's seed lives in this browser (`custody.ts`), under
- * `nido:<network>:pq-key:<account>`. It is saved as pending before the
- * passkey-signed change is submitted, and kept until the change has landed
- * or can no longer land, so a key the chain enrols is never one this
- * browser lost.
+ * `nido:<network>:pq-key:<account>` for a backup key and
+ * `nido:<network>:pq-test-key:<account>` for a test key. It is saved as
+ * pending before the passkey-signed change is submitted, and kept until the
+ * change has landed or can no longer land, so a key the chain enrols is never
+ * one this browser lost. A stored key is the account's only when its
+ * commitment is the one the chain holds.
  */
 
-import { hexToBytes } from "@noble/hashes/utils.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { loadCredential, nidoKey, parsePolicyDocJson, type PolicyDoc } from "@nidohq/passkey-sdk";
 import { canonicalJson } from "@stellar-registry/perch";
 import { Address, Contract, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
@@ -50,45 +52,60 @@ import type { RegistryReads, VerifierSource } from "./verifierSource";
  *  the relayer's and the classic path's transaction lifetimes. */
 export const PENDING_WINDOW_MS = 10 * 60 * 1000;
 
+export type KeyKind = VerifierSource["kind"];
+
 /** The key record this browser keeps for `account`, with its enrolment
  *  state. */
 export interface StoredKey {
   record: KeyRecord;
-  kind: VerifierSource["kind"];
   /** Set until the enrolment is known to have landed: when it stops being
    *  able to. */
   pendingUntil?: number;
 }
 
-const storageKey = (account: string) => nidoKey(`pq-key:${account}`);
+const storageKey = (account: string, kind: KeyKind) =>
+  nidoKey(`${kind === "test" ? "pq-test-key" : "pq-key"}:${account}`);
 
-export function loadStoredKey(account: string, store: Pick<Storage, "getItem"> = localStorage): StoredKey | null {
+export function loadStoredKey(
+  account: string,
+  kind: KeyKind,
+  store: Pick<Storage, "getItem"> = localStorage,
+): StoredKey | null {
   try {
-    const raw = store.getItem(storageKey(account));
+    const raw = store.getItem(storageKey(account, kind));
     if (!raw) return null;
     const v = JSON.parse(raw) as StoredKey;
     const record = parseKeyRecord(JSON.stringify(v.record));
-    if (!record || (v.kind !== "registered" && v.kind !== "test")) return null;
-    return { record, kind: v.kind, ...(typeof v.pendingUntil === "number" ? { pendingUntil: v.pendingUntil } : {}) };
+    if (!record) return null;
+    return { record, ...(typeof v.pendingUntil === "number" ? { pendingUntil: v.pendingUntil } : {}) };
   } catch {
     return null;
   }
 }
 
-export function saveStoredKey(account: string, key: StoredKey, store: Pick<Storage, "setItem"> = localStorage): void {
-  store.setItem(storageKey(account), JSON.stringify(key));
+export function saveStoredKey(
+  account: string,
+  kind: KeyKind,
+  key: StoredKey,
+  store: Pick<Storage, "setItem"> = localStorage,
+): void {
+  store.setItem(storageKey(account, kind), JSON.stringify(key));
 }
 
-export function forgetStoredKey(account: string, store: Pick<Storage, "removeItem"> = localStorage): void {
-  store.removeItem(storageKey(account));
+export function forgetStoredKey(account: string, kind: KeyKind, store: Pick<Storage, "removeItem"> = localStorage): void {
+  store.removeItem(storageKey(account, kind));
 }
 
-/** What to do with a stored key given what the chain holds: keep it
- *  (`keep`), drop a pending one whose enrolment can no longer land
- *  (`drop`), or wait for a pending one that still may (`wait`). */
-export function settleStoredKey(key: StoredKey, onChain: boolean, now: number): "keep" | "drop" | "wait" {
-  if (key.pendingUntil === undefined || onChain) return "keep";
-  return now > key.pendingUntil ? "drop" : "wait";
+/** What to do with a stored key given the commitment of the key the chain
+ *  holds (`null` for none). The chain's own key is kept (`keep`), which
+ *  settles a pending one. Any other pending key is waited for while its
+ *  enrolment may still land (`wait`) and dropped after (`drop`). A settled
+ *  key is dropped once the chain holds a different one, and left alone while
+ *  the chain holds none. */
+export function settleStoredKey(key: StoredKey, onChain: string | null, now: number): "keep" | "drop" | "wait" {
+  if (onChain === key.record.commitment) return "keep";
+  if (key.pendingUntil !== undefined) return now > key.pendingUntil ? "drop" : "wait";
+  return onChain === null ? "keep" : "drop";
 }
 
 const server = () => new rpc.Server(RPC_URL);
@@ -140,11 +157,23 @@ async function locateTestGrant(account: string): Promise<ReturnType<typeof place
   return placeTestGrant(reads);
 }
 
+/** The test key's grant, if the account has one. */
+export async function readTestGrant(account: string): Promise<{ grantId: number; ruleId: number } | null> {
+  return (await locateTestGrant(account)).found;
+}
+
+/** `sha256` of the key a grant's signer holds, hex: the key bytes of the
+ *  External signer in `grant_signers(id)`. Empty when it has none. */
+async function grantKeyCommitment(account: string, grantId: number): Promise<string> {
+  const v = scValToNative(await simulateView(server(), new Contract(account), "grant_signers", xdr.ScVal.scvU32(grantId)));
+  const external = (Array.isArray(v) ? v : []).find((s) => Array.isArray(s) && s[0] === "External");
+  return external ? bytesToHex(new Uint8Array(external[2] as Uint8Array)) : "";
+}
+
 /** The key the chain holds for `source`'s kind. */
 export interface OnChainKey {
-  /** `sha256` of the key, hex, for a backup; unknown (`null`) for a grant,
-   *  whose signers are read only by id. */
-  commitment: string | null;
+  /** `sha256` of the key, hex. */
+  commitment: string;
   /** The test key's grant and rule ids. */
   grant?: { grantId: number; ruleId: number };
 }
@@ -155,17 +184,40 @@ export async function readOnChainKey(account: string, source: VerifierSource): P
     const backup = applied ? backupKeyOf(doc) : null;
     return backup ? { commitment: backup.commitment } : null;
   }
-  const { found } = await locateTestGrant(account);
-  return found ? { commitment: null, grant: found } : null;
+  const found = await readTestGrant(account);
+  return found ? { commitment: await grantKeyCommitment(account, found.grantId), grant: found } : null;
 }
 
-/** The passkey gave no PRF secret and the dev fallback was not accepted:
- *  nothing was submitted. */
+/** The passkey gave no PRF secret, so the seed cannot be encrypted: nothing
+ *  was submitted. A test key may take the dev fallback instead; a backup
+ *  key may not. */
 export class NoPrf extends Error {
-  constructor() {
-    super("This passkey can't encrypt the key (no WebAuthn PRF). Nothing was changed.");
+  constructor(kind: KeyKind) {
+    super(
+      kind === "registered"
+        ? "This passkey can't protect a backup key (no WebAuthn PRF). Nothing was changed."
+        : "This passkey can't encrypt the key (no WebAuthn PRF). Nothing was changed.",
+    );
     this.name = "NoPrf";
   }
+}
+
+/** The record for a new key: its seed sealed under the passkey's PRF output.
+ *  Without one, a test key may be kept unencrypted when `allowDevRaw` says
+ *  so; a backup key never is. */
+export async function newKeyRecord(args: {
+  kind: KeyKind;
+  prfOutput: Uint8Array | null;
+  allowDevRaw: boolean;
+  seed: Uint8Array;
+  publicKey: Uint8Array;
+  commitment: Uint8Array;
+  credentialId: Uint8Array;
+  salt: Uint8Array;
+}): Promise<KeyRecord> {
+  if (args.prfOutput) return prfRecord({ ...args, prfOutput: args.prfOutput });
+  if (args.kind === "test" && args.allowDevRaw) return devRawRecord(args);
+  throw new NoPrf(args.kind);
 }
 
 export interface Enrolment {
@@ -175,31 +227,42 @@ export interface Enrolment {
 }
 
 /** A new ML-DSA-65 key, enrolled for `source` with one passkey approval,
- *  whose PRF secret also seals the key's seed. */
+ *  whose PRF secret also seals the key's seed. Refused while an earlier
+ *  enrolment may still land. */
 export async function enrolKey(
   account: string,
   source: VerifierSource,
   opts: { allowDevRaw: boolean; onProgress?: (message: string) => void },
 ): Promise<Enrolment> {
+  const earlier = loadStoredKey(account, source.kind);
+  if (earlier?.pendingUntil !== undefined && Date.now() <= earlier.pendingUntil) {
+    throw new Error("An earlier change may still be landing. Reload in a few minutes before adding a key.");
+  }
   const seed = newSeed();
   const key = keyFromSeed(seed);
   const salt = newPrfSalt();
+  const attempt: { record: KeyRecord | null; sent: boolean } = { record: null, sent: false };
   const prf = {
     salt,
     async use(output: Uint8Array | null) {
       const cred = loadCredential(account)?.credentialId;
       if (!cred) throw new Error("This device has no passkey for this Nido.");
-      let record: KeyRecord;
-      if (output) {
-        record = await prfRecord({ seed, publicKey: key.publicKey, commitment: key.commitment, credentialId: cred, salt, prfOutput: output });
-      } else if (opts.allowDevRaw) {
-        record = devRawRecord({ seed, publicKey: key.publicKey, commitment: key.commitment });
-      } else {
-        throw new NoPrf();
-      }
-      saveStoredKey(account, { record, kind: source.kind, pendingUntil: Date.now() + PENDING_WINDOW_MS });
+      attempt.record = await newKeyRecord({
+        kind: source.kind,
+        prfOutput: output,
+        allowDevRaw: opts.allowDevRaw,
+        seed,
+        publicKey: key.publicKey,
+        commitment: key.commitment,
+        credentialId: cred,
+        salt,
+      });
+      saveStoredKey(account, source.kind, { record: attempt.record, pendingUntil: Date.now() + PENDING_WINDOW_MS });
       opts.onProgress?.("Submitting…");
     },
+  };
+  const onProgress = (p: { phase: string }) => {
+    if (p.phase === "submit") attempt.sent = true;
   };
 
   let hash: string;
@@ -208,7 +271,7 @@ export async function enrolKey(
       const { doc, revision } = await currentDoc(account);
       const next = withBackupKey(doc, source, key.commitment);
       opts.onProgress?.("Approve with your passkey to add the backup key…");
-      ({ hash } = await applyDocWithPasskey({ account, doc: next, baseRevision: revision, prf }));
+      ({ hash } = await applyDocWithPasskey({ account, doc: next, baseRevision: revision, prf, onProgress }));
     } else {
       const { found, free } = await locateTestGrant(account);
       if (found) throw new Error("This Nido already has a post-quantum test key. Remove it before adding another.");
@@ -220,31 +283,36 @@ export async function enrolKey(
         xdr.ScVal.scvBytes(new TextEncoder().encode(canonicalJson(grant))),
       );
       opts.onProgress?.("Approve with your passkey to add the test key…");
-      ({ hash } = await signAndSubmit({ account, operation, prf }));
+      ({ hash } = await signAndSubmit({ account, operation, prf, onProgress }));
     }
   } catch (err) {
-    // Refused before it was sent: nothing can land.
-    if (err instanceof NoPrf) forgetStoredKey(account);
+    // Failed before it was sent: nothing can land.
+    if (attempt.record && !attempt.sent) forgetStoredKey(account, source.kind);
     throw err;
   }
-  const stored = loadStoredKey(account);
-  if (stored) saveStoredKey(account, { record: stored.record, kind: stored.kind });
+  if (attempt.record) saveStoredKey(account, source.kind, { record: attempt.record });
   return { phrase: seedToMnemonic(seed), hash };
+}
+
+/** Remove the test key's grant `grantId`, with one passkey approval, and
+ *  forget the test key's seed. */
+export async function removeTestGrant(account: string, grantId: number): Promise<string> {
+  const operation = new Contract(account).call("remove_grant", xdr.ScVal.scvU32(grantId));
+  const { hash } = await signAndSubmit({ account, operation });
+  forgetStoredKey(account, "test");
+  return hash;
 }
 
 /** Remove the key `onChain` describes, with one passkey approval, and
  *  forget the seed. */
 export async function removeKey(account: string, source: VerifierSource, onChain: OnChainKey): Promise<string> {
-  let hash: string;
-  if (source.kind === "registered") {
-    const { doc, revision } = await currentDoc(account);
-    ({ hash } = await applyDocWithPasskey({ account, doc: withoutBackupKey(doc), baseRevision: revision }));
-  } else {
+  if (source.kind === "test") {
     if (!onChain.grant) throw new Error("No test key grant to remove.");
-    const operation = new Contract(account).call("remove_grant", xdr.ScVal.scvU32(onChain.grant.grantId));
-    ({ hash } = await signAndSubmit({ account, operation }));
+    return removeTestGrant(account, onChain.grant.grantId);
   }
-  forgetStoredKey(account);
+  const { doc, revision } = await currentDoc(account);
+  const { hash } = await applyDocWithPasskey({ account, doc: withoutBackupKey(doc), baseRevision: revision });
+  forgetStoredKey(account, "registered");
   return hash;
 }
 

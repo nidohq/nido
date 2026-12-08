@@ -18,8 +18,10 @@ import {
   loadStoredKey,
   NoPrf,
   readOnChainKey,
+  readTestGrant,
   registryReads,
   removeKey,
+  removeTestGrant,
   saveStoredKey,
   settleStoredKey,
   transferWithKey,
@@ -43,12 +45,14 @@ function text(id: string, value: string): void {
   if (el) el.textContent = value;
 }
 
-const ACTIONS = ["pq-add", "pq-remove", "pq-devraw", "pq-reveal", "pq-sign", "pq-sign-passkey", "pq-tamper", "pq-written", "pq-confirm", "pq-show-again"];
+const ACTIONS = ["pq-add", "pq-remove", "pq-stray-remove", "pq-devraw", "pq-reveal", "pq-sign", "pq-sign-passkey", "pq-tamper", "pq-written", "pq-confirm", "pq-show-again"];
 
 interface CardState {
   account: string;
   source: VerifierSource | null;
   onChain: OnChainKey | null;
+  /** A test key's grant left on the account while the source is registered. */
+  strayGrant: { grantId: number; ruleId: number } | null;
   stored: StoredKey | null;
   /** The phrase while it is on screen; never stored. */
   phrase: string | null;
@@ -59,6 +63,11 @@ interface CardState {
 }
 
 let state: CardState | null = null;
+
+/** This browser's record of the key the chain holds, if it is that key. */
+function ownKey(s: CardState): StoredKey | null {
+  return s.stored && s.onChain && s.stored.record.commitment === s.onChain.commitment ? s.stored : null;
+}
 
 function shortHex(hex: string): string {
   return `${hex.slice(0, 8)}…${hex.slice(-6)}`;
@@ -127,11 +136,12 @@ function render(): void {
   }
   if (pending) status("Your last change may still be landing. Reload in a few minutes.");
   show("pq-remove", enrolled);
+  show("pq-stray", s.strayGrant !== null);
 
-  const stored = enrolled ? s.stored : null;
+  const stored = ownKey(s);
   show("pq-key", enrolled);
   if (enrolled) {
-    const commitment = s.onChain!.commitment ?? stored?.record.commitment ?? "";
+    const commitment = s.onChain!.commitment;
     text("pq-key-id", commitment ? `ML-DSA-65 · sha256 ${shortHex(commitment)}` : "ML-DSA-65");
     text(
       "pq-custody",
@@ -199,16 +209,16 @@ async function refresh(): Promise<void> {
   if (!s) return;
   s.source = await verifierSource({ network: NETWORK_PASSPHRASE, reads: registryReads }).catch(() => null);
   s.onChain = s.source ? await readOnChainKey(s.account, s.source) : null;
-  let stored = loadStoredKey(s.account);
-  if (stored && s.source && stored.kind !== s.source.kind) stored = null;
-  if (stored) {
-    const outcome = settleStoredKey(stored, s.onChain !== null, Date.now());
+  s.strayGrant = s.source?.kind === "registered" ? await readTestGrant(s.account).catch(() => null) : null;
+  let stored = s.source ? loadStoredKey(s.account, s.source.kind) : null;
+  if (stored && s.source) {
+    const outcome = settleStoredKey(stored, s.onChain?.commitment ?? null, Date.now());
     if (outcome === "drop") {
-      forgetStoredKey(s.account);
+      forgetStoredKey(s.account, s.source.kind);
       stored = null;
     } else if (outcome === "keep" && stored.pendingUntil !== undefined) {
-      stored = { record: stored.record, kind: stored.kind };
-      saveStoredKey(s.account, stored);
+      stored = { record: stored.record };
+      saveStoredKey(s.account, s.source.kind, stored);
     }
   }
   s.stored = stored;
@@ -240,7 +250,8 @@ async function enrol(allowDevRaw: boolean): Promise<void> {
     s.confirming = false;
     status("Added. Write down the 24 words below.");
   } catch (err) {
-    if (err instanceof NoPrf) {
+    await refresh().catch(() => {});
+    if (err instanceof NoPrf && s.source?.kind === "test") {
       status("");
       show("pq-noprf", true);
       return;
@@ -267,11 +278,20 @@ function wire(): void {
       await refresh();
     }),
   );
+  $("pq-stray-remove")?.addEventListener("click", () =>
+    void run(async () => {
+      const s = state!;
+      status("Approve with your passkey to remove the test key…");
+      await removeTestGrant(s.account, s.strayGrant!.grantId);
+      status("Removed the test key.");
+      await refresh();
+    }),
+  );
   $("pq-reveal")?.addEventListener("click", () =>
     void run(async () => {
       const s = state!;
       status("Approve with your passkey to unlock the key…");
-      s.phrase = seedToMnemonic(await unlockSeed(s.account, s.stored!.record));
+      s.phrase = seedToMnemonic(await unlockSeed(s.account, ownKey(s)!.record));
       s.confirming = false;
       status("");
     }),
@@ -292,9 +312,10 @@ function wire(): void {
     for (const input of document.querySelectorAll<HTMLInputElement>("#pq-confirm-inputs input")) {
       answers[Number(input.dataset.position)] = input.value;
     }
-    if (s.phrase && s.stored && confirmsPhrase(s.phrase, answers)) {
-      s.stored = { ...s.stored, record: { ...s.stored.record, backupConfirmed: true } };
-      saveStoredKey(s.account, s.stored);
+    const own = ownKey(s);
+    if (s.phrase && own && s.source && confirmsPhrase(s.phrase, answers)) {
+      s.stored = { record: { ...own.record, backupConfirmed: true } };
+      saveStoredKey(s.account, s.source.kind, s.stored);
       s.phrase = null;
       s.confirming = false;
       text("pq-confirm-msg", "");
@@ -308,7 +329,7 @@ function wire(): void {
     void run(async () => {
       const s = state!;
       status("Approve with your passkey to unlock the key. The key signs; your passkey doesn't.");
-      const seed = await unlockSeed(s.account, s.stored!.record);
+      const seed = await unlockSeed(s.account, ownKey(s)!.record);
       status("Signing with the ML-DSA key and submitting…");
       renderCost("key", await transferWithKey(s.account, s.source!, seed, s.onChain!.grant!.ruleId));
       status("Submitted: your Nido accepted the ML-DSA signature.");
@@ -325,7 +346,7 @@ function wire(): void {
     void run(async () => {
       const s = state!;
       status("Approve with your passkey to unlock the key…");
-      const seed = await unlockSeed(s.account, s.stored!.record);
+      const seed = await unlockSeed(s.account, ownKey(s)!.record);
       show("pq-tamper-result", true);
       try {
         await transferWithKey(s.account, s.source!, seed, s.onChain!.grant!.ruleId, true);
@@ -342,7 +363,7 @@ function wire(): void {
 /** Mount the card for `account`. Errors reading the chain leave it hidden. */
 export async function mountPqKeyCard(account: string | null): Promise<void> {
   if (!account) return;
-  state = { account, source: null, onChain: null, stored: null, phrase: null, confirming: false, positions: [], busy: false };
+  state = { account, source: null, onChain: null, strayGrant: null, stored: null, phrase: null, confirming: false, positions: [], busy: false };
   wire();
   await refresh().catch(() => {
     state!.source = null;

@@ -154,6 +154,9 @@ import Nest from '../../components/Nest.astro';
                 <div id="pq-nag" class="alert warn" role="alert" hidden>
                   <div>You haven't confirmed this key's 24-word backup. <button id="pq-reveal" type="button" class="linkbtn">Confirm it now</button></div>
                 </div>
+                <div id="pq-stray" class="alert warn" role="note" hidden>
+                  <div>A test key from a preview is still on this Nido. <button id="pq-stray-remove" type="button" class="linkbtn">Remove</button></div>
+                </div>
                 <dl id="pq-key" class="pq-facts" hidden>
                   <dt>Key</dt><dd id="pq-key-id" class="mono"></dd>
                   <dt>On this device</dt><dd id="pq-custody"></dd>
