@@ -18,7 +18,7 @@ import { canonicalJson } from "@stellar-registry/perch";
 import { Address, Contract, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { NATIVE_SAC_ID, NETWORK_PASSPHRASE, RPC_URL } from "../network";
 import { fetchAppliedDocument, fetchUnappliedBaseline } from "../policy/docPolicyFetch";
-import { simulateView } from "../policyChainFetch";
+import { resolveSignerRule, simulateView } from "../policyChainFetch";
 import {
   applyDocWithPasskey,
   devicePasskeySigner,
@@ -38,6 +38,7 @@ import {
 } from "./custody";
 import { keyFromSeed, newSeed, signSigData } from "./key";
 import {
+  BACKUP_RULE,
   backupKeyOf,
   placeTestGrant,
   TEST_GRANT_IDS,
@@ -332,24 +333,52 @@ export function zeroTransfer(account: string): xdr.Operation {
   return new Contract(NATIVE_SAC_ID).call("transfer", me, me, nativeToScVal(0n, { type: "i128" }));
 }
 
-/** The zero transfer, signed by the test key alone under its grant rule.
- *  Both test transfers are sent from this browser's Friendbot-funded
- *  testnet key, not the relayer: they exist on previews only, and the
- *  relayer refuses busy roots such as the XLM token (`POOL_CAPACITY`).
- *  `tamper` flips one signature bit and only simulates, to show the
- *  account refuses it. */
+/** The same zero transfer made by the account itself: `execute` on the
+ *  account, a call on the account that its admin rules cover, the backup
+ *  key's among them. */
+export function executeZeroTransfer(account: string): xdr.Operation {
+  const me = Address.fromString(account).toScVal();
+  return new Contract(account).call(
+    "execute",
+    Address.fromString(NATIVE_SAC_ID).toScVal(),
+    xdr.ScVal.scvSymbol("transfer"),
+    xdr.ScVal.scvVec([me, me, nativeToScVal(0n, { type: "i128" })]),
+  );
+}
+
+/** The zero transfer a key of `kind` signs alone: the test key under its
+ *  grant rule calls the token directly; the backup key under its self-admin
+ *  rule has the account make it. */
+export function keyTransfer(account: string, kind: KeyKind): xdr.Operation {
+  return kind === "test" ? zeroTransfer(account) : executeZeroTransfer(account);
+}
+
+/** The rule the key `onChain` signs under: the test key's grant rule, or the
+ *  backup key's `pq-backup` rule in the account's configuration. */
+async function keyRuleId(account: string, onChain: OnChainKey): Promise<number> {
+  if (onChain.grant) return onChain.grant.ruleId;
+  const rule = await resolveSignerRule(account, onChain.commitment, BACKUP_RULE);
+  if (!rule) throw new Error("This Nido has no backup key rule to sign under.");
+  return rule.ruleId;
+}
+
+/** The key's zero transfer (`keyTransfer`), signed by the ML-DSA key alone.
+ *  Sent from this browser's Friendbot-funded testnet key, not the relayer:
+ *  these transfers are offered on testnet only, and the relayer refuses
+ *  busy roots such as the XLM token (`POOL_CAPACITY`). `tamper` flips one
+ *  signature bit and only simulates, to show the account refuses it. */
 export async function transferWithKey(
   account: string,
   source: VerifierSource,
+  onChain: OnChainKey,
   seed: Uint8Array,
-  ruleId: number,
   tamper = false,
 ): Promise<KeySignedCall> {
   const key = keyFromSeed(seed);
   return signAndSubmitWithKey({
     account,
-    operation: zeroTransfer(account),
-    ruleId,
+    operation: keyTransfer(account, source.kind),
+    ruleId: await keyRuleId(account, onChain),
     submit: !tamper,
     classic: true,
     async sign(digest) {
@@ -362,16 +391,15 @@ export async function transferWithKey(
   });
 }
 
-/** The same zero transfer made by the account itself (`execute`) and signed
- *  with this device's passkey under its own rule, measured the same way. */
+/** The account's own zero transfer (`executeZeroTransfer`), signed with
+ *  this device's passkey under its own rule, measured the same way. */
 export async function transferWithPasskey(account: string): Promise<KeySignedCall> {
-  const me = Address.fromString(account).toScVal();
-  const operation = new Contract(account).call(
-    "execute",
-    Address.fromString(NATIVE_SAC_ID).toScVal(),
-    xdr.ScVal.scvSymbol("transfer"),
-    xdr.ScVal.scvVec([me, me, nativeToScVal(0n, { type: "i128" })]),
-  );
   const passkey = await devicePasskeySigner(account);
-  return signAndSubmitWithKey({ account, operation, ruleId: passkey.ruleId, sign: passkey.sign, classic: true });
+  return signAndSubmitWithKey({
+    account,
+    operation: executeZeroTransfer(account),
+    ruleId: passkey.ruleId,
+    sign: passkey.sign,
+    classic: true,
+  });
 }

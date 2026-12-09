@@ -6,11 +6,12 @@
  * offers the preview test-stack setting. With a registered verifier it offers
  * a backup key; with the test stack's, a test key that only signs XLM
  * transfers. An enrolled key is listed with its storage and verifier, and can
- * be removed. Its 24-word backup is shown once at enrolment, and the card
+ * be removed. On testnet builds, a key this browser holds can also sign a
+ * 0 XLM transfer alone, beside the passkey, with the costs shown. Its 24-word backup is shown once at enrolment, and the card
  * asks for it until three of its words are typed back.
  */
 
-import { NETWORK_PASSPHRASE, EXPLORER_BASE } from "../network";
+import { NETWORK_NAME, NETWORK_PASSPHRASE, EXPLORER_BASE } from "../network";
 import { confirmationPositions, confirmsPhrase, seedToMnemonic } from "./custody";
 import {
   enrolKey,
@@ -63,6 +64,10 @@ interface CardState {
 }
 
 let state: CardState | null = null;
+
+/** The key-signed transfers are sent from a Friendbot-funded key, so they
+ *  are offered on testnet builds only. */
+const TRY_KEY = NETWORK_NAME === "testnet";
 
 /** This browser's record of the key the chain holds, if it is that key. */
 function ownKey(s: CardState): StoredKey | null {
@@ -155,7 +160,15 @@ function render(): void {
   }
   const unconfirmed = stored?.record.backupConfirmed === false;
   show("pq-nag", unconfirmed && s.phrase === null);
-  show("pq-test-actions", enrolled && test && stored !== null);
+  show("pq-test-actions", enrolled && TRY_KEY && stored !== null);
+  text("pq-sign", test ? "Sign a test transfer with this key" : "Sign a call with this key alone");
+  text("pq-sign-passkey", test ? "Same transfer with your passkey" : "Same call with your passkey");
+  text(
+    "pq-cost-what",
+    test
+      ? "Both send 0 XLM from this Nido to itself; the key calls the XLM token under its grant, the passkey through your Nido."
+      : "Both have your Nido send 0 XLM to itself (execute), the key under its backup rule and the passkey under its own.",
+  );
 
   show("pq-phrase-box", s.phrase !== null && !s.confirming);
   show("pq-confirm-box", s.phrase !== null && s.confirming);
@@ -331,13 +344,17 @@ function wire(): void {
       status("Approve with your passkey to unlock the key. The key signs; your passkey doesn't.");
       const seed = await unlockSeed(s.account, ownKey(s)!.record);
       status("Signing with the ML-DSA key and submitting…");
-      renderCost("key", await transferWithKey(s.account, s.source!, seed, s.onChain!.grant!.ruleId));
-      status("Submitted: your Nido accepted the ML-DSA signature.");
+      renderCost("key", await transferWithKey(s.account, s.source!, s.onChain!, seed));
+      status(
+        s.source!.kind === "registered"
+          ? "Submitted: your Nido accepted the ML-DSA signature under its backup rule."
+          : "Submitted: your Nido accepted the ML-DSA signature.",
+      );
     }),
   );
   $("pq-sign-passkey")?.addEventListener("click", () =>
     void run(async () => {
-      status("Approve with your passkey to make the same transfer…");
+      status("Approve with your passkey to make the same call…");
       renderCost("passkey", await transferWithPasskey(state!.account));
       status("Submitted with your passkey.");
     }),
@@ -349,7 +366,7 @@ function wire(): void {
       const seed = await unlockSeed(s.account, ownKey(s)!.record);
       show("pq-tamper-result", true);
       try {
-        await transferWithKey(s.account, s.source!, seed, s.onChain!.grant!.ruleId, true);
+        await transferWithKey(s.account, s.source!, s.onChain!, seed, true);
         text("pq-tamper-result", "The tampered signature was NOT refused.");
       } catch (err) {
         if (!(err instanceof KeySignatureRefused)) throw err;

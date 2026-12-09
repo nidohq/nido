@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Address } from "@stellar/stellar-sdk";
 import { keyFromSeed } from "./key";
 import { devRawRecord } from "./custody";
 import {
   enrolKey,
+  executeZeroTransfer,
   forgetStoredKey,
+  keyTransfer,
   loadStoredKey,
   newKeyRecord,
   NoPrf,
@@ -124,13 +127,37 @@ describe("a new key's record", () => {
   });
 });
 
-describe("the test transfer", () => {
+/** The contract call an operation makes: target, function, argument types. */
+function callOf(op: ReturnType<typeof zeroTransfer>) {
+  const invoke = op.body.type === "invokeHostFunction" ? op.body.invokeHostFunctionOp.hostFunction : null;
+  const call = invoke?.type === "hostFunctionTypeInvokeContract" ? invoke.invokeContract : null;
+  if (!call) throw new Error("not a contract call");
+  return {
+    contract: call.contractAddress.type === "scAddressTypeContract" ? "contract" : "other",
+    fn: call.functionName.toString(),
+    args: call.args.map((a) => a.type),
+  };
+}
+
+describe("the zero transfer a key signs alone", () => {
   it("moves nothing: transfer(account, account, 0) on the XLM token", () => {
-    const op = zeroTransfer(ACCOUNT);
+    expect(callOf(zeroTransfer(ACCOUNT))).toEqual({
+      contract: "contract",
+      fn: "transfer",
+      args: ["scvAddress", "scvAddress", "scvI128"],
+    });
+  });
+
+  it("is that call on the token for a test key, which its grant covers", () => {
+    expect(keyTransfer(ACCOUNT, "test").toXDR("base64")).toBe(zeroTransfer(ACCOUNT).toXDR("base64"));
+  });
+
+  it("is made by the account itself for a backup key, which its self-admin rule covers", () => {
+    const op = keyTransfer(ACCOUNT, "registered");
+    expect(op.toXDR("base64")).toBe(executeZeroTransfer(ACCOUNT).toXDR("base64"));
+    expect(callOf(op)).toEqual({ contract: "contract", fn: "execute", args: ["scvAddress", "scvSymbol", "scvVec"] });
     const invoke = op.body.type === "invokeHostFunction" ? op.body.invokeHostFunctionOp.hostFunction : null;
-    expect(invoke?.type).toBe("hostFunctionTypeInvokeContract");
-    const call = invoke!.type === "hostFunctionTypeInvokeContract" ? invoke!.invokeContract : null;
-    expect(call?.functionName.toString()).toBe("transfer");
-    expect(call?.args.map((a) => a.type)).toEqual(["scvAddress", "scvAddress", "scvI128"]);
+    const call = invoke?.type === "hostFunctionTypeInvokeContract" ? invoke.invokeContract : null;
+    expect(call && Address.fromScAddress(call.contractAddress).toString()).toBe(ACCOUNT);
   });
 });

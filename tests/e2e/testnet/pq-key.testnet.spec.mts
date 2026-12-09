@@ -4,14 +4,16 @@ import { Contract, Keypair, rpc, scValToNative, TransactionBuilder, xdr } from '
 import { perch } from '@nidohq/passkey-sdk';
 
 // Real-chain, quarantined with the testnet tier. The Security page's
-// post-quantum key on a real Nido account (Nido's testnet factory, Perch
-// account 0.6.0), with Chromium's virtual authenticator as a PRF-capable
-// passkey and the preview test-stack setting on (a local development host
-// counts as a preview): add the test key (a grant naming the test stack's
-// ML-DSA verifier, the seed sealed with the passkey's PRF secret), confirm its
-// 24-word backup, submit an XLM transfer the key alone signs and the same
-// transfer with the passkey, see a tampered signature refused, and remove the
-// key. Friendbot funds the setup payer and the page's own fee payer.
+// post-quantum backup key on a real Nido account (Nido's testnet factory,
+// Perch account 0.6.0), with Chromium's virtual authenticator as a
+// PRF-capable passkey. perch-mldsa-verifier is published in testnet's
+// perch/verifiers, so the card offers the backup key with no setting: add it
+// (the account document gains a self-admin rule naming the verifier from
+// perch/verifiers, the seed sealed with the passkey's PRF secret), confirm
+// its 24-word backup, have the account send 0 XLM to itself with the key
+// alone signing under that rule and again with the passkey, see a tampered
+// signature refused, and remove the key. Friendbot funds the setup payer and
+// the page's own fee payer.
 
 const PORT = Number(process.env.E2E_PORT || 4399);
 const RPC = 'https://soroban-testnet.stellar.org';
@@ -67,10 +69,10 @@ async function makePasskey(page: Page): Promise<{ credentialId: string; publicKe
   });
 }
 
-test.describe('@testnet security page: post-quantum test key', () => {
+test.describe('@testnet security page: post-quantum backup key', () => {
   test.describe.configure({ timeout: 300_000 });
 
-  test('adds a test key, signs a transfer with it alone, and removes it', async ({ page, browserName }) => {
+  test('adds a backup key, signs an account call with it alone, and removes it', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'needs the CDP virtual authenticator');
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('WebAuthn.enable');
@@ -111,19 +113,36 @@ test.describe('@testnet security page: post-quantum test key', () => {
       ({ account, credentialId, publicKey }) => {
         localStorage.setItem(`passkey:${account}:credentialId`, credentialId);
         localStorage.setItem(`passkey:${account}:publicKey`, publicKey);
-        localStorage.setItem('nido:testnet:labs:perch-test-stack', 'on');
       },
       { account, ...passkey },
     );
 
     await page.goto(`${origin}/security/`);
     await expect(page.locator('#pq-body')).toBeVisible({ timeout: 60_000 });
-    await expect(page.locator('#pq-test-note')).toContainText('not a backup');
+    await expect(page.locator('#pq-add')).toHaveText('Add a backup key');
+    await expect(page.locator('#pq-test-note')).toBeHidden();
+    await expect(page.locator('#pq-test-toggle-row')).toBeHidden();
 
     await page.locator('#pq-add').click();
     await expect(page.locator('#pq-phrase li')).toHaveCount(24, { timeout: 120_000 });
     await expect(page.locator('#pq-custody')).toHaveText('Encrypted with your passkey');
-    await expect(page.locator('#pq-chip')).toHaveText('Test');
+    await expect(page.locator('#pq-chip')).toHaveText('On');
+    const verifierName = await page.locator('#pq-verifier').innerText();
+    expect(verifierName).toMatch(/^perch-mldsa-verifier@\d+\.\d+\.\d+$/);
+
+    // The account's own document names the verifier as perch/verifiers
+    // publishes it, under a self-admin rule only the key satisfies.
+    const { canonical } = await perch.readDocument({ account, rpcUrl: RPC, networkPassphrase: TESTNET.network });
+    const doc = JSON.parse(canonical!) as {
+      signers: { id: string; verifier?: string; 'verifier-name'?: string }[];
+      rules: { name: string; scope: { type: string }; principals: { signers: string[] } }[];
+    };
+    const signer = doc.signers.find((s) => s.id === 'pq-backup');
+    expect(signer?.['verifier-name']).toBe(verifierName);
+    expect(doc.rules.find((r) => r.name === 'pq-backup')).toMatchObject({
+      scope: { type: 'self-admin' },
+      principals: { signers: ['pq-backup'] },
+    });
     const words = await page.locator('#pq-phrase li').allTextContents();
     await page.locator('#pq-written').click();
     await expect(page.locator('#pq-phrase-box')).toBeHidden();
@@ -143,7 +162,7 @@ test.describe('@testnet security page: post-quantum test key', () => {
     await page.locator('#pq-tamper').click();
     await expect(page.locator('#pq-tamper-result')).toContainText('Refused', { timeout: 120_000 });
 
-    console.log(JSON.stringify({ account, cost: await page.locator('#pq-cost').innerText() }));
+    console.log(JSON.stringify({ account, verifier: signer?.verifier, verifierName, cost: await page.locator('#pq-cost').innerText() }));
 
     await page.locator('#pq-remove').click();
     await expect(page.locator('#pq-add')).toBeVisible({ timeout: 120_000 });
