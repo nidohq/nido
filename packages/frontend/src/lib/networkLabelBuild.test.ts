@@ -96,7 +96,7 @@ describe("a build with no network", () => {
       const { stdout, stderr } = err as { stdout: Buffer; stderr: Buffer };
       output = `${stdout}${stderr}`;
     }
-    expect(output).toContain('PUBLIC_STELLAR_NETWORK must be "mainnet" or "testnet"');
+    expect(output).toContain('PUBLIC_STELLAR_NETWORK must be "mainnet", "testnet" or "local"');
     expect(existsSync(join(outDir, "account", "index.html"))).toBe(false);
   }, 180_000);
 });
