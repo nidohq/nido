@@ -48,7 +48,7 @@ or overwritten.
 
 ## States
 
-| State | Meaning | Offered by the chooser |
+| State | Meaning | Offered to a dApp |
 | --- | --- | --- |
 | absent | No record for the key. | no |
 | `pending` | A setup started in this browser; the host still holds its setup secret. | no |
@@ -61,6 +61,11 @@ or overwritten.
 `owned-here`, `known` and `watch-only` are the three kinds of entry #369
 names. `pending` and `unfinished` are the setup it requires to stay visible
 with a "Finish setup" action.
+
+"Offered to a dApp" means the chooser a dApp opens to connect (`/connect/`):
+only `owned-here` records can be picked there. The wallet's own account menu
+lists every live record, whatever its state, and the chooser also shows
+`pending` and `unfinished` setups with "Finish setup", without offering them.
 
 ## Commands
 
