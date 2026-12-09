@@ -32,8 +32,9 @@ async function registry({ conflicts = 0 } = {}) {
   };
   const stamper = { next: () => ({ device: "node", counter: ++host.counter }) };
   const verifier = {
-    check() {
+    check(passphrase) {
       host.checks++;
+      host.passphrases = [...(host.passphrases ?? []), passphrase];
       return { tag: "refused", val: "this wallet cannot check ownership proofs yet" };
     },
   };
@@ -216,4 +217,31 @@ test("a write from another tab makes the command run again on top of it", async 
     commands.list(undefined).map((e) => e.key),
     [testnet(9)],
   );
+});
+
+test("a local network keeps its own records and proves with the standalone passphrase", async () => {
+  const { commands, host } = await registry();
+  const local = (fill) => ({ network: "local", address: address(fill) });
+  commands.note(local(1), deployed(1));
+  commands.note(testnet(1), deployed(1));
+  assert.deepEqual(
+    commands.list(undefined).map((e) => e.key.network).sort(),
+    ["local", "testnet"],
+  );
+
+  const challenge = commands.issueChallenge(local(2), new Uint8Array([9, 8, 7, 6, 5, 4, 3, 2]), 50);
+  const preimage = xdr.HashIdPreimage.fromXDR(Buffer.from(challenge.preimageXdr));
+  const entry = new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+      new xdr.SorobanAddressCredentials({
+        address: xdr.ScAddress.scAddressTypeContract(Buffer.alloc(32, 2)),
+        nonce: xdr.Int64.fromString(Buffer.from(challenge.nonce).readBigInt64BE().toString()),
+        signatureExpirationLedger: challenge.expirationLedger,
+        signature: xdr.ScVal.scvVoid(),
+      }),
+    ),
+    rootInvocation: preimage.sorobanAuthorization().invocation(),
+  });
+  errorOf(() => commands.prove(challenge.nonce, { entryXdr: entry.toXDR() }, snapshot()));
+  assert.deepEqual(host.passphrases, ["Standalone Network ; February 2017"]);
 });

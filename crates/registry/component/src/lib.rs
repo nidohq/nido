@@ -66,6 +66,7 @@ fn network(n: wit::Network) -> core::Network {
     match n {
         wit::Network::Mainnet => core::Network::Mainnet,
         wit::Network::Testnet => core::Network::Testnet,
+        wit::Network::Local => core::Network::Local,
     }
 }
 
@@ -73,6 +74,7 @@ fn network_to_wit(n: core::Network) -> wit::Network {
     match n {
         core::Network::Mainnet => wit::Network::Mainnet,
         core::Network::Testnet => wit::Network::Testnet,
+        core::Network::Local => wit::Network::Local,
     }
 }
 
