@@ -54,12 +54,16 @@ or overwritten.
 | `pending` | A setup started in this browser; the host still holds its setup secret. | no |
 | `unfinished` | A setup started in this browser; its secret has expired. | no |
 | `known` | An account deployed at the address; this browser has not shown it can sign for it. | no |
-| `owned-here` | This browser holds a passkey record for the account. | yes |
+| `owned-here` | This browser can authorize for the account: it holds a signer the account's own check accepts. | yes |
 | `watch-only` | Defined in the format. No command adds one until the login origin exists. | no |
 | removed | A removal marker: the record's last state, with `removed` set. | no |
 
 `owned-here`, `known` and `watch-only` are the three kinds of entry #369
-names. `pending` and `unfinished` are the setup it requires to stay visible
+names. `owned-here` means "can authorize from this browser", whatever the
+signer: a passkey today, and any other key kind the account accepts, such
+as a post-quantum key, without the core learning each kind. It is reached
+by finishing setup here, by a proof the account's own check accepts, or by
+the one-time migration. `pending` and `unfinished` are the setup it requires to stay visible
 with a "Finish setup" action.
 
 "Offered to a dApp" means the chooser a dApp opens to connect (`/connect/`):
@@ -208,8 +212,9 @@ Milestone 3 (#373); this merge trusts the bytes it is given.
 ### `migrate(legacy, held)`
 
 The one-time move from the Milestone 1 lists, and the one place the host's
-word is taken: `held` names the legacy entries whose passkey record this
-browser holds. For each legacy entry whose key has no record, live or
+word is taken: `held` names the legacy entries this browser can authorize
+for, because it holds a signer for them (in the wallet today, the account's
+passkey record). For each legacy entry whose key has no record, live or
 removed:
 
 | Legacy entry | Result |
@@ -260,8 +265,8 @@ What the core leaves to the wallet:
 - Keep the setup secret, delete it 30 minutes after setup starts (#369), then
   call `expire`.
 - Read the ledger entries a command names in `needs-state`, and run it again.
-- Ask an account's own origin whether this browser holds its passkey record,
-  to fill `held` for `migrate`.
+- Ask an account's own origin whether this browser holds a signer for it
+  (in the wallet today, its passkey record), to fill `held` for `migrate`.
 - Until the core can tell, check before `finish-setup` that the deployed
   account is the one the factory makes for this setup's passkey, as
   Milestone 1 does.
