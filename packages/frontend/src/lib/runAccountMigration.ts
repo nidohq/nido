@@ -23,7 +23,7 @@ export function runAccountMigration(): Promise<AccountMigrationResult> {
       migrate: (legacy, held) => commands.migrate(legacy, held),
       unfinished: loadUnfinishedAccounts,
       setupPublicKey: (secretHex) => new Uint8Array(perch.setupPublicKey(hex2buf(secretHex))),
-      hasPasskey: (contractId) => probeAccountOwnership(contractId),
+      holdsSigner: (contractId) => probeAccountOwnership(contractId),
       // The RPC client has no timeout of its own; an unanswered read is unknown.
       deployedHere: (contractId) =>
         Promise.race([
