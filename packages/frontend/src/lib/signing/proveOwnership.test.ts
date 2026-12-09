@@ -5,7 +5,14 @@ import { p256 } from "@noble/curves/nist.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import type { PasskeySignature } from "@nidohq/passkey-sdk";
 import { proofChallenge, proofInvocation, proofPreimage } from "../registry/ownershipProof";
-import { firstRuleSigners, proveExpiryProblem, signOwnershipProof, type ProveSignDeps } from "./proveOwnership";
+import {
+  firstRuleSigners,
+  prepareOwnershipProof,
+  proveExpiryProblem,
+  signOwnershipProof,
+  signPreparedProof,
+  type ProveSignDeps,
+} from "./proveOwnership";
 
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 0x41));
 const VERIFIER = StrKey.encodeContract(Buffer.alloc(32, 0x77));
@@ -114,6 +121,35 @@ describe("signOwnershipProof", () => {
     expect(proveExpiryProblem(1_000 + 10_000, 1_000)).toMatch(/longer than a few minutes/);
     expect(proveExpiryProblem(1_060, 1_000)).toBeUndefined();
     expect(auth.calls).toEqual([]);
+  });
+});
+
+describe("signPreparedProof", () => {
+  it("starts the ceremony first, with no read before it, so a click's user activation reaches the prompt", async () => {
+    const key = passkey();
+    const auth = authenticator([key]);
+    const order: string[] = [];
+    const { d } = deps({
+      latestLedger: async () => (order.push("ledger"), 1_000),
+      ruleSigners: async () => (order.push("signers"), [{ verifier: VERIFIER, publicKey: key.publicKey }]),
+      getAssertion: (challenge, id) => (order.push("ceremony"), auth.getAssertion(challenge, id)),
+    });
+
+    const ready = await prepareOwnershipProof(d, REQ);
+    expect(ready.ok).toBe(true);
+    expect(order).toEqual(["ledger", "signers"]);
+    order.length = 0;
+
+    let started = false;
+    const signing = signPreparedProof(
+      { ...d, getAssertion: (c, id) => ((started = true), d.getAssertion(c, id)) },
+      REQ,
+      (ready as { prepared: Parameters<typeof signPreparedProof>[2] }).prepared,
+    );
+    // The ceremony began synchronously, in the same task as the call.
+    expect(started).toBe(true);
+    expect((await signing).ok).toBe(true);
+    expect(order).toEqual(["ceremony"]);
   });
 });
 

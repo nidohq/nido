@@ -59,16 +59,47 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
-/** Sign the proof for `req`. Never throws for a refusal: a cancelled
- *  ceremony or a failed read rejects. */
-export async function signOwnershipProof(deps: ProveSignDeps, req: ProveRequest): Promise<ProveSignResult> {
+/** What a proof needs read before its ceremony: the signers it may name. */
+export interface PreparedProof {
+  signers: ProofSigner[];
+}
+
+/**
+ * The reads a proof needs, made when the page loads: the request must not be
+ * expired or long-lived, and the account must have passkey signers to name.
+ * The person's click then starts the ceremony at once
+ * ({@link signPreparedProof}), inside the click's user activation.
+ */
+export async function prepareOwnershipProof(
+  deps: Pick<ProveSignDeps, "account" | "latestLedger" | "ruleSigners">,
+  req: ProveRequest,
+): Promise<{ ok: true; prepared: PreparedProof } | { ok: false; message: string }> {
   const expiry = proveExpiryProblem(req.expirationLedger, await deps.latestLedger());
   if (expiry) return { ok: false, message: expiry };
   const signers = await deps.ruleSigners(deps.account);
   if (signers.length === 0) {
     return { ok: false, message: "This Nido's first rule has no passkey, so a passkey can't show you hold it." };
   }
+  return { ok: true, prepared: { signers } };
+}
 
+/** Sign the proof for `req`, reads and ceremony in one. Never throws for a
+ *  refusal: a cancelled ceremony or a failed read rejects. */
+export async function signOwnershipProof(deps: ProveSignDeps, req: ProveRequest): Promise<ProveSignResult> {
+  const ready = await prepareOwnershipProof(deps, req);
+  return ready.ok ? signPreparedProof(deps, req, ready.prepared) : ready;
+}
+
+/**
+ * Sign a prepared proof. The ceremony is the first thing awaited, so a
+ * person's click that calls this starts the passkey prompt inside that
+ * click's user activation; nothing is read from the network before it.
+ */
+export async function signPreparedProof(
+  deps: ProveSignDeps,
+  req: ProveRequest,
+  { signers }: PreparedProof,
+): Promise<ProveSignResult> {
   const challenge = proofChallenge(proofPreimage(deps.networkPassphrase, deps.account, req.nonceHex, req.expirationLedger));
   const stored = deps.stored();
   const { credentialId, signature } = await deps.getAssertion(challenge, stored?.credentialId);

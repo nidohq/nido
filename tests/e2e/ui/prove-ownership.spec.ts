@@ -78,12 +78,29 @@ async function openChooser(page: Page) {
   await expect(page.locator('#accounts-checking')).toBeHidden({ timeout: 20_000 });
 }
 
-/** On the account's /sign/prove/ page: approve with the passkey. */
+/** On the account's /sign/prove/ page: it names the Nido and the site that
+ *  asked, and only the click on "Set up this Nido here" starts the passkey. */
 async function approveProof(page: Page) {
   await page.waitForURL(`${accountOrigin(ACCOUNT)}/sign/prove/?**`, { timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Set up this Nido here?' })).toBeVisible();
   await expect(page.locator('#prove-account')).toHaveText(ACCOUNT);
-  await expect(page.locator('#approve')).toBeEnabled();
-  await page.locator('#approve').click();
+  await expect(page.locator('#prove-asker-row')).toHaveText(APEX);
+  const setUp = page.getByRole('button', { name: 'Set up this Nido here' });
+  await expect(setUp).toBeEnabled({ timeout: 20_000 });
+  await setUp.click();
+}
+
+/** Counts passkey prompts (WebAuthn `get` calls) on every page of `context`. */
+async function countPasskeyPrompts(context: BrowserContext) {
+  await context.addInitScript(() => {
+    const proto = navigator.credentials && Object.getPrototypeOf(navigator.credentials);
+    const get = proto?.get;
+    if (!get) return;
+    proto.get = function (this: CredentialsContainer, ...args: unknown[]) {
+      sessionStorage.setItem('__prompts', String(Number(sessionStorage.getItem('__prompts') ?? '0') + 1));
+      return get.apply(this, args as never);
+    };
+  });
 }
 
 function expectNothingSubmitted(chain: SetupChain & { relayed: () => number }) {
@@ -166,6 +183,35 @@ test.describe('@fast ownership proof from the account page', () => {
 
     await openChooser(page);
     await expect(page.locator('#accounts-list .account-row')).toHaveCount(1);
+    expectNothingSubmitted(chain);
+  });
+});
+
+test.describe('@fast ownership proof confirmation', () => {
+  test.describe.configure({ timeout: 90_000 });
+
+  test('a link alone raises no passkey prompt, and Cancel returns to the apex with nothing added', async ({
+    context,
+    page,
+  }) => {
+    await countPasskeyPrompts(context);
+    const chain = await mockAccount(context);
+    await noteOnApex(page);
+    await openChooser(page);
+    await page.locator('#known-list').getByRole('button', { name: 'Set up here' }).click();
+
+    await page.waitForURL(`${accountOrigin(ACCOUNT)}/sign/prove/?**`, { timeout: 30_000 });
+    await expect(page.getByRole('button', { name: 'Set up this Nido here' })).toBeEnabled({ timeout: 20_000 });
+    await page.waitForTimeout(1_000);
+    // The counter is in place on this page, and nothing has prompted.
+    expect(await page.evaluate(() => String(navigator.credentials.get).includes('__prompts'))).toBe(true);
+    expect(await page.evaluate(() => sessionStorage.getItem('__prompts'))).toBeNull();
+
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.waitForURL(`https://${APEX}/`, { timeout: 30_000 });
+    await openChooser(page);
+    await expect(page.locator('#accounts-list .account-row')).toHaveCount(0);
+    await expect(page.locator('#known-list .account-row')).toHaveCount(1);
     expectNothingSubmitted(chain);
   });
 });
