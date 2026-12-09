@@ -11,6 +11,7 @@ import Logo from '../../components/Logo.astro';
 import Icon from '../../components/Icon.astro';
 import Toast from '../../components/Toast.astro';
 import PasskeySheet from '../../components/PasskeySheet.astro';
+import RecoveryWarning from '../../components/RecoveryWarning.astro';
 ---
 <NidoLayout title="Sign request" shell="focused">
   <div class="topbar">
@@ -20,6 +21,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
 
   <div class="col-scroll">
     <div class="pad screen-in">
+      <RecoveryWarning style="margin-bottom:14px;" />
       <div class="eyebrow">
         <span class="chip acc"><Icon name="shieldcheck" size={14} stroke={2} /> Signature request</span>
       </div>

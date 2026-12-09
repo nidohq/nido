@@ -27,6 +27,7 @@ import RecentActivityCard from "../../components/RecentActivityCard.astro";
 import AssetsCard from "../../components/AssetsCard.astro";
 import MyNidoMenu from "../../components/MyNidoMenu.astro";
 import SignInListNotice from "../../components/SignInListNotice.astro";
+import RecoveryWarning from "../../components/RecoveryWarning.astro";
 ---
 
 <NidoLayout title="Your Nido">
@@ -113,6 +114,7 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
     <!-- ============================================================= -->
     <div id="home-mode" class="hidden screen-in home-mode">
       <div class="card-grid">
+      <RecoveryWarning class="span-all" style="margin:0 22px;" />
       <!-- Recovery-backup prompt: enrollment is chain-invisible by design, so
            this shows off a LOCAL advisory flag (recoveryBackupPrompt.ts) —
            hidden once a backup is recorded, snoozed for a week on dismiss. -->
