@@ -27,6 +27,11 @@ const root = resolve(here, "../../..");
 const dist = resolve(here, "../dist");
 const cargoHome = process.env.CARGO_HOME ?? join(homedir(), ".cargo");
 const target = "wasm32-unknown-unknown";
+// The workspace's `contract` profile on purpose, though this is not a Soroban
+// contract: it is the workspace's size-tuned release profile (opt-level z,
+// LTO, one codegen unit, panic abort, stripped), which is what a wasm the
+// browser downloads wants. A change to it changes these bytes, and CI's
+// drift check then says so.
 const profile = "contract";
 
 // rustc names the standard library's sources /rustc/<commit>/... unless the
