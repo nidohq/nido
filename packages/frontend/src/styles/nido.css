@@ -399,7 +399,13 @@ a.link, .link { color: var(--acc-ink); font-weight: 700; text-decoration: none; 
 .lp-sub { font-size: clamp(16px, 1.6vw, 18.5px); line-height: 1.55; color: var(--ink-soft); max-width: 440px; margin: 22px 0 0; }
 .lp-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
 .lp-trust { display: flex; flex-wrap: wrap; gap: 22px; margin-top: 34px; color: var(--mut); font-size: 13.5px; font-weight: 600; }
-.lp-trust span { display: inline-flex; align-items: center; gap: 7px; }
+.lp-trust span, .lp-trust a { display: inline-flex; align-items: center; gap: 7px; }
+/* four badges (the testnet post-quantum one): a little tighter, so they fit one line on a laptop */
+.lp-trust-4 { gap: 10px 14px; font-size: 12.5px; }
+.lp-trust-4 span, .lp-trust-4 a { gap: 6px; }
+/* …and when they don't fit (~560px of copy column), two rows of two rather than three and one */
+.lp-hero-copy:has(.lp-trust-4) { container-type: inline-size; }
+@container (max-width: 559px) { .lp-trust-4 { display: grid; grid-template-columns: repeat(2, max-content); } }
 
 /* hero preview card */
 .lp-preview { position: relative; display: flex; justify-content: center; }
