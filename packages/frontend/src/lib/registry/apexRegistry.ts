@@ -30,7 +30,7 @@ export function instanceKey(contractId: string): Uint8Array {
     new xdr.LedgerKeyContractData({
       contract: Address.fromString(contractId).toScAddress(),
       key: xdr.ScVal.scvLedgerKeyContractInstance(),
-      durability: xdr.ContractDataDurability.persistent(),
+      durability: xdr.ContractDataDurability.persistent,
     }),
   );
   return new Uint8Array(key.toXDR());
