@@ -344,8 +344,10 @@ test.describe('@fast sign-in list in a browser that keeps a framed page\'s stora
     const notice = page.locator('.signin-notice');
     await expect(notice).toBeVisible({ timeout: 30_000 });
     await notice.locator('button', { hasText: 'Add it' }).click();
+    // The page is already on /account/ when the hand-off starts, so wait for
+    // the hand-off itself before its return: otherwise the wait can end first.
+    await expect.poll(() => chain.handoffLoads, { timeout: 30_000 }).toBe(1);
     await page.waitForURL(`${accountOrigin(ACCOUNT)}/account/`, { timeout: 30_000 });
-    expect(chain.handoffLoads).toBe(1);
     await expect(notice).toBeHidden({ timeout: 10_000 });
     // The apex's answer came back with this origin's nonce: it is recorded,
     // and the nonce is spent.
@@ -408,8 +410,10 @@ test.describe('@fast sign-in list in a browser that keeps a framed page\'s stora
     const add = notice.locator('button');
     await expect(add).toHaveText('Add it', { timeout: 30_000 });
     await add.click();
+    // The page is already on /account/ when the hand-off starts, so wait for
+    // the hand-off itself before its return: otherwise the wait can end first.
+    await expect.poll(() => chain.handoffLoads, { timeout: 30_000 }).toBe(1);
     await page.waitForURL(`${accountOrigin(ACCOUNT)}/account/`, { timeout: 30_000 });
-    expect(chain.handoffLoads).toBe(1);
 
     await expect(notice).toContainText("can't be added to the main Nido site's list from this browser", {
       timeout: 30_000,
@@ -480,8 +484,10 @@ test.describe('@fast sign-in list on an account page opened before the apex was 
     await page.goto(`${accountOrigin(ACCOUNT)}/account/`);
     const notice = page.locator('.signin-notice');
     await notice.locator('button', { hasText: 'Add it' }).click({ timeout: 30_000 });
+    // The page is already on /account/ when the hand-off starts, so wait for
+    // the hand-off itself before its return: otherwise the wait can end first.
+    await expect.poll(() => chain.handoffLoads, { timeout: 30_000 }).toBe(1);
     await page.waitForURL(`${accountOrigin(ACCOUNT)}/account/`, { timeout: 30_000 });
-    expect(chain.handoffLoads).toBe(1);
     const confirmed = () =>
       page.evaluate((id) => localStorage.getItem(`nido:mainnet:bridge:confirmed:${id}`), ACCOUNT);
     await expect.poll(confirmed, { timeout: 30_000 }).toBe('active');
@@ -499,8 +505,10 @@ test.describe('@fast sign-in list on an account page opened before the apex was 
     await page.goto(`${accountOrigin(ACCOUNT)}/account/`);
     const notice = page.locator('.signin-notice');
     await notice.locator('button', { hasText: 'Add it' }).click({ timeout: 30_000 });
+    // The page is already on /account/ when the hand-off starts, so wait for
+    // the hand-off itself before its return: otherwise the wait can end first.
+    await expect.poll(() => chain.handoffLoads, { timeout: 30_000 }).toBe(1);
     await page.waitForURL(`${accountOrigin(ACCOUNT)}/account/`, { timeout: 30_000 });
-    expect(chain.handoffLoads).toBe(1);
 
     // The apex refused the hand-off, but its bridge now sees its storage.
     await expect
