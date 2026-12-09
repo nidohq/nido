@@ -292,6 +292,12 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
                 }
             };
             let envelope = ledger::proof_envelope(hash, entry);
+            // This runs inside the store's compare-and-swap loop: if another
+            // tab writes between the load and the swap, the account's own
+            // check runs again, at most MAX_ATTEMPTS times. That costs a
+            // second simulation only on a write race during a proof, which is
+            // rare; checking outside the loop would let the verdict outlive
+            // the challenge state it was judged against.
             let verdict = verifier
                 .check(challenge.key.network.passphrase(), &envelope, snapshot)
                 .map_err(RegistryError::VerifierFailed);
