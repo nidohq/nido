@@ -266,3 +266,9 @@ What the core leaves to the wallet:
   account is the one the factory makes for this setup's passkey, as
   Milestone 1 does.
 - Offer only `owned-here` records in the chooser.
+- Make the stamper's device id unique to this browser: generate it from
+  fresh randomness on first use, and never copy it to another browser. A
+  cloned profile or restored storage that carries the id lets two browsers
+  stamp two different changes alike; the merge still settles them the same
+  way everywhere (by content), but one change then silently hides the
+  other.
