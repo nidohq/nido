@@ -1,5 +1,5 @@
 // Fails when the files a browser downloads to run the registry grow past the
-// budget. Measured: 423,260 bytes, 133,506 gzipped.
+// budget. Measured: 424,017 bytes, 134,000 gzipped.
 // Raise a budget deliberately, in the same change that needs it.
 
 import { readFile, readdir } from "node:fs/promises";

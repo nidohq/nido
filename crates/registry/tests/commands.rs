@@ -93,9 +93,12 @@ fn reserve() {
     let before = reg.store().bytes.clone();
     assert_eq!(reg.reserve(&testnet(1), &PK).unwrap(), e);
     assert_eq!(reg.store().bytes, before);
-    // pending, new key -> pending with a newer stamp
-    let again = reg.reserve(&testnet(1), &[8; 32]).unwrap();
-    assert!(again.changed > e.changed);
+    // pending, another key -> wrong-state, nothing written
+    assert_eq!(
+        reg.reserve(&testnet(1), &[8; 32]),
+        Err(RegistryError::WrongState(State::Pending))
+    );
+    assert_eq!(reg.store().bytes, before);
     // removed -> pending
     reg.remove(&testnet(1)).unwrap();
     assert_eq!(reg.reserve(&testnet(1), &PK).unwrap().state, State::Pending);
@@ -659,6 +662,72 @@ mod format {
         assert!(!exported.contains("setupPublicKey"), "{exported}");
         assert!(!exported.contains("challenges"), "{exported}");
         assert!(!exported.contains(&"09".repeat(32)), "{exported}");
+    }
+
+    #[test]
+    fn a_device_id_longer_than_64_bytes_is_refused() {
+        let doc = |device: &str| {
+            format!(
+                r#"{{"version":1,"records":[{{"network":"testnet","address":"{}","state":"known","changed":{{"device":"{device}","counter":3}},"removed":false}}]}}"#,
+                address(1)
+            )
+        };
+        assert!(registry("a")
+            .import(doc(&"d".repeat(64)).as_bytes())
+            .is_ok());
+        let mut reg = registry("a");
+        assert!(matches!(
+            reg.import(doc(&"d".repeat(65)).as_bytes()),
+            Err(RegistryError::Malformed(_))
+        ));
+        assert!(reg.store().bytes.is_none());
+
+        // A stamper that hands a longer one is refused before anything is written.
+        let mut long = Registry::new(
+            MemStore::default(),
+            Counter::new(&"d".repeat(65)),
+            StandIn::default(),
+        );
+        assert!(matches!(
+            long.note(&testnet(1), &deployed(1)),
+            Err(RegistryError::Malformed(_))
+        ));
+        assert!(long.store().bytes.is_none());
+    }
+
+    #[test]
+    fn import_refuses_the_fields_only_the_stored_document_carries() {
+        let record = format!(
+            r#"{{"network":"testnet","address":"{}","state":"known","changed":{{"device":"b","counter":3}},"removed":false}}"#,
+            address(1)
+        );
+        let pending = format!(
+            r#"{{"network":"testnet","address":"{}","state":"pending","changed":{{"device":"b","counter":3}},"removed":false,"setupPublicKey":"{}"}}"#,
+            address(2),
+            "09".repeat(32)
+        );
+        for doc in [
+            format!(r#"{{"version":1,"records":[{record}],"clock":3}}"#),
+            format!(r#"{{"version":1,"records":[{record}],"challenges":[]}}"#),
+            format!(r#"{{"version":1,"records":[{pending}]}}"#),
+        ] {
+            let mut reg = registry("a");
+            assert!(
+                matches!(reg.import(doc.as_bytes()), Err(RegistryError::Malformed(_))),
+                "{doc}"
+            );
+            assert!(reg.store().bytes.is_none());
+        }
+        // A stored document is not an export.
+        let mut stored = registry("b");
+        stored.reserve(&testnet(3), &PK).unwrap();
+        let bytes = stored.store().bytes.clone().unwrap();
+        assert!(matches!(
+            registry("a").import(&bytes),
+            Err(RegistryError::Malformed(_))
+        ));
+        // An export is.
+        assert!(registry("a").import(&stored.export().unwrap()).is_ok());
     }
 
     #[test]
