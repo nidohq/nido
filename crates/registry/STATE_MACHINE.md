@@ -91,13 +91,17 @@ key, and the host reads it and runs the command again.
 | From | To |
 | --- | --- |
 | absent, removed | `pending` |
-| `pending` | `pending`, with the new setup public key |
+| `pending`, the same setup public key | unchanged |
+| `pending`, another setup public key | `wrong-state` |
 | `unfinished`, `known`, `owned-here`, `watch-only` | `wrong-state` |
 
 A setup public key that is not 32 bytes answers `malformed`. The core stores
-the key on the `pending` record. No command in this version reads it. It is
-kept so that a later version can check that the address derives from it
-without changing the interface.
+the key on the `pending` record. The address derives from the setup key
+alone (the factory's `get_c_address`), so one address never legitimately
+comes with two setup keys: reserving it again with the same key changes
+nothing, and with another key answers `wrong-state`. A later version can
+also check that the address derives from the key, without changing the
+interface.
 
 ### `finish-setup(key, snapshot)`
 
