@@ -55,7 +55,7 @@ import at that bound.
 
 ## States
 
-| State | Meaning | Offered by the chooser |
+| State | Meaning | Offered to a dApp |
 | --- | --- | --- |
 | absent | No record for the key. | no |
 | `pending` | A setup started in this browser; the host still holds its setup secret. | no |
@@ -68,6 +68,11 @@ import at that bound.
 `owned-here`, `known` and `watch-only` are the three kinds of entry #369
 names. `pending` and `unfinished` are the setup it requires to stay visible
 with a "Finish setup" action.
+
+"Offered to a dApp" means the chooser a dApp opens to connect (`/connect/`):
+only `owned-here` records can be picked there. The wallet's own account menu
+lists every live record, whatever its state, and the chooser also shows
+`pending` and `unfinished` setups with "Finish setup", without offering them.
 
 ## Commands
 
@@ -95,13 +100,17 @@ or if it holds the instance entry and also lists its key as absent.
 | From | To |
 | --- | --- |
 | absent, removed | `pending` |
-| `pending` | `pending`, with the new setup public key |
+| `pending`, the same setup public key | unchanged |
+| `pending`, another setup public key | `wrong-state` |
 | `unfinished`, `known`, `owned-here`, `watch-only` | `wrong-state` |
 
 A setup public key that is not 32 bytes answers `malformed`. The core stores
-the key on the `pending` record. No command in this version reads it. It is
-kept so that a later version can check that the address derives from it
-without changing the interface.
+the key on the `pending` record. The address derives from the setup key
+alone (the factory's `get_c_address`), so one address never legitimately
+comes with two setup keys: reserving it again with the same key changes
+nothing, and with another key answers `wrong-state`. A later version can
+also check that the address derives from the key, without changing the
+interface.
 
 ### `finish-setup(key, snapshot)`
 
@@ -197,10 +206,13 @@ Merges another registry's export, record by record:
   this device.
 - Otherwise the record with the newer stamp wins, and keeps its own stamp.
 
-The first three rules apply to live records only. A removal marker, local or
-incoming, competes by stamp like any other record, whatever its last state.
-An incoming marker that wins is stored as a marker, so it never reads as
-live.
+The first three rules apply to live records only, and are checked before
+any stamps are compared. So a local live `owned-here`, `pending` or
+`unfinished` record is kept even against a newer incoming removal marker.
+Only after them does the stamp decide: a local removal marker, or a local
+live `known` or `watch-only` record, competes by stamp with what arrives,
+whatever the incoming record's last state. An incoming marker that wins is
+stored as a marker, so it never reads as live.
 
 A document with any record that does not parse, a bad address included, is
 refused whole with `malformed`, and nothing is merged.
@@ -279,3 +291,9 @@ What the core leaves to the wallet:
   account is the one the factory makes for this setup's passkey, as
   Milestone 1 does.
 - Offer only `owned-here` records in the chooser.
+- Make the stamper's device id unique to this browser: generate it from
+  fresh randomness on first use, and never copy it to another browser. A
+  cloned profile or restored storage that carries the id lets two browsers
+  stamp two different changes alike; the merge still settles them the same
+  way everywhere (by content), but one change then silently hides the
+  other.
