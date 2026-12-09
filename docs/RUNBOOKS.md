@@ -362,7 +362,8 @@ accounts it shouldn't.
 
 **Defences in place.** A per-IP token bucket in Caddy (30 relays per minute
 per `Fly-Client-IP`) under the relayer's global 20 req/s; the channels
-plugin's `FEE_LIMIT` (100 XLM per 24 h, one global bucket); Prometheus metrics
+plugin's `FEE_LIMIT` (one global bucket per 24 h; the amount is in
+`infra/relayer/fly.toml` for testnet and `fly.mainnet.toml`); Prometheus metrics
 on `:8081`, scraped by Fly.
 
 Alert definitions (configure them in Fly's Grafana; confirm the metric names
