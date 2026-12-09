@@ -5,6 +5,8 @@ import type { LedgerSnapshot } from "@nidohq/registry/types";
 import { testRegistry } from "../../test/registryCore";
 import { answerBridgeRequest, NIDO_STORAGE_REQUEST, FIRST_PARTY_KEY } from "../nidoSharedStorage";
 import { reconcileApexList } from "./apexList";
+import { underLock } from "./core";
+import { instanceKey } from "./ledger";
 
 const RESERVED = StrKey.encodeContract(Buffer.alloc(32, 1));
 const STRANGER = StrKey.encodeContract(Buffer.alloc(32, 2));
@@ -31,17 +33,6 @@ class MemoryStore {
   }
 }
 
-function instanceKey(contractId: string): Uint8Array {
-  return new Uint8Array(
-    xdr.LedgerKey.contractData(
-      new xdr.LedgerKeyContractData({
-        contract: Address.fromString(contractId).toScAddress(),
-        key: xdr.ScVal.scvLedgerKeyContractInstance(),
-        durability: xdr.ContractDataDurability.persistent,
-      }),
-    ).toXDR(),
-  );
-}
 
 /** A fake chain: `deployed` hold a contract instance; every other key is absent. */
 function chain(deployed: string[]) {
@@ -49,6 +40,7 @@ function chain(deployed: string[]) {
   const byKey = new Map(deployed.map((c) => [Buffer.from(instanceKey(c)).toString("hex"), c]));
   return {
     reads,
+    deploy: (contract: string) => byKey.set(Buffer.from(instanceKey(contract)).toString("hex"), contract),
     readLedger: async (keys: Uint8Array[]): Promise<LedgerSnapshot> => {
       reads.push(keys.length);
       const entries = [];
@@ -88,7 +80,7 @@ async function apex(opts: { deployed?: string[]; setups?: { contractId: string; 
   const store = new MemoryStore();
   store.setItem(FIRST_PARTY_KEY, "1");
   const commands = await testRegistry("testnet", store);
-  const { readLedger: readChain, reads } = chain(opts.deployed ?? []);
+  const { readLedger: readChain, reads, deploy } = chain(opts.deployed ?? []);
   const setups = opts.setups ?? [];
   /** Runs in place of the next ledger reads, when a test sets it. */
   const ledger: { read: (keys: Uint8Array[]) => Promise<LedgerSnapshot> } = { read: readChain };
@@ -96,7 +88,7 @@ async function apex(opts: { deployed?: string[]; setups?: { contractId: string; 
   const pass = (migrated = true) =>
     reconcileApexList({
       network: "testnet",
-      commands,
+      commands: underLock(commands, "nido:testnet:registry", null),
       store,
       unfinished: () => setups,
       readLedger,
@@ -105,7 +97,7 @@ async function apex(opts: { deployed?: string[]; setups?: { contractId: string; 
     });
   const states = () => Object.fromEntries(commands.list(undefined).map((e) => [e.key.address, e.state]));
   const projected = () => JSON.parse(store.getItem("nido:testnet:accounts") ?? "[]") as string[];
-  return { store, commands, pass, states, projected, reads, setups, ledger, readChain };
+  return { store, commands, pass, states, projected, reads, deploy, setups, ledger, readChain };
 }
 
 const key = (address: string) => ({ network: "testnet" as const, address });
@@ -137,15 +129,47 @@ describe("the apex's account list: the bridge's inbox", () => {
     expect(a.projected()).toEqual([RESERVED]);
   });
 
-  it("leaves a reported setup pending while the chain shows nothing there", async () => {
+  it("keeps a reported setup in the inbox while the chain shows nothing there, and finishes it later", async () => {
     const a = await apex({ setups: [{ contractId: RESERVED, setupKey: SECRET }] });
     a.commands.reserve(key(RESERVED), new Uint8Array(32).fill(9));
     reportThroughBridge(a.store, RESERVED);
 
     await a.pass();
     expect(a.states()).toEqual({ [RESERVED]: "pending" });
-    expect(a.projected()).toEqual([]);
+    // Undecided: the report stays for the next pass, which no longer needs
+    // the account origin to report again.
+    expect(a.projected()).toEqual([RESERVED]);
     expect(JSON.parse(a.store.getItem("nido:testnet:pending")!)).toEqual([{ contractId: RESERVED, setupKey: SECRET }]);
+
+    a.deploy(RESERVED);
+    await a.pass();
+    expect(a.states()).toEqual({ [RESERVED]: "owned-here" });
+    expect(a.projected()).toEqual([RESERVED]);
+  });
+
+  it("builds the contract instance's key exactly as the core does", async () => {
+    const a = await apex({ setups: [{ contractId: RESERVED, setupKey: SECRET }] });
+    a.commands.reserve(key(RESERVED), new Uint8Array(32).fill(9));
+    const empty = { protocolVersion: 0, sequence: 0, closeTime: 0n, entries: [], absentKeys: [] };
+    const outcome = a.commands.finishSetup(key(RESERVED), empty);
+    expect(outcome.tag).toBe("needs-state");
+    expect(outcome.val).toEqual([instanceKey(RESERVED)]);
+  });
+
+  it("runs every command under the registry's lock", async () => {
+    const store = new MemoryStore();
+    const names: string[] = [];
+    const locks = {
+      request: (name: string, callback: () => unknown) => {
+        names.push(name);
+        return Promise.resolve(callback());
+      },
+    } as unknown as Pick<LockManager, "request">;
+    const locked = underLock(await testRegistry("testnet", store), "nido:testnet:registry", locks);
+    await locked.reserve(key(RESERVED), new Uint8Array(32).fill(9));
+    await locked.list(undefined);
+    expect(names).toEqual(["nido:testnet:registry", "nido:testnet:registry"]);
+    await expect(locked.reserve(key(RESERVED), new Uint8Array(32).fill(8))).rejects.toMatchObject({ tag: "wrong-state" });
   });
 
   it("never lists an account origin that reports itself with no reservation here", async () => {
@@ -188,7 +212,8 @@ describe("the apex's account list: the bridge's inbox", () => {
     expect(result.finished).toEqual([]);
     expect(result.entries.map((e) => e.key.address).sort()).toEqual([RESERVED, ABANDONED].sort());
     expect(a.states()).toEqual({ [RESERVED]: "owned-here", [ABANDONED]: "pending" });
-    expect(a.projected()).toEqual([RESERVED]);
+    // The undecided report stays in the inbox for the next pass.
+    expect(a.projected().sort()).toEqual([RESERVED, ABANDONED].sort());
   });
 
   it("writes nothing over the lists before the one-time migration is done", async () => {
