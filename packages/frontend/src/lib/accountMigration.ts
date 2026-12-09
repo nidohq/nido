@@ -40,7 +40,7 @@
 import { nidoKey } from "@nidohq/passkey-sdk/storage";
 import type { AccountKey, Entry, LegacyEntry } from "@nidohq/registry/types";
 
-type Network = "testnet" | "mainnet";
+type Network = "testnet" | "mainnet" | "local";
 type MigrationStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export interface AccountMigrationDeps {

@@ -8,7 +8,7 @@ import { instantiateRegistry, type RegistryCommands } from "../lib/registry/core
 const dist = join(dirname(fileURLToPath(import.meta.url)), "../../../registry/dist");
 
 export function testRegistry(
-  network: "testnet" | "mainnet",
+  network: "testnet" | "mainnet" | "local",
   storage: Pick<Storage, "getItem" | "setItem">,
 ): Promise<RegistryCommands> {
   return instantiateRegistry(network, storage, async (path) =>

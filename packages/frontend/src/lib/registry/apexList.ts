@@ -22,7 +22,7 @@ import { nidoKey } from "@nidohq/passkey-sdk/storage";
 import type { AccountKey, Entry, LedgerSnapshot } from "@nidohq/registry/types";
 import type { RegistryCommands } from "./core";
 
-type Network = "testnet" | "mainnet";
+type Network = "testnet" | "mainnet" | "local";
 
 export interface ApexListDeps {
   network: Network;

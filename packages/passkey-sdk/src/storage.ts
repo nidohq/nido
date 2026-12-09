@@ -20,11 +20,12 @@ declare const localStorage: KeyValueStore;
 // (`passkey:<contract>:*`, `nido.<contract>.*`) need no namespace: a contract
 // address already differs between networks.
 
-export type StorageNetwork = "testnet" | "mainnet";
+/** `local` is a standalone network, such as a quickstart node in tests. */
+export type StorageNetwork = "testnet" | "mainnet" | "local";
 
 /** Every un-namespaced `nido:*` key was written by a testnet build. */
 const LEGACY_NETWORK: StorageNetwork = "testnet";
-const NAMESPACED_RE = /^nido:(?:testnet|mainnet):/;
+const NAMESPACED_RE = /^nido:(?:testnet|mainnet|local):/;
 
 let storageNetwork: StorageNetwork | null = null;
 let keyIssued = false;
