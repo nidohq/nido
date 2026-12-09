@@ -1,19 +1,24 @@
 /**
- * Where the wallet keeps an ML-DSA key (nidohq/nido#145's chosen option).
+ * Where the wallet keeps an ML-DSA key.
  *
- * - **The seed, not the key.** The record holds the 32-byte keygen seed;
- *   `keyFromSeed` re-derives the 4,032-byte secret key when signing.
- * - **Encrypted with the passkey's PRF output** where the authenticator
- *   supports WebAuthn PRF: AES-256-GCM under a key HKDF-derived from the PRF
- *   output for a per-record salt. The seed exists in clear only during a
- *   passkey ceremony, so a script reading storage gets ciphertext.
- * - **A 24-word BIP39 phrase** encodes the same 32 bytes. It is offered at
- *   enrolment and the page asks for it until the holder confirms it. It is
- *   the copy that survives losing the passkey, which the PRF-wrapped copy
- *   does not.
- * - **Raw storage is a dev fallback only**, for an authenticator without
- *   PRF, behind a warning the holder accepts: the seed then sits in this
- *   browser's storage in clear.
+ * - **The seed, not the key.** Everything below holds the 32-byte keygen
+ *   seed; `keyFromSeed` re-derives the 4,032-byte secret key when signing.
+ * - **A 24-word BIP39 phrase** encodes the seed. For a backup key it is the
+ *   custody: the holder writes it down and types three of its words back
+ *   before the key is enrolled, and signing with it asks for the phrase.
+ *   This needs nothing from the passkey, so it works with any authenticator.
+ * - **Encrypted with the passkey's PRF output**, an optional copy on top of
+ *   the phrase where the authenticator supports WebAuthn PRF: AES-256-GCM
+ *   under a key HKDF-derived from the PRF output for a per-record salt. The
+ *   seed exists in clear only during a passkey ceremony, so a script reading
+ *   storage gets ciphertext. The test key (previews only) uses it as its
+ *   copy, with the phrase shown after enrolment.
+ * - **A phrase-only record** keeps nothing derived from the seed but the
+ *   key's commitment, which is on chain anyway: it only says this device
+ *   enrolled the key and holds no copy.
+ * - **Raw storage is a dev fallback for the test key only**, for an
+ *   authenticator without PRF, behind a warning the holder accepts: the seed
+ *   then sits in this browser's storage in clear.
  *
  * Everything here is pure or WebCrypto, with the PRF output and storage
  * injected, so it runs under unit tests without an authenticator.
@@ -122,19 +127,28 @@ export async function openSeed(sealed: SealedSeed, prfOutput: Uint8Array): Promi
 export type Custody =
   /** AES-GCM under the passkey's PRF output. */
   | { kind: "prf"; credentialId: string; salt: string; iv: string; ciphertext: string }
-  /** In clear: the dev fallback for an authenticator without PRF. */
-  | { kind: "dev-raw"; seed: string };
+  /** In clear: the test key's dev fallback for an authenticator without PRF. */
+  | { kind: "dev-raw"; seed: string }
+  /** Nothing: the 24-word phrase is the only copy. */
+  | { kind: "phrase" };
 
 /** What the wallet stores for one enrolled ML-DSA key. Hex throughout. */
 export interface KeyRecord {
   v: 1;
-  publicKey: string;
+  /** The ML-DSA public key; absent from a phrase-only record. */
+  publicKey?: string;
   /** `sha256(publicKey)`, the signer key on chain. */
   commitment: string;
   custody: Custody;
   /** The holder typed back words of the 24-word phrase. Until then the page
    *  keeps asking. */
   backupConfirmed: boolean;
+}
+
+/** A key whose only copy is its 24-word phrase, which the holder confirmed
+ *  before it was enrolled. */
+export function phraseRecord(commitment: Uint8Array): KeyRecord {
+  return { v: 1, commitment: bytesToHex(commitment), custody: { kind: "phrase" }, backupConfirmed: true };
 }
 
 export async function prfRecord(args: {
@@ -144,6 +158,8 @@ export async function prfRecord(args: {
   credentialId: Uint8Array;
   salt: Uint8Array;
   prfOutput: Uint8Array;
+  /** The phrase was confirmed before enrolment (a backup key). */
+  backupConfirmed?: boolean;
 }): Promise<KeyRecord> {
   const sealed = await sealSeed(args.seed, args.prfOutput);
   return {
@@ -157,7 +173,7 @@ export async function prfRecord(args: {
       iv: bytesToHex(sealed.iv),
       ciphertext: bytesToHex(sealed.ciphertext),
     },
-    backupConfirmed: false,
+    backupConfirmed: args.backupConfirmed ?? false,
   };
 }
 
@@ -172,9 +188,10 @@ export function devRawRecord(args: { seed: Uint8Array; publicKey: Uint8Array; co
 }
 
 /** The record's seed. A `prf` record needs `prfOutput`, from a passkey
- *  ceremony evaluating the record's salt. */
+ *  ceremony evaluating the record's salt; a phrase-only record has none. */
 export async function recordSeed(record: KeyRecord, prfOutput?: Uint8Array): Promise<Uint8Array> {
   if (record.custody.kind === "dev-raw") return hexToBytes(record.custody.seed);
+  if (record.custody.kind === "phrase") throw new Error("This device keeps no copy of the key: enter its 24 words.");
   if (!prfOutput) throw new Error("Unlocking this key needs the passkey.");
   return openSeed(
     { iv: hexToBytes(record.custody.iv), ciphertext: hexToBytes(record.custody.ciphertext) },
@@ -189,10 +206,12 @@ export function parseKeyRecord(raw: string | null): KeyRecord | null {
     const r = JSON.parse(raw) as KeyRecord;
     const hex = (s: unknown, bytes?: number) =>
       typeof s === "string" && /^[0-9a-f]*$/.test(s) && (bytes === undefined || s.length === bytes * 2);
-    if (r.v !== 1 || !hex(r.publicKey, 1952) || !hex(r.commitment, 32) || typeof r.backupConfirmed !== "boolean") {
-      return null;
-    }
+    if (r.v !== 1 || !hex(r.commitment, 32) || typeof r.backupConfirmed !== "boolean") return null;
     const c = r.custody;
+    if (c?.kind === "phrase") {
+      return Object.keys(c).length === 1 && r.publicKey === undefined && r.backupConfirmed ? r : null;
+    }
+    if (!hex(r.publicKey, 1952)) return null;
     if (c?.kind === "dev-raw" && hex(c.seed, SEED_LEN)) return r;
     if (c?.kind === "prf" && hex(c.credentialId) && hex(c.salt, SALT_LEN) && hex(c.iv, IV_LEN) && hex(c.ciphertext)) {
       return r;

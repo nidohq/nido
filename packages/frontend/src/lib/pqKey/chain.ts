@@ -3,8 +3,10 @@
  * and the passkey-signed changes that add or remove it, through the wallet's
  * own signing path (the relayer where the build has one).
  *
- * The key's seed lives in this browser (`custody.ts`), under
- * `nido:<network>:pq-key:<account>` for a backup key and
+ * A backup key's custody is its 24-word phrase, confirmed before it is
+ * enrolled; this browser may also keep a copy sealed with the passkey's PRF
+ * output. A test key's copy is in this browser (`custody.ts`). The record is
+ * kept under `nido:<network>:pq-key:<account>` for a backup key and
  * `nido:<network>:pq-test-key:<account>` for a test key. It is saved as
  * pending before the passkey-signed change is submitted, and kept until the
  * change has landed or can no longer land, so a key the chain enrols is never
@@ -29,8 +31,10 @@ import {
 } from "../primaryPasskeySigner";
 import {
   devRawRecord,
+  mnemonicToSeed,
   newPrfSalt,
   parseKeyRecord,
+  phraseRecord,
   prfRecord,
   recordSeed,
   seedToMnemonic,
@@ -189,23 +193,20 @@ export async function readOnChainKey(account: string, source: VerifierSource): P
   return found ? { commitment: await grantKeyCommitment(account, found.grantId), grant: found } : null;
 }
 
-/** The passkey gave no PRF secret, so the seed cannot be encrypted: nothing
- *  was submitted. A test key may take the dev fallback instead; a backup
- *  key may not. */
+/** The passkey gave no PRF secret, so the test key's seed cannot be
+ *  encrypted: nothing was submitted. It may take the dev fallback instead. A
+ *  backup key never needs PRF: its phrase is its custody. */
 export class NoPrf extends Error {
-  constructor(kind: KeyKind) {
-    super(
-      kind === "registered"
-        ? "This passkey can't protect a backup key (no WebAuthn PRF). Nothing was changed."
-        : "This passkey can't encrypt the key (no WebAuthn PRF). Nothing was changed.",
-    );
+  constructor() {
+    super("This passkey can't encrypt the key (no WebAuthn PRF). Nothing was changed.");
     this.name = "NoPrf";
   }
 }
 
-/** The record for a new key: its seed sealed under the passkey's PRF output.
- *  Without one, a test key may be kept unencrypted when `allowDevRaw` says
- *  so; a backup key never is. */
+/** The record for a new key. A backup key's phrase was confirmed before
+ *  enrolment: with a PRF output its seed is also sealed here, and without one
+ *  the record keeps no copy. A test key's seed is sealed under the PRF
+ *  output, or kept unencrypted when `allowDevRaw` says so. */
 export async function newKeyRecord(args: {
   kind: KeyKind;
   prfOutput: Uint8Array | null;
@@ -216,9 +217,31 @@ export async function newKeyRecord(args: {
   credentialId: Uint8Array;
   salt: Uint8Array;
 }): Promise<KeyRecord> {
+  if (args.kind === "registered") {
+    return args.prfOutput
+      ? prfRecord({ ...args, prfOutput: args.prfOutput, backupConfirmed: true })
+      : phraseRecord(args.commitment);
+  }
   if (args.prfOutput) return prfRecord({ ...args, prfOutput: args.prfOutput });
-  if (args.kind === "test" && args.allowDevRaw) return devRawRecord(args);
-  throw new NoPrf(args.kind);
+  if (args.allowDevRaw) return devRawRecord(args);
+  throw new NoPrf();
+}
+
+/** A fresh seed for a backup key, and its phrase: shown, and three of its
+ *  words typed back, before `enrolKey` enrols it. */
+export function newBackupSeed(): { seed: Uint8Array; phrase: string } {
+  const seed = newSeed();
+  return { seed, phrase: seedToMnemonic(seed) };
+}
+
+/** The seed a 24-word phrase encodes, checked against the key the chain
+ *  holds (`commitment`, hex). */
+export function seedFromPhrase(phrase: string, commitment: string): Uint8Array {
+  const seed = mnemonicToSeed(phrase);
+  if (bytesToHex(keyFromSeed(seed).commitment) !== commitment) {
+    throw new Error("Those 24 words are for a different key.");
+  }
+  return seed;
 }
 
 export interface Enrolment {
@@ -227,38 +250,52 @@ export interface Enrolment {
   hash: string;
 }
 
-/** A new ML-DSA-65 key, enrolled for `source` with one passkey approval,
- *  whose PRF secret also seals the key's seed. Refused while an earlier
- *  enrolment may still land. */
+/**
+ * An ML-DSA-65 key enrolled for `source` with one passkey approval. Refused
+ * while an earlier enrolment may still land.
+ *
+ * - A backup key (`registered`) is `opts.seed`, whose phrase the holder
+ *   already confirmed. With `opts.keepCopy`, the same passkey prompt is asked
+ *   for a PRF secret to seal a copy here; without one, or without PRF, this
+ *   browser keeps no copy.
+ * - A test key is new, sealed under the prompt's PRF secret (or the dev
+ *   fallback), and its phrase is returned to show after.
+ */
 export async function enrolKey(
   account: string,
   source: VerifierSource,
-  opts: { allowDevRaw: boolean; onProgress?: (message: string) => void },
+  opts: { seed?: Uint8Array; keepCopy?: boolean; allowDevRaw: boolean; onProgress?: (message: string) => void },
 ): Promise<Enrolment> {
   const earlier = loadStoredKey(account, source.kind);
   if (earlier?.pendingUntil !== undefined && Date.now() <= earlier.pendingUntil) {
     throw new Error("An earlier change may still be landing. Reload in a few minutes before adding a key.");
   }
-  const seed = newSeed();
+  if (source.kind === "registered" && !opts.seed) throw new Error("Confirm the backup key's 24 words before adding it.");
+  const seed = opts.seed ?? newSeed();
   const key = keyFromSeed(seed);
   const salt = newPrfSalt();
   const attempt: { record: KeyRecord | null; sent: boolean } = { record: null, sent: false };
+  const pending = (record: KeyRecord) => {
+    attempt.record = record;
+    saveStoredKey(account, source.kind, { record, pendingUntil: Date.now() + PENDING_WINDOW_MS });
+  };
   const prf = {
     salt,
     async use(output: Uint8Array | null) {
       const cred = loadCredential(account)?.credentialId;
       if (!cred) throw new Error("This device has no passkey for this Nido.");
-      attempt.record = await newKeyRecord({
-        kind: source.kind,
-        prfOutput: output,
-        allowDevRaw: opts.allowDevRaw,
-        seed,
-        publicKey: key.publicKey,
-        commitment: key.commitment,
-        credentialId: cred,
-        salt,
-      });
-      saveStoredKey(account, source.kind, { record: attempt.record, pendingUntil: Date.now() + PENDING_WINDOW_MS });
+      pending(
+        await newKeyRecord({
+          kind: source.kind,
+          prfOutput: output,
+          allowDevRaw: opts.allowDevRaw,
+          seed,
+          publicKey: key.publicKey,
+          commitment: key.commitment,
+          credentialId: cred,
+          salt,
+        }),
+      );
       opts.onProgress?.("Submitting…");
     },
   };
@@ -272,7 +309,14 @@ export async function enrolKey(
       const { doc, revision } = await currentDoc(account);
       const next = withBackupKey(doc, source, key.commitment);
       opts.onProgress?.("Approve with your passkey to add the backup key…");
-      ({ hash } = await applyDocWithPasskey({ account, doc: next, baseRevision: revision, prf, onProgress }));
+      if (!opts.keepCopy) pending(phraseRecord(key.commitment));
+      ({ hash } = await applyDocWithPasskey({
+        account,
+        doc: next,
+        baseRevision: revision,
+        ...(opts.keepCopy ? { prf } : {}),
+        onProgress,
+      }));
     } else {
       const { found, free } = await locateTestGrant(account);
       if (found) throw new Error("This Nido already has a post-quantum test key. Remove it before adding another.");
@@ -318,9 +362,10 @@ export async function removeKey(account: string, source: VerifierSource, onChain
 }
 
 /** The stored key's seed: a passkey prompt that only unlocks it, for a PRF
- *  record; none for the dev fallback. */
+ *  record; none for the dev fallback. A phrase-only record has no seed to
+ *  unlock (use `seedFromPhrase`). */
 export async function unlockSeed(account: string, record: KeyRecord): Promise<Uint8Array> {
-  if (record.custody.kind === "dev-raw") return recordSeed(record);
+  if (record.custody.kind !== "prf") return recordSeed(record);
   const out = await passkeyPrfSecret(account, hexToBytes(record.custody.salt));
   if (!out) throw new Error("The passkey gave no PRF secret this time, so the key stays locked.");
   return recordSeed(record, out);

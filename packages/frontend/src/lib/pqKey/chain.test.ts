@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Address } from "@stellar/stellar-sdk";
 import { keyFromSeed } from "./key";
-import { devRawRecord } from "./custody";
+import { devRawRecord, seedToMnemonic } from "./custody";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import {
   enrolKey,
   executeZeroTransfer,
@@ -12,6 +13,7 @@ import {
   NoPrf,
   PENDING_WINDOW_MS,
   saveStoredKey,
+  seedFromPhrase,
   settleStoredKey,
   zeroTransfer,
   type StoredKey,
@@ -96,6 +98,27 @@ describe("starting an enrolment", () => {
     await expect(enrolKey(ACCOUNT, source, { allowDevRaw: true })).rejects.toThrow(/may still be landing/);
     expect(loadStoredKey(ACCOUNT, "test")).toEqual(pending);
   });
+
+  it("is refused for a backup key whose phrase was not confirmed first, and stores nothing", async () => {
+    const store = memoryStore();
+    vi.stubGlobal("localStorage", store);
+    const source = { kind: "registered", verifier: ACCOUNT, verifierName: "perch-mldsa-verifier@0.2.0" } as const;
+    await expect(enrolKey(ACCOUNT, source, { allowDevRaw: false })).rejects.toThrow(/Confirm the backup key's 24 words/);
+    expect(store.keys()).toEqual([]);
+  });
+});
+
+describe("signing with a backup key's phrase", () => {
+  const commitment = bytesToHex(key.commitment);
+
+  it("gives the seed of the key the chain holds", () => {
+    expect(bytesToHex(seedFromPhrase(seedToMnemonic(seed), commitment))).toBe(bytesToHex(seed));
+  });
+
+  it("refuses another key's phrase, or one that is not a phrase", () => {
+    expect(() => seedFromPhrase(seedToMnemonic(otherSeed), commitment)).toThrow(/different key/);
+    expect(() => seedFromPhrase("not a phrase", commitment)).toThrow(/24 words/);
+  });
 });
 
 describe("a new key's record", () => {
@@ -120,10 +143,17 @@ describe("a new key's record", () => {
     expect(r.custody.kind).toBe("dev-raw");
   });
 
-  it("is never unencrypted for a backup key", async () => {
-    await expect(newKeyRecord({ ...base, kind: "registered", prfOutput: null, allowDevRaw: true })).rejects.toThrow(
-      /can't protect a backup key.*Nothing was changed/,
-    );
+  it("keeps no copy of a backup key without PRF: its confirmed phrase is the custody", async () => {
+    for (const allowDevRaw of [false, true]) {
+      const r = await newKeyRecord({ ...base, kind: "registered", prfOutput: null, allowDevRaw });
+      expect(r).toEqual({ v: 1, commitment: bytesToHex(key.commitment), custody: { kind: "phrase" }, backupConfirmed: true });
+    }
+  });
+
+  it("seals a backup key's copy under PRF on top of its already confirmed phrase", async () => {
+    const r = await newKeyRecord({ ...base, kind: "registered", prfOutput: new Uint8Array(32).fill(7), allowDevRaw: false });
+    expect(r.custody.kind).toBe("prf");
+    expect(r.backupConfirmed).toBe(true);
   });
 });
 

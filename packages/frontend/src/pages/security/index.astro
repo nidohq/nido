@@ -146,9 +146,9 @@ import Nest from '../../components/Nest.astro';
               <div id="pq-body" class="pq-body" hidden>
                 <div id="pq-test-note" class="alert warn" role="note" hidden>
                   <div>
-                    <strong>Test verifier, not a backup.</strong> Perch hasn't published its ML-DSA verifier in its
-                    verifier registry yet, so this preview uses the throwaway test stack's. Until the real one is
-                    published, the key can only sign XLM transfers from this Nido. It can't administer or recover it.
+                    <strong>Test verifier, not a backup.</strong> Perch's ML-DSA verifier isn't in this network's
+                    verifier registry, so this preview uses the throwaway test stack's. The key can only sign XLM
+                    transfers from this Nido. It can't administer or recover it.
                     Its test transfers are paid by a throwaway testnet key that Friendbot funds in this browser, not by
                     Nido's relayer.
                   </div>
@@ -165,7 +165,7 @@ import Nest from '../../components/Nest.astro';
                   <dt>Checked by</dt><dd id="pq-verifier" class="mono"></dd>
                 </dl>
                 <div id="pq-phrase-box" class="pq-phrase-box" hidden>
-                  <p class="mut" style="font-size:12.5px;margin:0;">
+                  <p id="pq-phrase-intro" class="mut" style="font-size:12.5px;margin:0;">
                     These 24 words are the key. Write them down and keep them offline: they are the only copy that
                     survives losing your passkey.
                   </p>
@@ -175,9 +175,17 @@ import Nest from '../../components/Nest.astro';
                 <div id="pq-confirm-box" hidden>
                   <p style="font-size:13px;margin:0 0 8px;">Type these words from your backup:</p>
                   <div id="pq-confirm-inputs" class="pq-confirm"></div>
+                  <label id="pq-keep-row" class="pq-keep" hidden>
+                    <input id="pq-keep" type="checkbox" checked />
+                    <span>
+                      Also keep a copy on this device, encrypted with your passkey, if your passkey supports that
+                      (WebAuthn PRF). Your 24 words stay the backup either way.
+                    </span>
+                  </label>
                   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
                     <button id="pq-confirm" type="button" class="btn acc sm">Confirm backup</button>
                     <button id="pq-show-again" type="button" class="btn soft sm">Show the words again</button>
+                    <button id="pq-draft-cancel" type="button" class="btn ghost sm" hidden>Cancel</button>
                   </div>
                   <p id="pq-confirm-msg" class="mut" role="status" style="font-size:12.5px;margin:6px 0 0;"></p>
                 </div>
@@ -187,6 +195,17 @@ import Nest from '../../components/Nest.astro';
                     keep the key <strong>unencrypted</strong> in this browser instead, where any script on this site could
                     read it.
                     <div style="margin-top:10px;"><button id="pq-devraw" type="button" class="btn soft sm">Use the dev fallback (unencrypted)</button></div>
+                  </div>
+                </div>
+                <div id="pq-enter" class="pq-enter" hidden>
+                  <label for="pq-enter-phrase" style="font-size:13px;">
+                    Enter this key's 24 words to sign. This device keeps no copy of the key, so they are used for this
+                    signature and not stored.
+                  </label>
+                  <textarea id="pq-enter-phrase" class="mono" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button id="pq-enter-ok" type="button" class="btn acc sm">Sign with these words</button>
+                    <button id="pq-enter-cancel" type="button" class="btn ghost sm">Cancel</button>
                   </div>
                 </div>
                 <div id="pq-test-actions" class="pq-actions" hidden>
@@ -560,6 +579,10 @@ import Nest from '../../components/Nest.astro';
   .pq-confirm { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .pq-confirm :global(label) { font-size: 12px; color: var(--mut); display: grid; gap: 4px; }
   .pq-confirm :global(input) { height: 38px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; font: inherit; }
+  .pq-keep { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; margin-top: 10px; cursor: pointer; }
+  .pq-keep input { width: 16px; height: 16px; margin: 1px 0 0; flex: none; }
+  .pq-enter { display: grid; gap: 8px; }
+  .pq-enter textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 13px; resize: vertical; }
   .pq-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .pq-cost { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   .pq-cost th, .pq-cost td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }

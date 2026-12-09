@@ -9,6 +9,7 @@ import {
   newPrfSalt,
   openSeed,
   parseKeyRecord,
+  phraseRecord,
   prfRecord,
   recordSeed,
   sealSeed,
@@ -99,6 +100,24 @@ describe("key records", () => {
     const back = parseKeyRecord(JSON.stringify(record))!;
     expect(back.custody.kind).toBe("dev-raw");
     expect(bytesToHex(await recordSeed(back))).toBe(bytesToHex(seed));
+  });
+
+  it("keeps nothing of a phrase-only key's seed: only its on-chain commitment", async () => {
+    const record = phraseRecord(key.commitment);
+    const raw = JSON.stringify(record);
+    expect(JSON.parse(raw)).toEqual({ v: 1, commitment: bytesToHex(key.commitment), custody: { kind: "phrase" }, backupConfirmed: true });
+    expect(raw).not.toContain(bytesToHex(seed));
+    expect(raw).not.toContain(bytesToHex(key.publicKey).slice(0, 64));
+    const back = parseKeyRecord(raw)!;
+    expect(back).toEqual(record);
+    await expect(recordSeed(back)).rejects.toThrow(/keeps no copy.*24 words/);
+  });
+
+  it("refuses a phrase-only record that carries key material or an unconfirmed phrase", () => {
+    const record = phraseRecord(key.commitment);
+    expect(parseKeyRecord(JSON.stringify({ ...record, publicKey: bytesToHex(key.publicKey) }))).toBeNull();
+    expect(parseKeyRecord(JSON.stringify({ ...record, custody: { kind: "phrase", seed: bytesToHex(seed) } }))).toBeNull();
+    expect(parseKeyRecord(JSON.stringify({ ...record, backupConfirmed: false }))).toBeNull();
   });
 
   it("reads nothing from a missing or malformed record", () => {

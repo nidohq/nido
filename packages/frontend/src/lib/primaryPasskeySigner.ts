@@ -26,6 +26,7 @@ import {
 } from '@nidohq/passkey-sdk';
 import { resolveSignerRule } from './policyChainFetch.js';
 import { NO_DEVICE_PASSKEY } from './devicePasskey.js';
+import { prfBytes } from './webauthnPrf';
 import {
   relayerEnabled,
   signatureExpirationOffset,
@@ -186,7 +187,8 @@ function arrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 /** One passkey ceremony over `challenge`: its assertion, and the PRF secret
- *  for `prfSalt` when one is asked for and the authenticator gives it. */
+ *  for `prfSalt` when one is asked for and the authenticator gives a usable
+ *  one (`prfBytes`); `null` otherwise. */
 async function passkeyCeremony(
   challenge: Uint8Array,
   credentialId: unknown,
@@ -206,15 +208,14 @@ async function passkeyCeremony(
   })) as PublicKeyCredential | null;
   if (!assertion) throw new Error('Passkey signing was cancelled.');
   const response = assertion.response as AuthenticatorAssertionResponse;
-  const prf = (assertion.getClientExtensionResults() as { prf?: { results?: { first?: ArrayBuffer } } }).prf;
-  const first = prfSalt ? prf?.results?.first : undefined;
+  const prf = (assertion.getClientExtensionResults() as { prf?: { results?: { first?: unknown } } }).prf;
   return {
     signature: parseAssertionResponse({
       authenticatorData: response.authenticatorData,
       clientDataJSON: response.clientDataJSON,
       signature: response.signature,
     }),
-    prfOutput: first ? new Uint8Array(first) : null,
+    prfOutput: prfSalt ? prfBytes(prf?.results?.first) : null,
   };
 }
 
