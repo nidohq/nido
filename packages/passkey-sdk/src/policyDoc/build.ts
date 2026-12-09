@@ -19,6 +19,7 @@ import type {
 } from '@stellar-registry/perch';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import type { LoweredCap } from './types.js';
+import { withVerifierName } from '../perch/deployment.js';
 
 /** A signer under nido conventions, converted to a perch `SignerDecl` by
  *  {@link buildPolicyDoc}. */
@@ -42,7 +43,9 @@ export type NidoSigner =
 function toSignerDecl(s: NidoSigner): SignerDecl {
   if (s.kind === 'passkey') {
     const key = typeof s.publicKey === 'string' ? s.publicKey : bytesToHex(s.publicKey);
-    return { id: s.id, verifier: s.verifier, key };
+    // A shipped deployment's WebAuthn verifier carries its perch/verifiers
+    // name (stellar-registry/perch#68).
+    return withVerifierName({ id: s.id, verifier: s.verifier, key });
   }
   return { id: s.id, address: s.address };
 }

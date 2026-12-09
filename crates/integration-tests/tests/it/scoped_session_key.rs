@@ -25,14 +25,16 @@ fn session_signer(env: &Env, verifier: &Address) -> (SigningKey, Signer) {
 
 /// Sign the auth digest (sha256(payload || `context_rule_ids.to_xdr()`)) with the
 /// session key. These tests call OZ's `do_check_auth` directly, so the payload
-/// is not account-bound. All four tests use rule id 1 (default=0, session-key=1).
+/// is not account-bound. `rule_id` is the session rule's id as the account
+/// assigned it at install.
 fn one_sig(
     env: &Env,
     signer: &Signer,
     key: &SigningKey,
     payload: &soroban_sdk::crypto::Hash<32>,
+    rule_id: u32,
 ) -> AuthPayload {
-    let context_rule_ids = vec![env, 1u32];
+    let context_rule_ids = vec![env, rule_id];
     let auth_digest = compute_auth_digest(env, payload, &context_rule_ids);
     let a = build_contract_assertion(key, env, &auth_digest);
     let sd = WebAuthnSigData {
@@ -64,7 +66,7 @@ fn session_key_authorizes_target_contract() {
     let target = Address::generate(&env);
     let (key, signer) = session_signer(&env, &verifier_addr);
 
-    let _ = install_rule_direct(
+    let rule = install_rule_direct(
         &env,
         &account_addr,
         &ContextRuleType::CallContract(target.clone()),
@@ -75,7 +77,7 @@ fn session_key_authorizes_target_contract() {
     );
 
     let hash = env.crypto().sha256(&Bytes::from_array(&env, &[0x11; 32]));
-    let signatures = one_sig(&env, &signer, &key, &hash);
+    let signatures = one_sig(&env, &signer, &key, &hash, rule.id);
     env.as_contract(&account_addr, || {
         do_check_auth(
             &env,
@@ -96,7 +98,7 @@ fn session_key_rejected_for_other_contract() {
     let other = Address::generate(&env);
     let (key, signer) = session_signer(&env, &verifier_addr);
 
-    let _ = install_rule_direct(
+    let rule = install_rule_direct(
         &env,
         &account_addr,
         &ContextRuleType::CallContract(target),
@@ -107,7 +109,7 @@ fn session_key_rejected_for_other_contract() {
     );
 
     let hash = env.crypto().sha256(&Bytes::from_array(&env, &[0x22; 32]));
-    let signatures = one_sig(&env, &signer, &key, &hash);
+    let signatures = one_sig(&env, &signer, &key, &hash, rule.id);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         env.as_contract(&account_addr, || {
             do_check_auth(
@@ -130,7 +132,7 @@ fn session_key_rejected_after_valid_until() {
     let target = Address::generate(&env);
     let (key, signer) = session_signer(&env, &verifier_addr);
 
-    let _ = install_rule_direct(
+    let rule = install_rule_direct(
         &env,
         &account_addr,
         &ContextRuleType::CallContract(target.clone()),
@@ -141,7 +143,7 @@ fn session_key_rejected_after_valid_until() {
     );
 
     let hash = env.crypto().sha256(&Bytes::from_array(&env, &[0x33; 32]));
-    let signatures = one_sig(&env, &signer, &key, &hash);
+    let signatures = one_sig(&env, &signer, &key, &hash, rule.id);
 
     env.ledger().set_sequence_number(50);
     env.as_contract(&account_addr, || {
@@ -188,7 +190,7 @@ fn session_key_rejected_after_revoke() {
     );
 
     let hash = env.crypto().sha256(&Bytes::from_array(&env, &[0x44; 32]));
-    let signatures = one_sig(&env, &signer, &key, &hash);
+    let signatures = one_sig(&env, &signer, &key, &hash, rule.id);
 
     env.as_contract(&account_addr, || {
         do_check_auth(
