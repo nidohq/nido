@@ -23,6 +23,11 @@ pub const MAX_COUNTER: u64 = (1 << 53) - 1;
 /// 2^52 - 1 counters above it, up to `MAX_COUNTER`, for local changes.
 pub const MAX_IMPORT_COUNTER: u64 = 1 << 52;
 
+/// The longest device id a stamp may carry, in bytes. Until exports are
+/// signed (#373) an imported stamp is kept as it arrives, so this bounds what
+/// one record can add to the stored document.
+pub const MAX_DEVICE_BYTES: usize = 64;
+
 /// A record in memory. Its key is the map key it is stored under.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Record {
@@ -173,6 +178,9 @@ impl Book {
             };
             if r.changed.counter > max_counter {
                 return Err(malformed("stamp counter out of range"));
+            }
+            if r.changed.device.len() > MAX_DEVICE_BYTES {
+                return Err(malformed("device id longer than 64 bytes"));
             }
             book.clock = book.clock.max(r.changed.counter);
             let record = Record {

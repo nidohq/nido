@@ -665,6 +665,37 @@ mod format {
     }
 
     #[test]
+    fn a_device_id_longer_than_64_bytes_is_refused() {
+        let doc = |device: &str| {
+            format!(
+                r#"{{"version":1,"records":[{{"network":"testnet","address":"{}","state":"known","changed":{{"device":"{device}","counter":3}},"removed":false}}]}}"#,
+                address(1)
+            )
+        };
+        assert!(registry("a")
+            .import(doc(&"d".repeat(64)).as_bytes())
+            .is_ok());
+        let mut reg = registry("a");
+        assert!(matches!(
+            reg.import(doc(&"d".repeat(65)).as_bytes()),
+            Err(RegistryError::Malformed(_))
+        ));
+        assert!(reg.store().bytes.is_none());
+
+        // A stamper that hands a longer one is refused before anything is written.
+        let mut long = Registry::new(
+            MemStore::default(),
+            Counter::new(&"d".repeat(65)),
+            StandIn::default(),
+        );
+        assert!(matches!(
+            long.note(&testnet(1), &deployed(1)),
+            Err(RegistryError::Malformed(_))
+        ));
+        assert!(long.store().bytes.is_none());
+    }
+
+    #[test]
     fn import_refuses_the_fields_only_the_stored_document_carries() {
         let record = format!(
             r#"{{"network":"testnet","address":"{}","state":"known","changed":{{"device":"b","counter":3}},"removed":false}}"#,

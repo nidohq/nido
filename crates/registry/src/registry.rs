@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use crate::address::Key;
-use crate::document::{Book, Record, StoredChallenge, MAX_COUNTER};
+use crate::document::{Book, Record, StoredChallenge, MAX_COUNTER, MAX_DEVICE_BYTES};
 use crate::ledger::{self, Deployment, CHALLENGE_LEDGERS};
 use crate::merge;
 use crate::ports::{Stamper, Store, Verifier};
@@ -43,6 +43,11 @@ pub struct Registry<S, T, V> {
 /// Takes the next stamp, raised above every counter the store has seen.
 fn stamp(book: &mut Book, stamper: &mut impl Stamper) -> Result<Stamp, RegistryError> {
     let next = stamper.next();
+    if next.device.len() > MAX_DEVICE_BYTES {
+        return Err(RegistryError::Malformed(
+            "the stamper's device id is longer than 64 bytes".into(),
+        ));
+    }
     let counter = next.counter.max(book.clock + 1);
     if counter > MAX_COUNTER {
         return Err(RegistryError::StoreFailed(

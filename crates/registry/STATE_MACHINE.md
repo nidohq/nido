@@ -36,6 +36,10 @@ highest counter. A change made on this device is therefore newer than every
 record it has seen, including imported ones. `import` takes no stamp: each
 record it writes keeps the stamp it arrived with.
 
+A device id is at most 64 bytes. A document with a longer one is
+`malformed`, and so is a command whose stamp the `stamper` gives a longer
+one; nothing is written either way.
+
 ### Format
 
 The stored and exported bytes are versioned documents. The stored document
