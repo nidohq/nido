@@ -18,9 +18,9 @@
     "@nidohq/stellar-wallets-kit-module": "*",
     "@noble/curves": "^2.2.0",
     "@noble/hashes": "^2.2.0",
-    "@stellar-registry/perch-interpreter": "^0.1.0",
-    "@stellar-registry/perch-zk": "0.1.0",
-    "@stellar/stellar-sdk": "^15.1.0",
+    "@stellar-registry/perch-interpreter": "^0.2.0",
+    "@stellar-registry/perch-zk": "0.2.0",
+    "@stellar/stellar-sdk": "^17.0.1",
     "astro": "^5.3.0",
     "buffer": "^6.0.3",
     "qrcode": "^1.5.3"

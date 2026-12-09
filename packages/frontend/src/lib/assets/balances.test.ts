@@ -16,11 +16,11 @@ function balanceVal(amount: bigint): xdr.ScVal {
   ]);
 }
 
-/** Duck-typed LedgerEntryResult: fetchSacBalances only touches key + val.contractData().val(). */
+/** Duck-typed LedgerEntryResult: fetchSacBalances only touches key + val's contractData.val. */
 function entryFor(token: string, amount: bigint) {
   return {
     key: sacBalanceLedgerKey(token, HOLDER),
-    val: { contractData: () => ({ val: () => balanceVal(amount) }) },
+    val: { type: "contractData", contractData: { val: balanceVal(amount) } },
   };
 }
 
@@ -29,10 +29,10 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("sacBalanceLedgerKey", () => {
   it("builds the persistent contract-data key vec[Balance, holder]", () => {
-    const key = sacBalanceLedgerKey(USDC_SAC, HOLDER).contractData();
-    expect(Address.fromScAddress(key.contract()).toString()).toBe(USDC_SAC);
-    expect(key.durability()).toBe(xdr.ContractDataDurability.persistent());
-    const vec = key.key().vec()!;
+    const key = xdr.expectUnionVariant(sacBalanceLedgerKey(USDC_SAC, HOLDER), "contractData").contractData;
+    expect(Address.fromScAddress(key.contract).toString()).toBe(USDC_SAC);
+    expect(key.durability).toBe(xdr.ContractDataDurability.persistent);
+    const vec = xdr.expectUnionVariant(key.key, "scvVec").vec!;
     expect(scValToNative(vec[0])).toBe("Balance");
     expect(scValToNative(vec[1])).toBe(HOLDER);
   });

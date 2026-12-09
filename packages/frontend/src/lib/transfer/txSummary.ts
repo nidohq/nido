@@ -39,9 +39,9 @@ export function describeInvokeContract(
   account?: string,
   nameRegistry?: string,
 ): OpSummary {
-  const contract = Address.fromScAddress(ic.contractAddress()).toString();
-  const fn = ic.functionName().toString();
-  const args = ic.args();
+  const contract = Address.fromScAddress(ic.contractAddress).toString();
+  const fn = ic.functionName.toString();
+  const args = ic.args;
 
   // scValToNative can throw on exotic / malformed ScVals. A transfer we can't
   // fully decode must degrade to the generic invoke summary, never take down
@@ -147,10 +147,10 @@ export function describeHostFunction(
   account?: string,
   nameRegistry?: string,
 ): OpSummary {
-  if (fn.switch() !== xdr.HostFunctionType.hostFunctionTypeInvokeContract()) {
-    return { kind: "other", type: fn.switch().name };
+  if (fn.type !== "hostFunctionTypeInvokeContract") {
+    return { kind: "other", type: fn.type };
   }
-  return describeInvokeContract(fn.invokeContract(), account, nameRegistry);
+  return describeInvokeContract(fn.invokeContract, account, nameRegistry);
 }
 
 /** Summarize a single classic/Soroban operation. `account` and `nameRegistry`
@@ -160,11 +160,11 @@ export function describeOperation(
   account?: string,
   nameRegistry?: string,
 ): OpSummary {
-  const body = op.body();
-  if (body.switch() !== xdr.OperationType.invokeHostFunction()) {
-    return { kind: "other", type: body.switch().name };
+  const body = op.body;
+  if (body.type !== "invokeHostFunction") {
+    return { kind: "other", type: body.type };
   }
-  return describeHostFunction(body.invokeHostFunctionOp().hostFunction(), account, nameRegistry);
+  return describeHostFunction(body.invokeHostFunctionOp.hostFunction, account, nameRegistry);
 }
 
 /**

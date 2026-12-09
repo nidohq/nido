@@ -98,21 +98,9 @@ export async function classicSubmitAndPoll(
   }
   const successFinalSim = final_sim as rpc.Api.SimulateTransactionSuccessResponse;
   const newSorobanData = successFinalSim.transactionData.build();
-  const newResourceFee = BigInt(newSorobanData.resourceFee().toString());
-  const classicFee =
-    BigInt(assembledTx.fee) -
-    BigInt(
-      (
-        assembledTx
-          .toEnvelope()
-          .v1()
-          .tx()
-          .ext()
-          .value() as xdr.SorobanTransactionData | undefined
-      )
-        ?.resourceFee()
-        .toString() ?? "0",
-    );
+  const newResourceFee = newSorobanData.resourceFee;
+  const ext = xdr.expectUnionVariant(assembledTx.toEnvelope(), "envelopeTypeTx").v1.tx.ext;
+  const classicFee = BigInt(assembledTx.fee) - (ext.type === "sorobanData" ? ext.sorobanData.resourceFee : 0n);
   const refittedBuilder = TransactionBuilder.cloneFrom(assembledTx, {
     fee: (classicFee + newResourceFee).toString(),
     sorobanData: newSorobanData,
