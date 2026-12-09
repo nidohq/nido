@@ -7,7 +7,7 @@
 // account's own apex.
 //
 // On a device that holds no passkey record for the account, the ceremony is
-// discoverable, and a passkey that signs for the account's first rule is
+// discoverable, and a passkey that signs for one of the account's admin rules is
 // saved here as `adoptPasskey.ts` would save it, so the one approval also
 // sets up this device to sign for the account.
 //
@@ -17,7 +17,6 @@ import { checkAssertionContext, identifyAssertionSigner, type PasskeySignature }
 import {
   buildProofEntry,
   PROOF_MAX_LIFETIME_LEDGERS,
-  PROOF_RULE_ID,
   proofChallenge,
   proofPreimage,
   type ProofSigner,
@@ -34,8 +33,9 @@ export interface ProveSignDeps {
   /** This page: its hostname (the rpId) and origin. */
   page: { rpId: string; origin: string };
   latestLedger(): Promise<number>;
-  /** The passkey signers of the account's first rule. */
-  ruleSigners(account: string): Promise<ProofSigner[]>;
+  /** The passkey signers of the account's admin rules at `latestLedger`,
+   *  each with its rule's id. */
+  ruleSigners(account: string, latestLedger: number): Promise<ProofSigner[]>;
   /** This origin's passkey record for the account, if it holds one. */
   stored(): { credentialId: Uint8Array; publicKey: Uint8Array } | null;
   /** One WebAuthn ceremony over `challenge`: scoped to `credentialId`, or
@@ -74,11 +74,12 @@ export async function prepareOwnershipProof(
   deps: Pick<ProveSignDeps, "account" | "latestLedger" | "ruleSigners">,
   req: ProveRequest,
 ): Promise<{ ok: true; prepared: PreparedProof } | { ok: false; message: string }> {
-  const expiry = proveExpiryProblem(req.expirationLedger, await deps.latestLedger());
+  const latest = await deps.latestLedger();
+  const expiry = proveExpiryProblem(req.expirationLedger, latest);
   if (expiry) return { ok: false, message: expiry };
-  const signers = await deps.ruleSigners(deps.account);
+  const signers = await deps.ruleSigners(deps.account, latest);
   if (signers.length === 0) {
-    return { ok: false, message: "This Nido's first rule has no passkey, so a passkey can't show you hold it." };
+    return { ok: false, message: "This Nido's admin rule has no passkey, so a passkey can't show you hold it." };
   }
   return { ok: true, prepared: { signers } };
 }
@@ -114,8 +115,8 @@ export async function signPreparedProof(
     return {
       ok: false,
       message:
-        "That passkey isn't on this Nido's first rule, so it can't add the Nido here. A Nido recovered to a " +
-        "new passkey can't be added this way yet. If you no longer have its passkey on any device, " +
+        "That passkey isn't on this Nido's admin rule, so it can't add the Nido here. If you no longer have " +
+        "its passkey on any device, " +
         'recover access from Security → "Lost it? Recover".',
     };
   }
@@ -134,15 +135,41 @@ export async function signPreparedProof(
   };
 }
 
-/** The first rule's External signers under `webauthnVerifier`, from the
- *  account's `configuration()`. */
-export function firstRuleSigners(
-  rules: { id: number; signers: ({ kind: "external"; verifier: string; key: Uint8Array } | { kind: "delegated" })[] }[],
+/**
+ * The passkeys a proof may name, from the account's `configuration()`: the
+ * External signers under `webauthnVerifier` of each rule scoped to the
+ * account itself that is not the recovery rule, has no exact root, and has
+ * not expired at `latestLedger`, each with its rule's id. The view does not
+ * show a rule's functions, conditions or cap; the apex checks those against
+ * the account's stored rule set (`registry/proofVerifier.ts`).
+ */
+export function adminRuleSigners(
+  rules: {
+    id: number;
+    recovery: boolean;
+    contract: string;
+    validUntil: number | null;
+    authRoot?: unknown;
+    signers: ({ kind: "external"; verifier: string; key: Uint8Array } | { kind: "delegated" })[];
+  }[],
+  account: string,
   webauthnVerifier: string | undefined,
+  latestLedger: number,
 ): ProofSigner[] {
-  const rule = rules.find((r) => r.id === PROOF_RULE_ID);
-  if (!rule || !webauthnVerifier) return [];
-  return rule.signers.flatMap((s) =>
-    s.kind === "external" && s.verifier === webauthnVerifier ? [{ verifier: s.verifier, publicKey: s.key }] : [],
-  );
+  if (!webauthnVerifier) return [];
+  return rules
+    .filter(
+      (r) =>
+        !r.recovery &&
+        r.contract === account &&
+        r.authRoot == null &&
+        (r.validUntil === null || r.validUntil >= latestLedger),
+    )
+    .flatMap((r) =>
+      r.signers.flatMap((s) =>
+        s.kind === "external" && s.verifier === webauthnVerifier
+          ? [{ ruleId: r.id, verifier: s.verifier, publicKey: s.key }]
+          : [],
+      ),
+    );
 }

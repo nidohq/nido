@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BrowserContext, Route } from '@playwright/test';
-import { Address, Keypair, Networks, SorobanDataBuilder, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
+import { Address, Keypair, Networks, SorobanDataBuilder, StrKey, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
 import { serveProduction } from './productionHeaders';
 
 /**
@@ -99,43 +99,40 @@ function classicAccountEntry(g: string) {
   ).toXDR('base64');
 }
 
-const sym = (s: string) => xdr.ScVal.scvSymbol(s);
-const struct = (fields: [string, xdr.ScVal][]) =>
-  xdr.ScVal.scvMap(fields.map(([k, v]) => new xdr.ScMapEntry({ key: sym(k), val: v })));
+/** A Perch 0.6.0 account on testnet, as getLedgerEntries returned it
+ *  (packages/frontend/src/lib/registry/testdata). */
+const live = JSON.parse(
+  readFileSync(join(process.cwd(), 'packages/frontend/src/lib/registry/testdata/perch-0.6.0-account.testnet.json'), 'utf8'),
+) as { account: string; adminKey: string; entries: { key: string; xdr: string }[] };
+const LIVE_VERIFIER = 'CB5OHHMFCANLWLHXROFNUA2EBOBR6VCBIIT7YNQD6DM4TFVGBGEFFHTS';
+const liveRuleSet = live.entries.find((e) => {
+  const k = xdr.LedgerKey.fromXDR(e.key, 'base64');
+  return k.type === 'contractData' && k.contractData.key.type === 'scvSymbol';
+})!.xdr;
 
-/** The account's rule 0 and its one signer entry, as stellar-accounts stores
- *  them (`ContextRuleData(0)`, `SignerData(0)`), for `key` under the
- *  deployment's WebAuthn verifier; null for any other storage key. */
+/** Every occurrence of `from` in `bytes` replaced by `to`, of equal length. */
+function swap(bytes: Buffer, from: Buffer, to: Buffer): Buffer {
+  if (from.length !== to.length) throw new Error('setupFlowMock: unequal swap');
+  let at = bytes.indexOf(from);
+  if (at < 0) throw new Error('setupFlowMock: nothing to swap');
+  for (; at >= 0; at = bytes.indexOf(from, at + to.length)) to.copy(bytes, at);
+  return bytes;
+}
+
+/**
+ * The account's rule set (`RuleSet`, the Perch 0.6.0 layout) for `key` under
+ * the deployment's WebAuthn verifier: the live account's entry with its
+ * address, verifier and admin passkey swapped for these, byte for byte. Null
+ * for any other storage key, as a 0.6.0 account stores no other rule entry.
+ */
 function ruleStorage(account: string, storageKey: xdr.ScVal, key: Buffer): string | null {
-  if (storageKey.switch() !== xdr.ScValType.scvVec()) return null;
-  const [variant, id] = storageKey.vec() ?? [];
-  if (variant?.switch() !== xdr.ScValType.scvSymbol() || id?.switch() !== xdr.ScValType.scvU32() || id.u32() !== 0) return null;
-  let val: xdr.ScVal;
-  if (variant.sym().toString() === 'ContextRuleData') {
-    val = struct([
-      ['context_type', xdr.ScVal.scvVec([sym('CallContract'), Address.fromString(account).toScVal()])],
-      ['name', xdr.ScVal.scvString('admin')],
-      ['policy_ids', xdr.ScVal.scvVec([])],
-      ['signer_ids', xdr.ScVal.scvVec([xdr.ScVal.scvU32(0)])],
-      ['valid_until', xdr.ScVal.scvVoid()],
-    ]);
-  } else if (variant.sym().toString() === 'SignerData') {
-    val = struct([
-      ['count', xdr.ScVal.scvU32(1)],
-      ['signer', xdr.ScVal.scvVec([sym('External'), Address.fromString(deployment.webauthnVerifier).toScVal(), xdr.ScVal.scvBytes(key)])],
-    ]);
-  } else {
-    return null;
-  }
-  return xdr.LedgerEntryData.contractData(
-    new xdr.ContractDataEntry({
-      ext: new xdr.ExtensionPoint(0),
-      contract: Address.fromString(account).toScAddress(),
-      key: storageKey,
-      durability: xdr.ContractDataDurability.persistent(),
-      val,
-    }),
-  ).toXDR('base64');
+  if (storageKey.type !== 'scvSymbol' || storageKey.sym.toString() !== 'RuleSet') return null;
+  const hash = (c: string) => Buffer.from(StrKey.decodeContract(c));
+  const entry = Buffer.from(liveRuleSet, 'base64');
+  swap(entry, hash(live.account), hash(account));
+  swap(entry, hash(LIVE_VERIFIER), hash(deployment.webauthnVerifier));
+  swap(entry, Buffer.from(live.adminKey, 'hex'), key);
+  return entry.toString('base64');
 }
 
 /** The recorded configuration, with its admin passkey replaced by `key`. */

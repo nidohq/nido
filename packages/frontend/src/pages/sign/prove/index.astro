@@ -102,7 +102,7 @@ import PasskeySheet from "../../../components/PasskeySheet.astro";
   import { runIdentifiedAssertionCeremony } from "../../../lib/walletSign.js";
   import { parseProveSignQuery, PROVE_APEX_PATH, proofReturnFragment } from "../../../lib/registry/ownershipProof";
   import {
-    firstRuleSigners,
+    adminRuleSigners,
     prepareOwnershipProof,
     signPreparedProof,
     type PreparedProof,
@@ -158,8 +158,8 @@ import PasskeySheet from "../../../components/PasskeySheet.astro";
       networkPassphrase: NETWORK_PASSPHRASE,
       page: { rpId: window.location.hostname, origin: window.location.origin },
       latestLedger: () => latestLedgerSequence(),
-      ruleSigners: async (a) =>
-        firstRuleSigners((await readAccountConfiguration(a)).rules, perchDeployment()?.webauthnVerifier),
+      ruleSigners: async (a, latest) =>
+        adminRuleSigners((await readAccountConfiguration(a)).rules, a, perchDeployment()?.webauthnVerifier, latest),
       stored: () => {
         const cred = loadCredential(account);
         return cred && { credentialId: cred.credentialId, publicKey: new Uint8Array(hex2buf(cred.publicKey)) };

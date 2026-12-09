@@ -10,12 +10,10 @@
 // accepts a nonce this browser issued, once, before it expires.
 
 import { accountUrl } from "@nidohq/passkey-sdk/url";
-import type { AccountKey, Entry, LedgerSnapshot } from "@nidohq/registry/types";
+import type { AccountKey, Entry, LedgerSnapshot, Network } from "@nidohq/registry/types";
 import { registryError, type RegistryCommands, type RegistryVerifier } from "./core";
 import { bytesToHex, hexToBytes, PROVE_SIGN_PATH, proveSignQuery } from "./ownershipProof";
 import type { ProofVerifier } from "./proofVerifier";
-
-type Network = "testnet" | "mainnet";
 
 /** Where the apex returns once a proof is accepted: one of its own pages, by
  *  path, or the account's own wallet page, carrying the account origin's
@@ -109,8 +107,8 @@ export interface ProofFinishDeps {
   readLedger(keys: Uint8Array[]): Promise<LedgerSnapshot>;
 }
 
-/** How many times `prove` may ask for more ledger entries: rule 0, then its
- *  signers. */
+/** How many times `prove` may ask for more ledger entries: the rule set
+ *  takes one read; the rest is slack. */
 const MAX_READS = 4;
 
 /** Check the signed entry `entryXdr` against the challenge `nonceHex`. */

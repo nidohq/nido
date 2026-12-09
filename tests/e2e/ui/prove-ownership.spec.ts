@@ -24,12 +24,12 @@ const seed = Buffer.from(SEED_HEX, 'hex');
 // packages/frontend/src/lib/registry/ownershipProof.ts builds them.
 const PROOF_SIGNING_DOMAIN = 'Nido ownership proof (v1):\n';
 const sha256 = (b: string | Buffer) => createHash('sha256').update(b).digest();
-function proofPreimage(network: string, account: string, nonce: bigint, expirationLedger: number): Buffer {
+function proofPreimage(network: string, account: string, nonce: bigint, expirationLedger: number): string {
   const target = StrKey.encodeContract(sha256('nido/registry/prove-ownership/v1'));
   return xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
     new xdr.HashIdPreimageSorobanAuthorization({
       networkId: sha256(network),
-      nonce: xdr.Int64.fromString(nonce.toString()),
+      nonce,
       signatureExpirationLedger: expirationLedger,
       invocation: new xdr.SorobanAuthorizedInvocation({
         function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
@@ -42,7 +42,7 @@ function proofPreimage(network: string, account: string, nonce: bigint, expirati
         subInvocations: [],
       }),
     }),
-  ).toXDR();
+  ).toXDR('base64');
 }
 
 async function syncedPasskey(): Promise<{ credentialIdB64u: string; publicKey: Buffer }> {
@@ -268,7 +268,7 @@ test.describe('@fast ownership proof refusals', () => {
     );
     const sign = (params: Record<string, string>) =>
       `${accountOrigin(ACCOUNT)}/sign/?${new URLSearchParams({ ...params, dapp: DAPP, return: `${DAPP}/cb` })}`;
-    const entry = proofPreimage(Networks.PUBLIC, ACCOUNT, 0xaan, 1_050).toString('base64');
+    const entry = proofPreimage(Networks.PUBLIC, ACCOUNT, 0xaan, 1_050);
 
     for (const url of [
       sign({ kind: 'message', message: `${PROOF_SIGNING_DOMAIN}${'00'.repeat(32)}` }),
