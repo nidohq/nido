@@ -5,6 +5,7 @@ import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import { p256 } from '@noble/curves/nist.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
+  accountUrl,
   buildAuthHash,
   computeAuthDigest,
   getAuthEntry,
@@ -36,13 +37,15 @@ import {
 //   npx astro build --root ./packages/frontend
 // Friendbot funds the throwaway payer; the relayer's treasury funds the
 // account as setup always does. NIDO_E2E_HOST=<n>.test.nido.fyi runs it
-// against a deployed preview instead of the local build.
+// against a PR's deployed preview (over https) instead of the local build.
 
 const PORT = Number(process.env.E2E_PORT || 4399);
+/** The account's origin, as the wallet itself names it: `<c>.nido.localhost`
+ *  locally, `<c>--<n>.test.nido.fyi` on a preview. */
 const accountOrigin = (account: string) =>
   process.env.NIDO_E2E_HOST
-    ? `https://${account.toLowerCase()}.${process.env.NIDO_E2E_HOST}`
-    : `http://${account.toLowerCase()}.nido.localhost:${PORT}`;
+    ? `https:${accountUrl(process.env.NIDO_E2E_HOST, account, '')}`
+    : `http:${accountUrl(`nido.localhost:${PORT}`, account, '')}`;
 const RPC = 'https://soroban-testnet.stellar.org';
 const HORIZON = 'https://horizon-testnet.stellar.org';
 const T = perch.TESTNET;
@@ -209,8 +212,7 @@ test.describe('@testnet hybrid post-quantum account (virtual authenticator)', ()
 
     // The derived key: HKDF-SHA256 of this passkey's PRF output, info
     // "nido/mldsa/main/v1", then ML-DSA-65 keygen; the chain holds its hash.
-    const prfHex = await page.evaluate(async (salt) => {
-      const account = location.hostname.split('.')[0]!.toUpperCase();
+    const prfHex = await page.evaluate(async ({ salt, account }) => {
       const id = localStorage.getItem(`passkey:${account}:credentialId`)!;
       const raw = Uint8Array.from(atob(id.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
       const cred = (await navigator.credentials.get({
@@ -223,7 +225,7 @@ test.describe('@testnet hybrid post-quantum account (virtual authenticator)', ()
       })) as PublicKeyCredential;
       const first = (cred.getClientExtensionResults() as { prf?: { results?: { first?: ArrayBuffer } } }).prf?.results?.first;
       return Array.from(new Uint8Array(first!), (b) => b.toString(16).padStart(2, '0')).join('');
-    }, Array.from(PRF_SALT));
+    }, { salt: Array.from(PRF_SALT), account });
     const seed = new Uint8Array(hkdfSync('sha256', Buffer.from(prfHex, 'hex'), new Uint8Array(0), 'nido/mldsa/main/v1', 32));
     const pq = ml_dsa65.keygen(seed);
     expect(hex(sha256(pq.publicKey))).toBe(hex(commitment));
