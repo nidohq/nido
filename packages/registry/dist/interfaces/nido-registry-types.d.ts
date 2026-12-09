@@ -20,8 +20,10 @@ export interface LedgerSnapshot {
  * ## `"mainnet"`
  * 
  * ## `"testnet"`
+ * 
+ * ## `"local"`
  */
-export type Network = "mainnet" | "testnet";
+export type Network = "mainnet" | "testnet" | "local";
 export interface AccountKey {
   network: Network,
   address: string,

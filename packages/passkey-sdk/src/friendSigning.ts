@@ -333,7 +333,7 @@ export function friendSignaturePayload(args: {
       invocation: buildFriendInvocation(args.recoveringAccount, args.parentAuthDigestHex),
     }),
   );
-  return hash(preimage.toXDR());
+  return Buffer.from(hash(preimage.toXdr()));
 }
 
 /**

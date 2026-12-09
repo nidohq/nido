@@ -96,7 +96,7 @@ describe("a build with no network", () => {
       const { stdout, stderr } = err as { stdout: Buffer; stderr: Buffer };
       output = `${stdout}${stderr}`;
     }
-    expect(output).toContain('PUBLIC_STELLAR_NETWORK must be "mainnet" or "testnet"');
+    expect(output).toContain('PUBLIC_STELLAR_NETWORK must be "mainnet", "testnet" or "local"');
     expect(existsSync(join(outDir, "account", "index.html"))).toBe(false);
   }, 180_000);
 });
@@ -147,9 +147,10 @@ describe.each(NETWORKS)("a $network build", ({ network, label, other, appName })
   });
 
   it("keeps the storage bridge page small (it never loads the SDK's main chunk)", () => {
-    // The SDK's main chunk alone is about 2 MB; the bridge needs a few KB.
+    // The SDK's main chunk alone is about 1 MB (stellar-sdk 17); the bridge
+    // needs a few KB.
     expect(scriptBytes(network, "nido-storage-bridge")).toBeLessThan(64 * 1024);
-    expect(scriptBytes(network, "connect")).toBeGreaterThan(1024 * 1024);
+    expect(scriptBytes(network, "connect")).toBeGreaterThan(512 * 1024);
   });
 
   it(network === "testnet" ? "calls the landing page a demo with no real funds" : "never calls itself a demo with no real funds", () => {

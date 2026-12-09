@@ -2,9 +2,10 @@
 // `nido:<network>:accounts` and `pending`) into the account registry
 // (crates/registry, through its `migrate` command), run on the apex.
 //
-// Rule (#369): an account entry becomes owned here only if this browser holds
-// a passkey record for that address on that network; every other account
-// entry is dropped. A setup started here stays a setup: pending while the
+// Rule (#369): an account entry becomes owned here only if this browser can
+// authorize for that address on that network, because it holds a signer
+// the account accepts; every other account entry is dropped. The only signer
+// this wallet keeps is a passkey, so today that means its passkey record. A setup started here stays a setup: pending while the
 // host still holds its secret, unfinished after. No passkey record is ever
 // deleted.
 //
@@ -25,9 +26,9 @@
 //   Once the migration completes, that list and the setup entries stored
 //   beside it are removed.
 //
-// The passkey record of an account lives on its own origin
-// (`passkey:<C>:*` at `<c>.<apex>`), so whether this browser holds one is
-// asked of that origin (`probeAccountOwnership`). An origin that answers that
+// The passkey record of an account, its signer in this wallet, lives on its
+// own origin (`passkey:<C>:*` at `<c>.<apex>`), so whether this browser
+// holds one is asked of that origin (`probeAccountOwnership`). An origin that answers that
 // its frame can't see its own storage (`separated`: WebKit) will never answer
 // otherwise from this browser, so that is a decision: the entry is kept
 // rather than dropped on an answer that proves nothing (a legacy entry still
@@ -39,7 +40,7 @@
 import { nidoKey } from "@nidohq/passkey-sdk/storage";
 import type { AccountKey, Entry, LegacyEntry } from "@nidohq/registry/types";
 
-type Network = "testnet" | "mainnet";
+type Network = "testnet" | "mainnet" | "local";
 type MigrationStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export interface AccountMigrationDeps {
@@ -53,9 +54,10 @@ export interface AccountMigrationDeps {
   unfinished(): { contractId: string; setupKey?: string }[];
   /** The public key of a setup secret (hex), the address's fixing key. */
   setupPublicKey(secretHex: string): Uint8Array;
-  /** Whether this browser holds `contractId`'s passkey record; `separated` if
-   *  its origin answered that it can't tell; null if it did not answer. */
-  hasPasskey(contractId: string): Promise<boolean | "separated" | null>;
+  /** Whether this browser holds a signer for `contractId` (in this wallet,
+   *  its passkey record); `separated` if its origin answered that it can't
+   *  tell; null if it did not answer. */
+  holdsSigner(contractId: string): Promise<boolean | "separated" | null>;
   /** Whether a contract is deployed at `contractId` on this build's network;
    *  null if unknown. Asked only of entries whose network the store doesn't
    *  say. */
@@ -121,7 +123,7 @@ export async function migrateAccountList(deps: AccountMigrationDeps): Promise<Ac
   const candidates = [...current, ...legacy];
 
   const verdicts = await mapLimited(candidates, PROBE_CONCURRENCY, async (contractId) => {
-    const owned = await safely(() => deps.hasPasskey(contractId));
+    const owned = await safely(() => deps.holdsSigner(contractId));
     if (owned === false || owned === null) return owned;
     return legacy.includes(contractId) ? safely(() => deps.deployedHere(contractId)) : true;
   });

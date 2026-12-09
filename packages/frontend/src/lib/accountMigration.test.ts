@@ -36,7 +36,7 @@ class MemoryStore {
   }
 }
 
-/** Passkey records this browser holds, what mainnet has deployed, and the registry. */
+/** Signers (passkey records) this browser holds, what mainnet has deployed, and the registry. */
 async function world(
   store: MemoryStore,
   owned: string[],
@@ -58,7 +58,7 @@ async function world(
       migrate: commands.migrate,
       unfinished: () => setups,
       setupPublicKey: () => new Uint8Array(32).fill(7),
-      hasPasskey: async (c: string) => {
+      holdsSigner: async (c: string) => {
         probes.push(c);
         if (separated.includes(c)) return "separated" as const;
         return silent.includes(c) ? null : owned.includes(c);
@@ -88,7 +88,7 @@ describe("the sign-in list's one-time migration into the registry (mainnet build
     expect(store.getItem("nido:mainnet:names:" + MAIN)).toBe("alice");
   });
 
-  it("drops an entry this browser holds no passkey record for", async () => {
+  it("drops an entry this browser holds no signer for", async () => {
     const store = new MemoryStore({ "nido:testnet:accounts": [MAIN, VISITED], "nido:mainnet:accounts": [VISITED] });
     const { deps, commands } = await world(store, [MAIN], [MAIN, VISITED]);
     const result = await migrateAccountList(deps);
@@ -207,7 +207,7 @@ describe("the sign-in list's one-time migration into the registry (mainnet build
     const { deps, commands } = await world(store, [], []);
     const result = await migrateAccountList({
       ...deps,
-      hasPasskey: async () => true,
+      holdsSigner: async () => true,
       deployedHere: async () => {
         throw new Error("rpc down");
       },

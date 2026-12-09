@@ -37,7 +37,7 @@ function instanceKey(contractId: string): Uint8Array {
       new xdr.LedgerKeyContractData({
         contract: Address.fromString(contractId).toScAddress(),
         key: xdr.ScVal.scvLedgerKeyContractInstance(),
-        durability: xdr.ContractDataDurability.persistent(),
+        durability: xdr.ContractDataDurability.persistent,
       }),
     ).toXDR(),
   );
@@ -63,10 +63,10 @@ function chain(deployed: string[]) {
           lastModifiedLedgerSeq: 1,
           data: xdr.LedgerEntryData.contractData(
             new xdr.ContractDataEntry({
-              ext: new xdr.ExtensionPoint(0),
+              ext: xdr.ExtensionPoint.v0(),
               contract: Address.fromString(contract).toScAddress(),
               key: xdr.ScVal.scvLedgerKeyContractInstance(),
-              durability: xdr.ContractDataDurability.persistent(),
+              durability: xdr.ContractDataDurability.persistent,
               val: xdr.ScVal.scvContractInstance(
                 new xdr.ScContractInstance({
                   executable: xdr.ContractExecutable.contractExecutableWasm(Buffer.alloc(32, 7)),
@@ -75,7 +75,7 @@ function chain(deployed: string[]) {
               ),
             }),
           ),
-          ext: new xdr.LedgerEntryExt(0),
+          ext: xdr.LedgerEntryExt.v0(),
         });
         entries.push({ entryXdr: new Uint8Array(entry.toXDR()), liveUntilLedger: 1000 });
       }

@@ -259,8 +259,9 @@ const originMigratedKey = () => nidoKey("accounts:migrated:v2");
 
 /**
  * The one-time migration of an account or name origin's own list (#372):
- * its own account stays active only if this origin holds the account's
- * passkey record, as #369 rules; its own setup stays; every other entry is
+ * its own account stays active only if this origin holds a signer for it
+ * (its passkey record, the only signer this wallet keeps), as #369 rules;
+ * its own setup stays; every other entry is
  * dropped. Until now that list kept every account the origin was ever told
  * about or opened, and the apex's answer (adoptApexSnapshot) now supplies
  * the rest. Returns whether anything changed.
