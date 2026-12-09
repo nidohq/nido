@@ -8,7 +8,9 @@
 package nido:registry@0.2.0;
 
 interface types {
-  enum network { mainnet, testnet }
+  /// `local` is a standalone network, such as a quickstart node in
+  /// end-to-end tests (passphrase "Standalone Network ; February 2017").
+  enum network { mainnet, testnet, local }
 
   /// The address stays text at the boundary. A command that takes a key
   /// parses it first. `migrate` skips a bad address; `import` answers
@@ -36,7 +38,8 @@ interface types {
     unfinished,
     /// The account exists; this browser has not shown it can sign for it.
     known,
-    /// This browser holds a passkey record for the account.
+    /// This browser can authorize for the account: it holds a signer the
+    /// account's own check accepts.
     owned-here,
     /// Defined in the format; no command adds one yet.
     watch-only,
@@ -215,7 +218,7 @@ interface commands {
   %import: func(bytes: list<u8>) -> result<list<entry>, registry-error>;
 
   /// The one place a host's word is taken: `held` names the legacy
-  /// entries whose passkey record this browser holds. Safe to run again,
+  /// entries this browser holds a signer for. Safe to run again,
   /// and with lists from several origins. An entry or `held` key whose
   /// address does not parse is skipped. Returns the entries it added.
   migrate: func(legacy: list<legacy-entry>, held: list<account-key>) -> result<list<entry>, registry-error>;

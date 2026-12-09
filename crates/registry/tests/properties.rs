@@ -52,7 +52,11 @@ struct Rec {
 const ACCOUNTS: u8 = 4;
 
 fn network() -> impl Strategy<Value = Network> {
-    prop_oneof![Just(Network::Testnet), Just(Network::Mainnet)]
+    prop_oneof![
+        Just(Network::Testnet),
+        Just(Network::Mainnet),
+        Just(Network::Local)
+    ]
 }
 
 fn account() -> impl Strategy<Value = u8> {
@@ -151,6 +155,7 @@ fn net_name(network: Network) -> &'static str {
     match network {
         Network::Testnet => "testnet",
         Network::Mainnet => "mainnet",
+        Network::Local => "local",
     }
 }
 
@@ -329,7 +334,7 @@ fn check_invariants(
     // 1. Network: one record per network and address (records_of asserts
     // uniqueness), and every record names its network.
     for (network, _) in after.keys() {
-        assert!(network == "testnet" || network == "mainnet");
+        assert!(["testnet", "mainnet", "local"].contains(&network.as_str()));
     }
 
     for (key, now) in after {

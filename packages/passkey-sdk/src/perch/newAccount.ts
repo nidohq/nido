@@ -75,9 +75,10 @@ export interface AccountCode {
 
 /** The code a contract-instance ledger entry names. */
 export function accountCodeOf(instance: xdr.LedgerEntryData): AccountCode {
-  const executable = instance.contractData().val().instance().executable();
-  return executable.switch() === xdr.ContractExecutableType.contractExecutableWasm()
-    ? { wasmHash: Buffer.from(executable.wasmHash()).toString('hex') }
+  const val = xdr.expectUnionVariant(instance, 'contractData').contractData.val;
+  const executable = xdr.expectUnionVariant(val, 'scvContractInstance').instance.executable;
+  return executable.type === 'contractExecutableWasm'
+    ? { wasmHash: Buffer.from(executable.wasmHash.toBytes()).toString('hex') }
     : { wasmHash: null };
 }
 
@@ -87,7 +88,7 @@ export async function readAccountCode(args: AccountArgs): Promise<AccountCode | 
     new xdr.LedgerKeyContractData({
       contract: Address.fromString(args.account).toScAddress(),
       key: xdr.ScVal.scvLedgerKeyContractInstance(),
-      durability: xdr.ContractDataDurability.persistent(),
+      durability: xdr.ContractDataDurability.persistent,
     }),
   );
   const { entries } = await new rpc.Server(args.rpcUrl).getLedgerEntries(key);

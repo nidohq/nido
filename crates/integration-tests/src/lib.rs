@@ -248,7 +248,7 @@ pub fn deploy_smart_account(
     soroban_sdk::Address,
     SigningKey,
 ) {
-    let verifier_addr = env.register(PERCH_WEBAUTHN_VERIFIER_WASM, ());
+    let verifier_addr = deploy_webauthn_verifier(env);
     let signing_key = SigningKey::random(&mut p256::elliptic_curve::rand_core::OsRng);
     let pubkey_sec1 = signing_key.verifying_key().to_sec1_bytes();
     let signer = Signer::External(
@@ -427,4 +427,56 @@ pub fn one_sig(
         signers,
         context_rule_ids,
     }
+}
+
+/// The same value as another type with the same XDR. Perch's account types
+/// (`perch-account-types`: `Signer`, `ContextRule`, ...) are written to
+/// match OpenZeppelin's `stellar-accounts` types field for field, so Perch's
+/// clients return Perch's types where Nido's contracts and helpers use
+/// OpenZeppelin's; this converts one to the other through its `Val`.
+pub fn same_xdr<T, U>(env: &soroban_sdk::Env, value: &T) -> U
+where
+    T: Clone + soroban_sdk::IntoVal<soroban_sdk::Env, soroban_sdk::Val>,
+    U: soroban_sdk::TryFromVal<soroban_sdk::Env, soroban_sdk::Val>,
+{
+    let val: soroban_sdk::Val = value.clone().into_val(env);
+    U::try_from_val(env, &val).unwrap_or_else(|_| panic!("not the same XDR"))
+}
+
+/// The `<name>@<version>` the testnet deployment publishes Perch's `WebAuthn`
+/// verifier under in `perch/verifiers`, read from Perch's manifest
+/// (`deployments/testnet.json`) so a re-pin moves it.
+#[must_use]
+pub fn webauthn_verifier_name() -> std::string::String {
+    let manifest: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../vendor/perch/deployments/testnet.json"
+    ))
+    .expect("Perch's testnet manifest");
+    let version = manifest["verifiers"]["contracts"]["perch-webauthn-verifier"]["version"]
+        .as_str()
+        .expect("the manifest records perch-webauthn-verifier in perch/verifiers");
+    std::format!("perch-webauthn-verifier@{version}")
+}
+
+/// Perch's `WebAuthn` verifier where `perch/verifiers` deploys it (its wasm's
+/// content address in that registry), published there under
+/// [`webauthn_verifier_name`]. The account constructor admits an admin
+/// passkey only on such a verifier, and the doc compiler resolves an
+/// account document's `verifier-name` through the registry.
+pub fn deploy_webauthn_verifier(env: &soroban_sdk::Env) -> soroban_sdk::Address {
+    let hash = env.deployer().upload_contract_wasm(PERCH_WEBAUTHN_VERIFIER_WASM);
+    let registry = perch_testkit::verifiers::registry(env);
+    let verifier = env
+        .deployer()
+        .with_address(registry.clone(), hash.clone())
+        .deployed_address();
+    if verifier.executable().is_none() {
+        env.as_contract(&registry, || {
+            env.deployer()
+                .with_current_contract(hash.clone())
+                .deploy_contract(soroban_sdk::ContractExecutable::Wasm(hash.clone()), ())
+        });
+    }
+    perch_testkit::verifiers::name(env, &webauthn_verifier_name(), &verifier);
+    verifier
 }

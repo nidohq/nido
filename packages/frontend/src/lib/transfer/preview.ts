@@ -56,7 +56,7 @@ export async function previewOperation(args: {
     }
     const success = sim as rpc.Api.SimulateTransactionSuccessResponse;
     const resourceFee = success.transactionData
-      ? BigInt(success.transactionData.build().resourceFee().toString())
+      ? success.transactionData.build().resourceFee
       : 0n;
     return { ok: true, resourceFee };
   } catch (e) {
