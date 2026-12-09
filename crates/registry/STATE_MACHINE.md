@@ -188,10 +188,13 @@ Merges another registry's export, record by record:
   this device.
 - Otherwise the record with the newer stamp wins, and keeps its own stamp.
 
-The first three rules apply to live records only. A removal marker, local or
-incoming, competes by stamp like any other record, whatever its last state.
-An incoming marker that wins is stored as a marker, so it never reads as
-live.
+The first three rules apply to live records only, and are checked before
+any stamps are compared. So a local live `owned-here`, `pending` or
+`unfinished` record is kept even against a newer incoming removal marker.
+Only after them does the stamp decide: a local removal marker, or a local
+live `known` or `watch-only` record, competes by stamp with what arrives,
+whatever the incoming record's last state. An incoming marker that wins is
+stored as a marker, so it never reads as live.
 
 A document with any record that does not parse, a bad address included, is
 refused whole with `malformed`, and nothing is merged.
