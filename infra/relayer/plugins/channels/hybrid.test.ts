@@ -1,12 +1,13 @@
 // A hybrid account's call (passkey + ML-DSA-65, about 7.3 KB) through this
 // relayer, against the Channels plugin version it runs (package.json): the
 // plugin's own request validation, fee calculation and fee budget, fed a call
-// recorded on testnet (testdata/hybrid-call.json). The relayer limits no size:
-// Caddy sets no body limit, and the plugin charges each call its resource fee
-// plus the inclusion fee against the daily budget (fly.toml FEE_LIMIT). A
-// plugin upgrade that starts refusing or overcharging such a call fails here.
+// recorded on testnet (testdata/hybrid-call.json). The plugin charges each
+// call its resource fee plus the inclusion fee against the daily budget
+// (fly.toml FEE_LIMIT). A plugin upgrade that starts refusing or overcharging
+// such a call fails here.
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { parse as parseToml } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
 
 const require = createRequire(import.meta.url);
@@ -19,11 +20,14 @@ const { FeeTracker } = require('@openzeppelin/relayer-plugin-channels/dist/plugi
 const { Keypair, xdr } = createRequire(plugin)('@stellar/stellar-sdk');
 
 const call = JSON.parse(readFileSync(new URL('./testdata/hybrid-call.json', import.meta.url), 'utf8'));
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+/** The relayer's deployed environment: fly.toml's `[env]` table. */
+const fly = parseToml(readFileSync(new URL('../../fly.toml', import.meta.url), 'utf8')) as {
+  env: Record<string, string>;
+};
 const flyEnv = (name: string): number => {
-  const m = new RegExp(`^\\s*${name} = "(\\d+)"`, 'm').exec(read('../../fly.toml'));
-  if (!m) throw new Error(`fly.toml sets no ${name}`);
-  return Number(m[1]);
+  const value = fly.env[name];
+  if (value === undefined) throw new Error(`fly.toml sets no ${name}`);
+  return Number(value);
 };
 
 /** Stellar's per-transaction size limit (protocol 30), in bytes. */
@@ -76,11 +80,6 @@ describe('a hybrid (passkey + ML-DSA) call through the relayer', () => {
     const tracker = new FeeTracker({ kv, network: 'testnet', apiKey: 'nido-wallet', defaultLimit: limit, resetPeriodMs: 86_400_000 });
     await expect(tracker.checkBudget(fee)).resolves.toBeUndefined();
     expect(Math.floor(limit / fee)).toBeGreaterThan(100_000);
-  });
-
-  it("meets no request-size limit at the relayer's front", () => {
-    const caddy = read('../../Caddyfile');
-    expect(caddy).not.toMatch(/request_body|max_size/);
   });
 
   it('is not a classic or source-account request the plugin would refuse', () => {

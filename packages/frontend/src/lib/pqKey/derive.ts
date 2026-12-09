@@ -124,8 +124,6 @@ export interface MainKeyRecord {
   commitment: string;
   verifier: string;
   verifierName: string;
-  /** Set while the enrolling change may still land. */
-  pendingUntil?: number;
 }
 
 const recordKey = (account: string) => nidoKey(`pq-main:${account}`);

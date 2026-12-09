@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { verifierAddress } from '@stellar-registry/perch';
+import { parse as parseToml } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
 import { MAINNET, manifestWebauthnVerifier, TESTNET, type PerchManifest } from './deployment';
 import { fromPerchManifest, parsePerchDeployment } from './parseDeployment';
@@ -36,12 +37,11 @@ describe('TESTNET', () => {
   });
 
   it('names the ML-DSA verifier the pinned Perch released, at the address perch/verifiers derives for it', () => {
-    const crate = readFileSync(
-      new URL('../../../../vendor/perch/crates/perch-mldsa-verifier/Cargo.toml', import.meta.url),
-      'utf8',
-    );
-    const version = /^version = "([^"]+)"/m.exec(crate)?.[1];
-    expect(TESTNET.mldsaVerifierName).toBe(`perch-mldsa-verifier@${version}`);
+    const crate = parseToml(
+      readFileSync(new URL('../../../../vendor/perch/crates/perch-mldsa-verifier/Cargo.toml', import.meta.url), 'utf8'),
+    ) as { package: { version: unknown } };
+    expect(typeof crate.package.version).toBe('string');
+    expect(TESTNET.mldsaVerifierName).toBe(`perch-mldsa-verifier@${crate.package.version}`);
     expect(TESTNET.mldsaVerifier).toBe(verifierAddress(TESTNET.network, PUBLISHED_MLDSA_WASM));
     // Not the WebAuthn verifier's: the wallet tells signers apart by verifier.
     expect(TESTNET.mldsaVerifier).not.toBe(TESTNET.webauthnVerifier);

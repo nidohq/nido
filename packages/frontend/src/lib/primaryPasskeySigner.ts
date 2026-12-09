@@ -274,9 +274,6 @@ export async function signAndSubmit(args: {
    *  rule, scoped to the recovery controller) instead of the rule holding
    *  this passkey that is scoped to the account itself. */
   ruleName?: string;
-  /** Also ask the signing ceremony for a PRF output (on a rule without the
-   *  derived key: a hybrid rule's ceremony already asks for its own). */
-  prf?: PrfRequest;
 }): Promise<rpc.Api.SendTransactionResponse & { authHashHex: string }> {
   const cred = loadCredential(args.account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
@@ -290,7 +287,6 @@ export async function signAndSubmit(args: {
   const verifierAddress = args.verifierAddress ?? resolved.verifier;
   // A hybrid rule also needs the passkey's derived ML-DSA key (pqKey/cosign.ts).
   const cosigner = await mainKeyCosigner(args.account, resolved.signers, cred.publicKey);
-  if (cosigner && args.prf) throw new Error('unreachable: a PRF request on a hybrid rule');
 
   args.onProgress?.({ phase: "build" });
   const prepared = await prepareInvocation(args.operation);
@@ -318,10 +314,9 @@ export async function signAndSubmit(args: {
   const { signature: parsed, prfOutput } = await passkeyCeremony(
     challengeBytes,
     cred.credentialId,
-    cosigner?.derivation.prfSalt ?? args.prf?.salt,
+    cosigner?.derivation.prfSalt,
     otherDeviceHint(args.account),
   );
-  await args.prf?.use(prfOutput);
   // stellar-sdk 17 transactions are immutable: submit the signed copy.
   const assembledTx = cosigner
     ? injectAuthPayloadXdr(

@@ -111,16 +111,25 @@ describe('enrolMainKey: the first document, approved by the second read', () => 
     firstPrf: prf,
     key: deriveMainKey(prf, DERIVATION_V1),
   };
-  const args = (apply: Parameters<typeof enrolMainKey>[0]['apply'], store = memoryStore()) => ({
+  const args = (
+    apply: Parameters<typeof enrolMainKey>[0]['apply'],
+    store = memoryStore(),
+    landed: Parameters<typeof enrolMainKey>[0]['landed'] = async () => false,
+  ) => ({
     account: ACCOUNT,
     network: NETWORK,
     webauthnVerifier: perch.TESTNET.webauthnVerifier,
     passkeyHex: PASSKEY,
     plan,
+    landed,
     apply,
     store,
-    now: () => 1_000,
   });
+  /** An apply path that passes the second read, then loses its submit. */
+  const applyThenTimeOut: Parameters<typeof enrolMainKey>[0]['apply'] = async (_doc, prfReq) => {
+    prfReq.use(Uint8Array.from(prf));
+    throw new Error('relayer timed out');
+  };
   /** An apply path whose passkey prompt returns `second` as its PRF output,
    *  and which submits only after `prf.use` accepts it. */
   const applyWith = (second: Uint8Array | null) => {
@@ -137,19 +146,17 @@ describe('enrolMainKey: the first document, approved by the second read', () => 
   it('submits all[admin, pq] over the factory baseline when the second read matches', async () => {
     const store = memoryStore();
     const { apply, submitted } = applyWith(Uint8Array.from(prf));
-    const { doc } = await enrolMainKey(args(apply, store));
+    await enrolMainKey(args(apply, store));
     const expected = withMainPqKey(
       adminBaseline({ verifier: perch.TESTNET.webauthnVerifier, publicKeyHex: PASSKEY }, NETWORK),
       'admin',
       VERIFIER,
       plan.key.commitment,
     );
-    expect(doc).toEqual(expected);
     expect(submitted).toEqual([docHash(expected)]);
     const record = loadMainKeyRecord(ACCOUNT, store)!;
     expect(record.commitment).toBe(bytesToHex(plan.key.commitment));
     expect(record.info).toBe('nido/mldsa/main/v1');
-    expect(record.pendingUntil).toBeUndefined();
   });
 
   it('refuses a different second read: nothing submitted, nothing kept', async () => {
@@ -181,17 +188,48 @@ describe('enrolMainKey: the first document, approved by the second read', () => 
     expect(loadMainKeyRecord(ACCOUNT, store)).toBeNull();
   });
 
-  it('keeps the record pending when the submit failed after the check: the document may still land', async () => {
+  it('keeps the record when the submit failed after the check: the document may still land', async () => {
     const store = memoryStore();
+    await expect(enrolMainKey(args(applyThenTimeOut, store))).rejects.toThrow(/relayer timed out/);
+    expect(loadMainKeyRecord(ACCOUNT, store)?.commitment).toBe(bytesToHex(plan.key.commitment));
+  });
+
+  it('a retry after the lost submit landed enrols nothing again: no prompt, the record kept', async () => {
+    const store = memoryStore();
+    await expect(enrolMainKey(args(applyThenTimeOut, store))).rejects.toThrow(/relayer timed out/);
+    const kept = loadMainKeyRecord(ACCOUNT, store);
+    const landed = vi.fn(async () => true);
+    const { apply } = applyWith(Uint8Array.from(prf));
+    await expect(enrolMainKey(args(apply, store, landed))).resolves.toBeUndefined();
+    expect(landed).toHaveBeenCalledWith(kept);
+    expect(apply).not.toHaveBeenCalled();
+    expect(loadMainKeyRecord(ACCOUNT, store)).toEqual(kept);
+  });
+
+  it('a retry that sends nothing keeps the record of the earlier submit, which may still land', async () => {
+    const store = memoryStore();
+    await expect(enrolMainKey(args(applyThenTimeOut, store))).rejects.toThrow(/relayer timed out/);
+    const kept = loadMainKeyRecord(ACCOUNT, store);
+    const stale = new Error('Your Nido changed after this page read it.');
     await expect(
       enrolMainKey(
-        args(async (_doc, prfReq) => {
-          prfReq.use(Uint8Array.from(prf));
-          throw new Error('relayer timed out');
+        args(async () => {
+          throw stale;
         }, store),
       ),
-    ).rejects.toThrow(/relayer timed out/);
-    expect(loadMainKeyRecord(ACCOUNT, store)?.pendingUntil).toBe(1_000 + 10 * 60 * 1000);
+    ).rejects.toBe(stale);
+    expect(loadMainKeyRecord(ACCOUNT, store)).toEqual(kept);
+    const { apply } = applyWith(otherPrf);
+    await expect(enrolMainKey(args(apply, store))).rejects.toThrow(PrfMismatch);
+    expect(loadMainKeyRecord(ACCOUNT, store)).toEqual(kept);
+  });
+
+  it('does not read the account on a first attempt: there is no earlier submit to have landed', async () => {
+    const landed = vi.fn(async () => true);
+    const { apply, submitted } = applyWith(Uint8Array.from(prf));
+    await enrolMainKey(args(apply, memoryStore(), landed));
+    expect(landed).not.toHaveBeenCalled();
+    expect(submitted).toHaveLength(1);
   });
 });
 

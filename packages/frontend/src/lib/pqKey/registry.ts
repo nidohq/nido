@@ -13,7 +13,7 @@
  * passkey-only account rather than one naming a verifier it could not check.
  */
 
-import { resolveVerifierName, verifierRegistryId } from '@stellar-registry/perch';
+import { resolveVerifierName } from '@stellar-registry/perch';
 import type { perch } from '@nidohq/passkey-sdk';
 import { Contract, nativeToScVal, rpc, scValToNative } from '@stellar/stellar-sdk';
 import { RPC_URL } from '../network';
@@ -53,6 +53,3 @@ export const rpcFetchHash: FetchHash = async (registry, name, version) => {
   );
   return new Uint8Array(scValToNative(v) as Uint8Array);
 };
-
-/** The registry `fetch_hash` reads go to on `network`. */
-export const mlDsaRegistry = (network: string): string => verifierRegistryId(network);

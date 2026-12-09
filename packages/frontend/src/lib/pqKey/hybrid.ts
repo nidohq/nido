@@ -79,22 +79,25 @@ export function mlDsaVerifiersOf(doc: PolicyDoc | null): Map<string, string> {
   return out;
 }
 
-/** Whether `doc` is a hybrid account's: some `all` rule names an ML-DSA
- *  signer together with another signer. A rule the ML-DSA key satisfies
- *  alone (a backup key's) does not make it one. */
-export function isHybridDoc(doc: PolicyDoc | null | undefined): boolean {
-  if (!doc) return false;
+/** Whether `rule` of `doc` is a hybrid rule: an `all` rule naming an ML-DSA
+ *  signer together with another signer. */
+export function isHybridRule(doc: PolicyDoc, rule: PolicyDoc['rules'][number]): boolean {
   const pq = new Set(
     doc.signers
       .filter((s) => 'verifier' in s && isMlDsaVerifierName((s as { 'verifier-name'?: unknown })['verifier-name']))
       .map((s) => s.id),
   );
-  return doc.rules.some(
-    (r) =>
-      r.principals.type === 'all' &&
-      r.principals.signers.some((id) => pq.has(id)) &&
-      r.principals.signers.some((id) => !pq.has(id)),
+  return (
+    rule.principals.type === 'all' &&
+    rule.principals.signers.some((id) => pq.has(id)) &&
+    rule.principals.signers.some((id) => !pq.has(id))
   );
+}
+
+/** Whether `doc` is a hybrid account's: it has a hybrid rule. A rule the
+ *  ML-DSA key satisfies alone (a backup key's) does not make it one. */
+export function isHybridDoc(doc: PolicyDoc | null | undefined): boolean {
+  return !!doc && doc.rules.some((r) => isHybridRule(doc, r));
 }
 
 /** What signing under a rule takes from this device. */

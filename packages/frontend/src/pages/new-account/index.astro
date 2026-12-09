@@ -1319,6 +1319,14 @@ import { NETWORK_LABEL } from "../../lib/network";
           webauthnVerifier: perchDeployment()!.webauthnVerifier,
           passkeyHex: buf2hex(passkeyPublicKey!),
           plan,
+          landed: (record) =>
+            verifyHybridSetup(contractId!, passkeyPublicKey!, record).then(
+              () => true,
+              (err) => {
+                if (err instanceof perch.NewAccountRefused) return false;
+                throw err;
+              },
+            ),
           apply: (doc, prf) => applyDocWithPasskey({ account: contractId!, doc, baseRevision: 0n, prf }),
         });
         pqSettled = true;

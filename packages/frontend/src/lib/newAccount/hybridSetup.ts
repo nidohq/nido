@@ -33,9 +33,8 @@ import {
   deriveMainKey,
   DERIVATION_V1,
   forgetMainKeyRecord,
+  loadMainKeyRecord,
   mainKeyRecord,
-  NoPrf,
-  PrfMismatch,
   saveMainKeyRecord,
   type MainKeyRecord,
 } from '../pqKey/derive';
@@ -169,10 +168,6 @@ export function hybridFirstDoc(args: {
   );
 }
 
-/** How long a submitted first document may still land: past the relayer's
- *  and the classic path's transaction lifetimes. */
-export const PENDING_WINDOW_MS = 10 * 60 * 1000;
-
 /** What `enrolMainKey` asks of the wallet's apply path: apply `doc` to the
  *  passkey-only account at revision 0, asking the passkey prompt for the
  *  PRF output too and handing it to `prf.use` before submitting. */
@@ -183,9 +178,15 @@ export type ApplyFirstDoc = (
 
 /**
  * Put the planned key on the account. The record pinning how the key is
- * derived is saved first, as pending, so a document that lands is never one
- * this device forgot; it is dropped again when nothing was sent (the prompt
- * was cancelled, or the second read refused the key).
+ * derived is saved before anything is sent, so a document that lands is
+ * never one this device forgot. An attempt that sent nothing (the prompt was
+ * cancelled, or the second read refused the key) leaves the record as it
+ * found it: none, or the one an earlier attempt kept.
+ *
+ * A record already here is an earlier attempt's whose submit may have landed
+ * (the relayer timed out, the page was reloaded). `landed` reads the account
+ * for it: when its first document is the account's, the key is enrolled and
+ * nothing is asked or sent again.
  *
  * Throws `NoPrf` or `PrfMismatch` when the second read does not give the
  * first read's output: nothing was submitted and the account stays
@@ -197,12 +198,15 @@ export async function enrolMainKey(args: {
   webauthnVerifier: string;
   passkeyHex: string;
   plan: Extract<MainKeyPlan, { kind: 'hybrid' }>;
+  /** Whether the account holds exactly the first document `record`
+   *  describes (`verifyHybridSetup`). */
+  landed(record: MainKeyRecord): Promise<boolean>;
   apply: ApplyFirstDoc;
-  store?: Pick<Storage, 'setItem' | 'removeItem'>;
-  now?: () => number;
-}): Promise<{ hash: string; doc: PolicyDoc }> {
+  store?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+}): Promise<void> {
   const store = args.store ?? localStorage;
-  const now = args.now ?? Date.now;
+  const earlier = loadMainKeyRecord(args.account, store);
+  if (earlier && (await args.landed(earlier))) return;
   const doc = hybridFirstDoc({
     network: args.network,
     webauthnVerifier: args.webauthnVerifier,
@@ -210,22 +214,22 @@ export async function enrolMainKey(args: {
     verifier: args.plan.verifier,
     commitment: args.plan.key.commitment,
   });
-  const record = mainKeyRecord(DERIVATION_V1, args.plan.key, args.plan.verifier);
-  saveMainKeyRecord(args.account, { ...record, pendingUntil: now() + PENDING_WINDOW_MS }, store);
+  saveMainKeyRecord(args.account, mainKeyRecord(DERIVATION_V1, args.plan.key, args.plan.verifier), store);
   let confirmed = false;
   try {
-    const { hash } = await args.apply(doc, {
+    await args.apply(doc, {
       salt: DERIVATION_V1.prfSalt,
       use(output) {
         confirmSecondRead(args.plan.firstPrf, output);
         confirmed = true;
       },
     });
-    saveMainKeyRecord(args.account, record, store);
-    return { hash, doc };
   } catch (err) {
-    // Before the second read passed nothing was sent.
-    if (!confirmed || err instanceof NoPrf || err instanceof PrfMismatch) forgetMainKeyRecord(args.account, store);
+    // Before the second read passed, this attempt sent nothing.
+    if (!confirmed) {
+      if (earlier) saveMainKeyRecord(args.account, earlier, store);
+      else forgetMainKeyRecord(args.account, store);
+    }
     throw err;
   }
 }
