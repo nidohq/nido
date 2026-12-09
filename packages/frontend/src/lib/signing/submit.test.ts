@@ -150,3 +150,64 @@ describe("relayerSubmitAndConfirm — post-send failures leave the outcome uncer
     expect(relayerOutcomeBlocksRetry((err as RelayerError).code, true)).toBe(false);
   });
 });
+
+// The relayer answers POOL_CAPACITY when every channel account is busy: it sent
+// nothing. Resending the SAME signed authorization is safe (its nonce lands at
+// most once), so the wallet resends it a few times before giving up.
+describe("relayerSubmitAndConfirm: channels busy", () => {
+  const busy = () =>
+    new Response(
+      JSON.stringify({
+        success: false,
+        error: "Too many transactions queued. Please try again later",
+        data: { code: "POOL_CAPACITY", details: { reason: "all_channels_busy_or_claim_contention" } },
+      }),
+      { status: 429 },
+    );
+
+  it("resends the same authorization after POOL_CAPACITY and lands it", async () => {
+    const bodies: string[] = [];
+    let n = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_u: unknown, init: { body: string }) => {
+        bodies.push(init.body);
+        n++;
+        if (n <= 2) return busy();
+        return new Response(
+          JSON.stringify({ data: { transactionId: "tx1", hash: n === 3 ? null : "abc", status: n === 3 ? "submitted" : "confirmed" } }),
+          { status: 200 },
+        );
+      }),
+    );
+    const waits: number[] = [];
+    const out = await relayerSubmitAndConfirm(fakeSignedTx(), {
+      baseUrl: "https://relay.test",
+      sleep: async (ms) => void waits.push(ms),
+    });
+    expect(out).toEqual({ hash: "abc" });
+    expect(waits).toEqual([4_000, 8_000]);
+    // Three submissions of byte-identical {func, auth}, then the poll.
+    expect(bodies.slice(0, 3).every((b) => b === bodies[0])).toBe(true);
+  });
+
+  it("gives up after its resends, as an uncertain outcome", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => busy()));
+    const err = await relayerSubmitAndConfirm(fakeSignedTx(), {
+      baseUrl: "https://relay.test",
+      sleep: async () => {},
+    }).catch((e) => e);
+    expect(err).toBeInstanceOf(RelayerError);
+    expect((err as RelayerError).code).toBe("SUBMIT_UNKNOWN");
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not resend on any other refusal", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ success: false, error: "bad", data: { code: "INVALID_PARAMS" } }), { status: 400 })),
+    );
+    await relayerSubmitAndConfirm(fakeSignedTx(), { baseUrl: "https://relay.test", sleep: async () => {} }).catch(() => {});
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+  });
+});
