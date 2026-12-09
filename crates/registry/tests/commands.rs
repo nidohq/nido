@@ -303,6 +303,25 @@ fn list_filters_live_entries_by_state() {
 }
 
 #[test]
+fn a_local_network_keys_its_own_records_and_proves_with_its_passphrase() {
+    let mut reg = registry("a");
+    reg.note(&key(Network::Local, 1), &deployed(1)).unwrap();
+    reg.note(&key(Network::Testnet, 1), &deployed(1)).unwrap();
+    assert_eq!(reg.list(None).unwrap().len(), 2);
+    let exported = String::from_utf8(reg.export().unwrap()).unwrap();
+    assert!(exported.contains(r#""network":"local""#), "{exported}");
+    assert!(registry("b").import(exported.as_bytes()).is_ok());
+
+    let c = reg
+        .issue_challenge(&key(Network::Local, 2), &[2; 8], 100)
+        .unwrap();
+    reg.prove(&c.nonce, &proof(&c, 2, Tamper::None), &at_ledger(120))
+        .unwrap();
+    let (passphrase, _) = &reg.verifier_mut().seen[0];
+    assert_eq!(passphrase, "Standalone Network ; February 2017");
+}
+
+#[test]
 fn records_are_keyed_by_network_and_address() {
     let mut reg = registry("a");
     reg.note(&key(Network::Testnet, 1), &deployed(1)).unwrap();
