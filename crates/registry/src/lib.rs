@@ -21,7 +21,7 @@ mod registry;
 mod types;
 
 pub use address::parse_address;
-pub use document::{MAX_COUNTER, MAX_IMPORT_COUNTER, VERSION};
+pub use document::{MAX_COUNTER, MAX_DEVICE_BYTES, MAX_IMPORT_COUNTER, VERSION};
 pub use ledger::{instance_key, proof_invocation, CHALLENGE_LEDGERS};
 pub use ports::{Stamper, Store, Verifier};
 pub use registry::{Registry, MAX_CHALLENGES};

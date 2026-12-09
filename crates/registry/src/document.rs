@@ -23,6 +23,11 @@ pub const MAX_COUNTER: u64 = (1 << 53) - 1;
 /// 2^52 - 1 counters above it, up to `MAX_COUNTER`, for local changes.
 pub const MAX_IMPORT_COUNTER: u64 = 1 << 52;
 
+/// The longest device id a stamp may carry, in bytes. Until exports are
+/// signed (#373) an imported stamp is kept as it arrives, so this bounds what
+/// one record can add to the stored document.
+pub const MAX_DEVICE_BYTES: usize = 64;
+
 /// A record in memory. Its key is the map key it is stored under.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Record {
@@ -116,6 +121,24 @@ fn parse_key(network: Network, address: &str) -> Result<Key, RegistryError> {
 }
 
 impl Book {
+    /// Decodes an export, the bytes `import` takes: a document as
+    /// [`Book::decode`] reads it, with record counters held to
+    /// [`MAX_IMPORT_COUNTER`], and none of the fields only the stored form
+    /// carries (the clock, challenges, a setup public key).
+    pub fn decode_export(bytes: &[u8]) -> Result<Book, RegistryError> {
+        let book = Book::decode(bytes, MAX_IMPORT_COUNTER)?;
+        let value: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|e| malformed(format!("not JSON: {e}")))?;
+        if value.get("clock").is_some() || value.get("challenges").is_some() {
+            return Err(malformed("an export carries no clock or challenges"));
+        }
+        let records = value.get("records").and_then(serde_json::Value::as_array);
+        if records.is_some_and(|rs| rs.iter().any(|r| r.get("setupPublicKey").is_some())) {
+            return Err(malformed("an export carries no setup public keys"));
+        }
+        Ok(book)
+    }
+
     /// Decodes stored or exported bytes. Every record must parse; a document
     /// with one bad record is refused whole, as is one with a record counter
     /// above `max_counter`.
@@ -155,6 +178,9 @@ impl Book {
             };
             if r.changed.counter > max_counter {
                 return Err(malformed("stamp counter out of range"));
+            }
+            if r.changed.device.len() > MAX_DEVICE_BYTES {
+                return Err(malformed("device id longer than 64 bytes"));
             }
             book.clock = book.clock.max(r.changed.counter);
             let record = Record {
