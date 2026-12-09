@@ -1,0 +1,284 @@
+/**
+ * A new account's derived post-quantum key, from the passkey's creation to
+ * the account's first document. The page (`pages/new-account/`) drives the
+ * prompts; the decisions are here, so each rule of deriving safely is tested
+ * without a browser.
+ *
+ * 1. `create()` asks for PRF with `eval` (`withPrfRequest`): Windows hides
+ *    PRF support otherwise, and 1Password gives PRF only to a passkey created
+ *    with it. Its output, if any, is ignored: a key is derived only from a
+ *    `get()`.
+ * 2. `planMainKey`: where the network's gate is open, one `get()` reads the
+ *    PRF output and the key is derived from it. No usable output (the
+ *    normalised value is not 32 bytes, or the passkey said at `create()` it
+ *    has no PRF) means a passkey-only account, after the offer of a phone.
+ * 3. `enrolMainKey`: the account's first document puts the key beside the
+ *    passkey (`all[admin, pq]`), and the passkey prompt that approves it
+ *    reads the PRF output a second time. Only the same output lets the
+ *    document be submitted; anything else leaves the account passkey-only.
+ * 4. Every later signature checks the key against the document's commitment
+ *    (`pqKey/cosign.ts`).
+ *
+ * The factory still makes the account passkey-only (`perch/setupKey.ts`);
+ * the key arrives with the first `apply_doc`, which the passkey alone may
+ * sign. `checkHybridSetup` accepts that account when setup resumes after the
+ * document landed.
+ */
+
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { docHash, perch, type PolicyDoc } from '@nidohq/passkey-sdk';
+import { adminBaseline } from '../policy/docDraft';
+import {
+  confirmSecondRead,
+  deriveMainKey,
+  DERIVATION_V1,
+  forgetMainKeyRecord,
+  mainKeyRecord,
+  NoPrf,
+  PrfMismatch,
+  saveMainKeyRecord,
+  type MainKeyRecord,
+} from '../pqKey/derive';
+import { withMainPqKey, type PublishedVerifier } from '../pqKey/hybrid';
+import type { MlDsaKey } from '../pqKey/key';
+import { prfEvalExtension } from '../pqKey/prf';
+
+/** The passkey's signer id in the factory's account and its baseline. */
+const PASSKEY_ID = 'admin';
+
+/** What the new account's signer will be. */
+export type MainKeyPlan =
+  | { kind: 'hybrid'; verifier: PublishedVerifier; firstPrf: Uint8Array; key: MlDsaKey }
+  | {
+      kind: 'passkey-only';
+      /** `unavailable`: no ML-DSA verifier on this network (or it could not
+       *  be read); `no-prf`: this passkey gives no PRF output. */
+      reason: 'unavailable' | 'no-prf';
+    };
+
+/** `options` (a passkey's `create()` options) asking for the PRF output of
+ *  the derivation's salt, with `phone` steering the browser to a phone over
+ *  QR (WebAuthn `hints`, and a cross-platform authenticator for browsers
+ *  without hints). */
+export function withPrfRequest(
+  options: CredentialCreationOptions,
+  opts: { phone?: boolean } = {},
+): CredentialCreationOptions {
+  const publicKey = options.publicKey!;
+  return {
+    ...options,
+    publicKey: {
+      ...publicKey,
+      extensions: { ...(publicKey.extensions ?? {}), ...prfEvalExtension(DERIVATION_V1.prfSalt) },
+      ...(opts.phone
+        ? {
+            hints: ['hybrid'],
+            authenticatorSelection: { ...publicKey.authenticatorSelection, authenticatorAttachment: 'cross-platform' },
+          }
+        : {}),
+    } as PublicKeyCredentialCreationOptions,
+  };
+}
+
+/** Decide the account's signer once its passkey exists. `firstRead` is one
+ *  `get()` asking for the PRF output (normalised, `null` for none). */
+export async function planMainKey(deps: {
+  verifier: PublishedVerifier | null;
+  /** What `create()` reported (`prf.enabled`), `undefined` when it said
+   *  nothing: some providers report PRF only at `get()`. */
+  prfEnabledAtCreate: boolean | undefined;
+  firstRead(): Promise<Uint8Array | null>;
+}): Promise<MainKeyPlan> {
+  if (!deps.verifier) return { kind: 'passkey-only', reason: 'unavailable' };
+  if (deps.prfEnabledAtCreate === false) return { kind: 'passkey-only', reason: 'no-prf' };
+  const firstPrf = await deps.firstRead();
+  if (!firstPrf) return { kind: 'passkey-only', reason: 'no-prf' };
+  return { kind: 'hybrid', verifier: deps.verifier, firstPrf, key: deriveMainKey(firstPrf, DERIVATION_V1) };
+}
+
+/**
+ * What setup offers when this passkey gave no post-quantum key before deploy:
+ *
+ * - `no-prf`: it has no PRF output. A phone over QR usually has one, so that
+ *   comes first; "continue" is the passkey-only fallback.
+ * - `phone-no-prf`: the phone's passkey had none either; passkey-only.
+ * - `closed`: the prompt closed or failed before it said. Try again, or go
+ *   on passkey-only (the key can be added later, nidohq/nido#409); there is
+ *   no opt-out before a prompt has closed.
+ *
+ * `primary` and `secondary` are the two buttons' labels; absent, the button
+ * is not offered.
+ */
+export type PqChoice = 'no-prf' | 'phone-no-prf' | 'closed';
+
+export function pqChoiceCopy(choice: PqChoice): {
+  title: string;
+  body: string;
+  note: string;
+  primary?: string;
+  secondary?: string;
+} {
+  switch (choice) {
+    case 'closed':
+      return {
+        title: 'Add post-quantum protection',
+        body: "The passkey prompt closed before your passkey made your Nido's post-quantum key. Try again to add it.",
+        note: '',
+        primary: PQ_TRY_AGAIN,
+        secondary: PQ_CONTINUE_WITHOUT,
+      };
+    case 'no-prf':
+      return {
+        title: 'Add post-quantum protection with your phone?',
+        body:
+          "Your Nido can also be protected by a post-quantum key made from your passkey, but this passkey can't make one. " +
+          'A phone usually can: Android with Google Password Manager, or an iPhone on iOS 18.4 or later.',
+        note: 'With a phone, you scan a code each time you approve on this computer.',
+        primary: 'Use my phone',
+        secondary: PQ_CONTINUE_WITHOUT,
+      };
+    case 'phone-no-prf':
+      return {
+        title: 'Continue with your passkey',
+        body: "That passkey can't make a post-quantum key either. Your Nido will be protected by your passkey alone.",
+        note: '',
+        secondary: 'Continue',
+      };
+  }
+}
+
+/** The two ways on after a post-quantum approval closed or failed. */
+export const PQ_TRY_AGAIN = 'Try again';
+export const PQ_CONTINUE_WITHOUT = 'Continue without it';
+
+/** The account's first document: the factory's passkey admin, with the
+ *  derived key beside it, `all[admin, pq]`. Deterministic, so a resumed setup
+ *  recognises it by hash. */
+export function hybridFirstDoc(args: {
+  network: string;
+  webauthnVerifier: string;
+  passkeyHex: string;
+  verifier: PublishedVerifier;
+  commitment: Uint8Array;
+}): PolicyDoc {
+  return withMainPqKey(
+    adminBaseline({ verifier: args.webauthnVerifier, publicKeyHex: args.passkeyHex }, args.network),
+    PASSKEY_ID,
+    args.verifier,
+    args.commitment,
+  );
+}
+
+/** How long a submitted first document may still land: past the relayer's
+ *  and the classic path's transaction lifetimes. */
+export const PENDING_WINDOW_MS = 10 * 60 * 1000;
+
+/** What `enrolMainKey` asks of the wallet's apply path: apply `doc` to the
+ *  passkey-only account at revision 0, asking the passkey prompt for the
+ *  PRF output too and handing it to `prf.use` before submitting. */
+export type ApplyFirstDoc = (
+  doc: PolicyDoc,
+  prf: { salt: Uint8Array; use(output: Uint8Array | null): void },
+) => Promise<{ hash: string }>;
+
+/**
+ * Put the planned key on the account. The record pinning how the key is
+ * derived is saved first, as pending, so a document that lands is never one
+ * this device forgot; it is dropped again when nothing was sent (the prompt
+ * was cancelled, or the second read refused the key).
+ *
+ * Throws `NoPrf` or `PrfMismatch` when the second read does not give the
+ * first read's output: nothing was submitted and the account stays
+ * passkey-only.
+ */
+export async function enrolMainKey(args: {
+  account: string;
+  network: string;
+  webauthnVerifier: string;
+  passkeyHex: string;
+  plan: Extract<MainKeyPlan, { kind: 'hybrid' }>;
+  apply: ApplyFirstDoc;
+  store?: Pick<Storage, 'setItem' | 'removeItem'>;
+  now?: () => number;
+}): Promise<{ hash: string; doc: PolicyDoc }> {
+  const store = args.store ?? localStorage;
+  const now = args.now ?? Date.now;
+  const doc = hybridFirstDoc({
+    network: args.network,
+    webauthnVerifier: args.webauthnVerifier,
+    passkeyHex: args.passkeyHex,
+    verifier: args.plan.verifier,
+    commitment: args.plan.key.commitment,
+  });
+  const record = mainKeyRecord(DERIVATION_V1, args.plan.key, args.plan.verifier);
+  saveMainKeyRecord(args.account, { ...record, pendingUntil: now() + PENDING_WINDOW_MS }, store);
+  let confirmed = false;
+  try {
+    const { hash } = await args.apply(doc, {
+      salt: DERIVATION_V1.prfSalt,
+      use(output) {
+        confirmSecondRead(args.plan.firstPrf, output);
+        confirmed = true;
+      },
+    });
+    saveMainKeyRecord(args.account, record, store);
+    return { hash, doc };
+  } catch (err) {
+    // Before the second read passed nothing was sent.
+    if (!confirmed || err instanceof NoPrf || err instanceof PrfMismatch) forgetMainKeyRecord(args.account, store);
+    throw err;
+  }
+}
+
+/**
+ * Pure: whether `configuration` is exactly the account `enrolMainKey` leaves
+ * for `record`: the deployment's account code and infra, revision 1, the
+ * first document's hash, and no recovery or freeze. `null` when it is, else
+ * the first way it differs (as `perch.checkNewAccount` names them).
+ */
+export function checkHybridSetup(
+  expect: {
+    account: string;
+    adminKey: Uint8Array;
+    network: string;
+    deployment: Pick<perch.PerchDeployment, 'accountWasmHash' | 'webauthnVerifier' | 'docCompiler' | 'interpreter' | 'spendingLimit'>;
+    record: Pick<MainKeyRecord, 'commitment' | 'verifier' | 'verifierName'>;
+  },
+  code: perch.AccountCode,
+  configuration: perch.AccountConfiguration,
+): perch.NewAccountProblem | null {
+  const { deployment } = expect;
+  if (code.wasmHash !== deployment.accountWasmHash) return 'code';
+  const c = configuration;
+  if (
+    c.infra.docCompiler !== deployment.docCompiler ||
+    c.infra.interpreter !== deployment.interpreter ||
+    c.infra.spendingLimit !== deployment.spendingLimit
+  ) {
+    return 'infra';
+  }
+  const doc = hybridFirstDoc({
+    network: expect.network,
+    webauthnVerifier: deployment.webauthnVerifier,
+    passkeyHex: bytesToHex(expect.adminKey),
+    verifier: { verifier: expect.record.verifier, verifierName: expect.record.verifierName },
+    commitment: hexToBytes32(expect.record.commitment),
+  });
+  if (
+    c.revision !== 1n ||
+    c.docHash === null ||
+    bytesToHex(c.docHash) !== docHash(doc) ||
+    c.recoveryController !== null ||
+    c.recoveryRule !== null ||
+    c.gate !== null ||
+    c.recoveryGeneration !== 0n
+  ) {
+    return 'configured';
+  }
+  return null;
+}
+
+function hexToBytes32(hex: string): Uint8Array {
+  if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error('a key commitment is 32 bytes of hex');
+  return Uint8Array.from(hex.match(/../g)!.map((b) => parseInt(b, 16)));
+}

@@ -22,6 +22,7 @@ and infrastructure bring.
 | --- | --- | --- |
 | Funds | The user's `perch-account` | Theft. |
 | Passkey private key | The user's authenticator; never leaves it | Full control under `Loss`; ordinary activity under `Protected`. |
+| ML-DSA key of a hybrid account (nidohq/nido#409) | Derived in the page from the passkey's PRF output during each signing ceremony; never stored | Nothing alone: every rule of a hybrid account also needs the passkey's signature. Whoever can run the passkey with user verification can derive it, so holding the passkey is still full control, and a copy made then outlives the access. |
 | Recovery kit (ZK secret) | A JSON file the user downloads | The ZK factor: alone under `ZkOnly`, half of `Combined`. |
 | Guardian accounts | Each guardian's own Nido or G wallet | One guardian's share of the quorum. |
 | Setup secret (the setup key's seed, carried as `salt`) | URL fragment, a `nido_setup_<account>` cookie on the parent domain (30 minutes), and the browser's `nido:<network>:pending` storage until the account exists. The relayer sees only the setup PUBLIC key and the setup key's signature over the user's passkey | Whoever holds it can bind its own passkey to the address first (F6 stops everyone else). The wallet then refuses that address rather than activate or fund it (W11), so the owner loses the address, not funds. |

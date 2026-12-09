@@ -1,0 +1,267 @@
+import { describe, expect, it, vi } from 'vitest';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+import { docHash, perch } from '@nidohq/passkey-sdk';
+import { adminBaseline } from '../policy/docDraft';
+import { DERIVATION_V1, deriveMainKey, loadMainKeyRecord, NoPrf, PrfMismatch } from '../pqKey/derive';
+import { withMainPqKey } from '../pqKey/hybrid';
+import {
+  checkHybridSetup,
+  enrolMainKey,
+  hybridFirstDoc,
+  planMainKey,
+  pqChoiceCopy,
+  PQ_CONTINUE_WITHOUT,
+  PQ_TRY_AGAIN,
+  withPrfRequest,
+  type MainKeyPlan,
+} from './hybridSetup';
+
+const NETWORK = perch.TESTNET.network;
+const ACCOUNT = 'CBMBRGUZEDMOKBU7SWEHQPXQCWCC5C3NCG4HK7RDHP74YWVUPTLEYXNF';
+const PASSKEY = '04' + 'ab'.repeat(64);
+const VERIFIER = { verifier: perch.TESTNET.mldsaVerifier!, verifierName: perch.TESTNET.mldsaVerifierName! };
+const prf = Uint8Array.from({ length: 32 }, (_, i) => (i * 31) & 0xff);
+const otherPrf = prf.map((b) => b ^ 0x80);
+
+function memoryStore(): Storage {
+  const m = new Map<string, string>();
+  return {
+    getItem: (k) => m.get(k) ?? null,
+    setItem: (k, v) => void m.set(k, v),
+    removeItem: (k) => void m.delete(k),
+    clear: () => m.clear(),
+    key: (i) => [...m.keys()][i] ?? null,
+    get length() {
+      return m.size;
+    },
+  };
+}
+
+const createOptions = (): CredentialCreationOptions => ({
+  publicKey: {
+    challenge: new Uint8Array(32),
+    rp: { name: 'Nido', id: 'example' },
+    user: { id: new Uint8Array(16), name: 'n', displayName: 'n' },
+    pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
+    authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+  },
+});
+
+describe('rule 1: create() asks for PRF with eval', () => {
+  it('evaluates the v1 salt, keeping user verification required', () => {
+    const o = withPrfRequest(createOptions()).publicKey as PublicKeyCredentialCreationOptions & { hints?: string[] };
+    const first = (o.extensions as { prf: { eval: { first: ArrayBuffer } } }).prf.eval.first;
+    expect(bytesToHex(new Uint8Array(first))).toBe(bytesToHex(DERIVATION_V1.prfSalt));
+    expect(o.authenticatorSelection?.userVerification).toBe('required');
+    expect(o.hints).toBeUndefined();
+  });
+
+  it('steers the phone route to a phone over QR', () => {
+    const o = withPrfRequest(createOptions(), { phone: true }).publicKey as PublicKeyCredentialCreationOptions & {
+      hints?: string[];
+    };
+    expect(o.hints).toEqual(['hybrid']);
+    expect(o.authenticatorSelection).toMatchObject({ authenticatorAttachment: 'cross-platform', userVerification: 'required' });
+  });
+});
+
+describe('planMainKey', () => {
+  it('derives the key from a get(), not from create()', async () => {
+    const firstRead = vi.fn(async () => prf);
+    const plan = await planMainKey({ verifier: VERIFIER, prfEnabledAtCreate: true, firstRead });
+    expect(firstRead).toHaveBeenCalledOnce();
+    expect(plan.kind).toBe('hybrid');
+    expect(bytesToHex((plan as Extract<MainKeyPlan, { kind: 'hybrid' }>).key.commitment)).toBe(
+      bytesToHex(deriveMainKey(prf, DERIVATION_V1).commitment),
+    );
+  });
+
+  it('still reads when create() said nothing about PRF (some providers report it only at get())', async () => {
+    const plan = await planMainKey({ verifier: VERIFIER, prfEnabledAtCreate: undefined, firstRead: async () => prf });
+    expect(plan.kind).toBe('hybrid');
+  });
+
+  it('falls back to passkey-only, without a prompt, where the network has no ML-DSA verifier', async () => {
+    const firstRead = vi.fn(async () => prf);
+    expect(await planMainKey({ verifier: null, prfEnabledAtCreate: true, firstRead })).toEqual({
+      kind: 'passkey-only',
+      reason: 'unavailable',
+    });
+    expect(firstRead).not.toHaveBeenCalled();
+  });
+
+  it('falls back to passkey-only when the passkey has no PRF', async () => {
+    const firstRead = vi.fn(async () => null);
+    expect(await planMainKey({ verifier: VERIFIER, prfEnabledAtCreate: false, firstRead })).toEqual({
+      kind: 'passkey-only',
+      reason: 'no-prf',
+    });
+    expect(firstRead).not.toHaveBeenCalled();
+    expect(await planMainKey({ verifier: VERIFIER, prfEnabledAtCreate: true, firstRead })).toEqual({
+      kind: 'passkey-only',
+      reason: 'no-prf',
+    });
+  });
+});
+
+describe('enrolMainKey: the first document, approved by the second read', () => {
+  const plan: Extract<MainKeyPlan, { kind: 'hybrid' }> = {
+    kind: 'hybrid',
+    verifier: VERIFIER,
+    firstPrf: prf,
+    key: deriveMainKey(prf, DERIVATION_V1),
+  };
+  const args = (apply: Parameters<typeof enrolMainKey>[0]['apply'], store = memoryStore()) => ({
+    account: ACCOUNT,
+    network: NETWORK,
+    webauthnVerifier: perch.TESTNET.webauthnVerifier,
+    passkeyHex: PASSKEY,
+    plan,
+    apply,
+    store,
+    now: () => 1_000,
+  });
+  /** An apply path whose passkey prompt returns `second` as its PRF output,
+   *  and which submits only after `prf.use` accepts it. */
+  const applyWith = (second: Uint8Array | null) => {
+    const submitted: string[] = [];
+    const apply = vi.fn(async (doc, prfReq) => {
+      expect(bytesToHex(prfReq.salt)).toBe(bytesToHex(DERIVATION_V1.prfSalt));
+      prfReq.use(second);
+      submitted.push(docHash(doc));
+      return { hash: 'tx' };
+    }) as Parameters<typeof enrolMainKey>[0]['apply'];
+    return { apply, submitted };
+  };
+
+  it('submits all[admin, pq] over the factory baseline when the second read matches', async () => {
+    const store = memoryStore();
+    const { apply, submitted } = applyWith(Uint8Array.from(prf));
+    const { doc } = await enrolMainKey(args(apply, store));
+    const expected = withMainPqKey(
+      adminBaseline({ verifier: perch.TESTNET.webauthnVerifier, publicKeyHex: PASSKEY }, NETWORK),
+      'admin',
+      VERIFIER,
+      plan.key.commitment,
+    );
+    expect(doc).toEqual(expected);
+    expect(submitted).toEqual([docHash(expected)]);
+    const record = loadMainKeyRecord(ACCOUNT, store)!;
+    expect(record.commitment).toBe(bytesToHex(plan.key.commitment));
+    expect(record.info).toBe('nido/mldsa/main/v1');
+    expect(record.pendingUntil).toBeUndefined();
+  });
+
+  it('refuses a different second read: nothing submitted, nothing kept', async () => {
+    const store = memoryStore();
+    const { apply, submitted } = applyWith(otherPrf);
+    await expect(enrolMainKey(args(apply, store))).rejects.toThrow(PrfMismatch);
+    expect(submitted).toEqual([]);
+    expect(loadMainKeyRecord(ACCOUNT, store)).toBeNull();
+  });
+
+  it('refuses a second read with no PRF output (create-only PRF): nothing submitted', async () => {
+    const store = memoryStore();
+    const { apply, submitted } = applyWith(null);
+    await expect(enrolMainKey(args(apply, store))).rejects.toThrow(NoPrf);
+    expect(submitted).toEqual([]);
+    expect(loadMainKeyRecord(ACCOUNT, store)).toBeNull();
+  });
+
+  it('forgets the record when the prompt closed before anything was sent', async () => {
+    const store = memoryStore();
+    const closed = Object.assign(new Error('The operation either timed out or was not allowed.'), { name: 'NotAllowedError' });
+    await expect(
+      enrolMainKey(
+        args(async () => {
+          throw closed;
+        }, store),
+      ),
+    ).rejects.toBe(closed);
+    expect(loadMainKeyRecord(ACCOUNT, store)).toBeNull();
+  });
+
+  it('keeps the record pending when the submit failed after the check: the document may still land', async () => {
+    const store = memoryStore();
+    await expect(
+      enrolMainKey(
+        args(async (_doc, prfReq) => {
+          prfReq.use(Uint8Array.from(prf));
+          throw new Error('relayer timed out');
+        }, store),
+      ),
+    ).rejects.toThrow(/relayer timed out/);
+    expect(loadMainKeyRecord(ACCOUNT, store)?.pendingUntil).toBe(1_000 + 10 * 60 * 1000);
+  });
+});
+
+describe('checkHybridSetup: resuming after the first document landed', () => {
+  const key = deriveMainKey(prf, DERIVATION_V1);
+  const record = { commitment: bytesToHex(key.commitment), ...VERIFIER };
+  const doc = hybridFirstDoc({
+    network: NETWORK,
+    webauthnVerifier: perch.TESTNET.webauthnVerifier,
+    passkeyHex: PASSKEY,
+    verifier: VERIFIER,
+    commitment: key.commitment,
+  });
+  const expect_ = { account: ACCOUNT, adminKey: hexToBytes(PASSKEY), network: NETWORK, deployment: perch.TESTNET, record };
+  const code = { wasmHash: perch.TESTNET.accountWasmHash };
+  const config = (over: Partial<perch.AccountConfiguration> = {}): perch.AccountConfiguration => ({
+    revision: 1n,
+    docHash: hexToBytes(docHash(doc)),
+    rules: [],
+    recoveryController: null,
+    recoveryRule: null,
+    gate: null,
+    recoveryGeneration: 0n,
+    infra: {
+      docCompiler: perch.TESTNET.docCompiler,
+      interpreter: perch.TESTNET.interpreter,
+      spendingLimit: perch.TESTNET.spendingLimit,
+    },
+    ...over,
+  });
+
+  it("accepts exactly this device's first document", () => {
+    expect(checkHybridSetup(expect_, code, config())).toBeNull();
+  });
+
+  it('refuses any other state of the account', () => {
+    expect(checkHybridSetup(expect_, { wasmHash: 'ff'.repeat(32) }, config())).toBe('code');
+    expect(checkHybridSetup(expect_, code, config({ revision: 2n }))).toBe('configured');
+    expect(checkHybridSetup(expect_, code, config({ docHash: new Uint8Array(32) }))).toBe('configured');
+    expect(checkHybridSetup(expect_, code, config({ recoveryController: 'C' }))).toBe('configured');
+    expect(
+      checkHybridSetup(
+        { ...expect_, record: { ...record, commitment: 'ab'.repeat(32) } },
+        code,
+        config(),
+      ),
+    ).toBe('configured');
+    expect(
+      checkHybridSetup(expect_, code, config({ infra: { ...config().infra, interpreter: 'COTHER' } })),
+    ).toBe('infra');
+  });
+});
+
+describe('what setup offers before deploy when no post-quantum key came back', () => {
+  it('a closed or failed prompt offers "Try again" and "Continue without it"', () => {
+    const copy = pqChoiceCopy('closed');
+    expect(copy.primary).toBe(PQ_TRY_AGAIN);
+    expect(copy.secondary).toBe(PQ_CONTINUE_WITHOUT);
+    expect([PQ_TRY_AGAIN, PQ_CONTINUE_WITHOUT]).toEqual(['Try again', 'Continue without it']);
+  });
+
+  it('a passkey without PRF is offered a phone first, then the passkey-only fallback', () => {
+    expect(pqChoiceCopy('no-prf')).toMatchObject({ primary: 'Use my phone', secondary: 'Continue without it' });
+    expect(pqChoiceCopy('no-prf').body).toMatch(/iOS 18\.4/);
+  });
+
+  it("after the phone's passkey had no PRF either, only going on passkey-only", () => {
+    const copy = pqChoiceCopy('phone-no-prf');
+    expect(copy.primary).toBeUndefined();
+    expect(copy.secondary).toBe('Continue');
+    expect(copy.body).toMatch(/passkey alone/);
+  });
+});
