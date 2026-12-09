@@ -93,9 +93,12 @@ fn reserve() {
     let before = reg.store().bytes.clone();
     assert_eq!(reg.reserve(&testnet(1), &PK).unwrap(), e);
     assert_eq!(reg.store().bytes, before);
-    // pending, new key -> pending with a newer stamp
-    let again = reg.reserve(&testnet(1), &[8; 32]).unwrap();
-    assert!(again.changed > e.changed);
+    // pending, another key -> wrong-state, nothing written
+    assert_eq!(
+        reg.reserve(&testnet(1), &[8; 32]),
+        Err(RegistryError::WrongState(State::Pending))
+    );
+    assert_eq!(reg.store().bytes, before);
     // removed -> pending
     reg.remove(&testnet(1)).unwrap();
     assert_eq!(reg.reserve(&testnet(1), &PK).unwrap().state, State::Pending);

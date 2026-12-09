@@ -162,13 +162,8 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
                 {
                     Txn::Commit(r.entry(&key))
                 }
-                Some(r) if r.state == State::Pending => Txn::Commit(put(
-                    book,
-                    stamper,
-                    &key,
-                    State::Pending,
-                    Some(setup_public_key),
-                )?),
+                // The address derives from its setup key alone, so another
+                // key for a pending reservation is never legitimate.
                 Some(r) => Txn::Abort(RegistryError::WrongState(r.state)),
             })
         })
