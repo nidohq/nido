@@ -45,8 +45,15 @@ import {
   type RecoveryProfile,
 } from './model.js';
 import { NETWORK_PASSPHRASE } from '../network.js';
+import { isHybridDoc } from '../pqKey/hybrid.js';
 import { busy, card, collectCondition, el, errorText, guardianLinks, kitInput, short } from './ui.js';
 import { kitFile, newRecoveryKit, proveWithKit } from './zk.js';
+
+/** What a post-quantum (hybrid) account sees in place of the settings. */
+export const HYBRID_RECOVERY_NOTE =
+  'Recovery for post-quantum Nidos is not available yet. This Nido is protected by your passkey ' +
+  'and a post-quantum key made from it, and recovery can’t replace that key yet. Keep your ' +
+  'passkey synced to more than one device.';
 
 /** Timing presets. "Quick" exists for testnet walkthroughs. */
 const TIMING = {
@@ -79,6 +86,13 @@ export async function mountRecoverySettings(root: HTMLElement, account: string |
   }
   root.innerHTML = '';
   root.append(statusCard(state));
+  // A recovery replaces signers only with ones on the same verifier, and
+  // this page can't make a new derived post-quantum key yet: a hybrid
+  // account enrolled here would recover into its old, lost ML-DSA key.
+  if (isHybridDoc(state.doc)) {
+    root.append(el('div', { class: 'alert', role: 'note', 'data-hybrid-recovery': '' }, HYBRID_RECOVERY_NOTE));
+    return;
+  }
   if (state.gate?.authorized_attempt != null) root.append(attemptCard(account, state));
   // Nothing reconfigures while an attempt is authorized (Perch spec §10).
   else if (state.summary) {
