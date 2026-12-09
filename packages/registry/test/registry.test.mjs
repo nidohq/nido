@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { StrKey, xdr } from "@stellar/stellar-sdk";
+import { Address, StrKey, xdr } from "@stellar/stellar-sdk";
 import { instantiate } from "../dist/registry.js";
 
 const PK = new Uint8Array(32).fill(9);
@@ -77,10 +77,10 @@ function deployed(fill) {
     lastModifiedLedgerSeq: 1,
     data: xdr.LedgerEntryData.contractData(
       new xdr.ContractDataEntry({
-        ext: new xdr.ExtensionPoint(0),
-        contract: xdr.ScAddress.scAddressTypeContract(Buffer.alloc(32, fill)),
+        ext: xdr.ExtensionPoint.v0(),
+        contract: Address.fromString(address(fill)).toScAddress(),
         key: xdr.ScVal.scvLedgerKeyContractInstance(),
-        durability: xdr.ContractDataDurability.persistent(),
+        durability: xdr.ContractDataDurability.persistent,
         val: xdr.ScVal.scvContractInstance(
           new xdr.ScContractInstance({
             executable: xdr.ContractExecutable.contractExecutableWasm(Buffer.alloc(32, 7)),
@@ -89,7 +89,7 @@ function deployed(fill) {
         ),
       }),
     ),
-    ext: new xdr.LedgerEntryExt(0),
+    ext: xdr.LedgerEntryExt.v0(),
   });
   return snapshot({ entries: [{ entryXdr: entry.toXDR(), liveUntilLedger: 1000 }] });
 }
@@ -109,7 +109,7 @@ test("a setup becomes owned here once the ledger shows its account", async () =>
   const needs = commands.finishSetup(testnet(1), snapshot());
   assert.equal(needs.tag, "needs-state");
   const [instanceKey] = needs.val;
-  assert.equal(xdr.LedgerKey.fromXDR(Buffer.from(instanceKey)).switch().name, "contractData");
+  assert.equal(xdr.LedgerKey.fromXDR(Buffer.from(instanceKey)).type, "contractData");
 
   assert.deepEqual(
     errorOf(() => commands.finishSetup(testnet(1), snapshot({ absentKeys: [instanceKey] }))),
@@ -145,13 +145,13 @@ test("a proof the refusing verifier sees is not proven and uses the challenge up
   const challenge = commands.issueChallenge(testnet(4), new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]), 50);
   assert.equal(challenge.expirationLedger, 110);
   const preimage = xdr.HashIdPreimage.fromXDR(Buffer.from(challenge.preimageXdr));
-  assert.equal(preimage.switch().name, "envelopeTypeSorobanAuthorization");
+  assert.equal(preimage.type, "envelopeTypeSorobanAuthorization");
 
-  const invocation = preimage.sorobanAuthorization().invocation();
+  const invocation = preimage.sorobanAuthorization.invocation;
   const entry = new xdr.SorobanAuthorizationEntry({
     credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
       new xdr.SorobanAddressCredentials({
-        address: xdr.ScAddress.scAddressTypeContract(Buffer.alloc(32, 4)),
+        address: Address.fromString(address(4)).toScAddress(),
         nonce: xdr.Int64.fromString(Buffer.from(challenge.nonce).readBigInt64BE().toString()),
         signatureExpirationLedger: challenge.expirationLedger,
         signature: xdr.ScVal.scvVoid(),
@@ -234,13 +234,13 @@ test("a local network keeps its own records and proves with the standalone passp
   const entry = new xdr.SorobanAuthorizationEntry({
     credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
       new xdr.SorobanAddressCredentials({
-        address: xdr.ScAddress.scAddressTypeContract(Buffer.alloc(32, 2)),
+        address: Address.fromString(address(2)).toScAddress(),
         nonce: xdr.Int64.fromString(Buffer.from(challenge.nonce).readBigInt64BE().toString()),
         signatureExpirationLedger: challenge.expirationLedger,
         signature: xdr.ScVal.scvVoid(),
       }),
     ),
-    rootInvocation: preimage.sorobanAuthorization().invocation(),
+    rootInvocation: preimage.sorobanAuthorization.invocation,
   });
   errorOf(() => commands.prove(challenge.nonce, { entryXdr: entry.toXDR() }, snapshot()));
   assert.deepEqual(host.passphrases, ["Standalone Network ; February 2017"]);
