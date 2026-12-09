@@ -577,8 +577,8 @@ import Nest from '../../components/Nest.astro';
   .pq-phrase-box { display: grid; gap: 10px; }
   .pq-phrase { columns: 3; font-size: 13px; margin: 0; padding-left: 26px; }
   .pq-confirm { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .pq-confirm :global(label) { font-size: 12px; color: var(--mut); display: grid; gap: 4px; }
-  .pq-confirm :global(input) { height: 38px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; font: inherit; }
+  .pq-confirm :global(label) { font-size: 12px; color: var(--mut); display: grid; gap: 4px; min-width: 0; }
+  .pq-confirm :global(input) { height: 38px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; font: inherit; width: 100%; min-width: 0; box-sizing: border-box; }
   .pq-keep { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; margin-top: 10px; cursor: pointer; }
   .pq-keep input { width: 16px; height: 16px; margin: 1px 0 0; flex: none; }
   .pq-enter { display: grid; gap: 8px; }
