@@ -129,15 +129,22 @@ describe("the apex's account list: the bridge's inbox", () => {
     expect(a.projected()).toEqual([RESERVED]);
   });
 
-  it("leaves a reported setup pending while the chain shows nothing there", async () => {
+  it("keeps a reported setup in the inbox while the chain shows nothing there, and finishes it later", async () => {
     const a = await apex({ setups: [{ contractId: RESERVED, setupKey: SECRET }] });
     a.commands.reserve(key(RESERVED), new Uint8Array(32).fill(9));
     reportThroughBridge(a.store, RESERVED);
 
     await a.pass();
     expect(a.states()).toEqual({ [RESERVED]: "pending" });
-    expect(a.projected()).toEqual([]);
+    // Undecided: the report stays for the next pass, which no longer needs
+    // the account origin to report again.
+    expect(a.projected()).toEqual([RESERVED]);
     expect(JSON.parse(a.store.getItem("nido:testnet:pending")!)).toEqual([{ contractId: RESERVED, setupKey: SECRET }]);
+
+    a.deploy(RESERVED);
+    await a.pass();
+    expect(a.states()).toEqual({ [RESERVED]: "owned-here" });
+    expect(a.projected()).toEqual([RESERVED]);
   });
 
   it("runs every command under the registry's lock", async () => {
@@ -196,7 +203,8 @@ describe("the apex's account list: the bridge's inbox", () => {
     expect(result.finished).toEqual([]);
     expect(result.entries.map((e) => e.key.address).sort()).toEqual([RESERVED, ABANDONED].sort());
     expect(a.states()).toEqual({ [RESERVED]: "owned-here", [ABANDONED]: "pending" });
-    expect(a.projected()).toEqual([RESERVED]);
+    // The undecided report stays in the inbox for the next pass.
+    expect(a.projected().sort()).toEqual([RESERVED, ABANDONED].sort());
   });
 
   it("writes nothing over the lists before the one-time migration is done", async () => {

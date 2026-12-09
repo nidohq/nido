@@ -6,10 +6,13 @@
 //   bridge, which adds it to the apex's `nido:<network>:accounts`. Such an
 //   entry becomes owned here only by finishing a setup this apex reserved:
 //   the registry holds it as pending or unfinished, and the chain shows an
-//   account there. Anything else in that list is ignored and, once the
-//   one-time migration is done, written out of it.
+//   account there. A report the pass can't decide yet (the chain doesn't
+//   show the account, or can't be read) stays in that list for the next
+//   pass; anything else in it is ignored and, once the one-time migration
+//   is done, written out of it.
 // - Projection. After each pass the apex rewrites its Milestone 1 lists from
-//   the registry: `accounts` is the live owned-here entries, `pending` the
+//   the registry: `accounts` is the live owned-here entries (plus the
+//   undecided reports above), `pending` the
 //   live setups (with their secrets, which only that list holds). That is
 //   what the bridge hands every account origin, and what their menus show.
 //   A setup whose secret is saved but which the registry has no record of
@@ -127,6 +130,9 @@ async function recordedAddresses(commands: Pick<LockedCommands, "export">): Prom
  * Rewrites the Milestone 1 lists the bridge serves from the registry's live
  * entries: owned-here accounts, and setups with their secrets. A setup in
  * `secrets` that the registry holds no record for keeps its place and secret.
+ * An account origin's report of a setup this apex reserved stays in
+ * `accounts` until a pass decides it: the registry still holds that address
+ * as pending or unfinished.
  */
 export async function writeProjection(
   store: Pick<Storage, "getItem" | "setItem">,
@@ -135,7 +141,14 @@ export async function writeProjection(
 ): Promise<void> {
   const entries = await commands.list(undefined);
   const recorded = await recordedAddresses(commands);
-  const accounts = entries.filter((e) => e.state === "owned-here").map((e) => e.key.address);
+  const reported = new Set(readList(store, nidoKey("accounts")));
+  const accounts = entries
+    .filter(
+      (e) =>
+        e.state === "owned-here" ||
+        ((e.state === "pending" || e.state === "unfinished") && reported.has(e.key.address)),
+    )
+    .map((e) => e.key.address);
   const pending: { contractId: string; setupKey?: string }[] = entries
     .filter((e) => e.state === "pending" || e.state === "unfinished")
     .map((e) => {
