@@ -4,7 +4,7 @@
  * supply `baseUrl` explicitly — the frontend's `relayerClient.ts` shim adds
  * its `PUBLIC_RELAYER_URL` default, and dApps pass their own.
  */
-import type { Transaction } from "@stellar/stellar-sdk";
+import { xdr, type Transaction } from "@stellar/stellar-sdk";
 
 /** Statuses emitted by the Channels plugin. */
 export type RelayerStatus = "pending" | "sent" | "submitted" | "confirmed" | "failed" | "expired";
@@ -124,9 +124,11 @@ export async function waitForConfirmation(
  *  exactly the {func, auth} shape the Channels plugin consumes.
  *  Assumes a freshly built v1 single-op Soroban tx; the xdr accessors throw otherwise. */
 export function extractFuncAndAuth(tx: Transaction): { func: string; auth: string[] } {
-  const op = tx.toEnvelope().v1().tx().operations()[0].body().invokeHostFunctionOp();
+  const first = xdr.expectUnionVariant(tx.toEnvelope(), "envelopeTypeTx").v1.tx.operations[0];
+  if (!first) throw new Error("extractFuncAndAuth: the transaction has no operations");
+  const op = xdr.expectUnionVariant(first.body, "invokeHostFunction").invokeHostFunctionOp;
   return {
-    func: op.hostFunction().toXDR("base64"),
-    auth: op.auth().map((a) => a.toXDR("base64")),
+    func: op.hostFunction.toXdr("base64"),
+    auth: op.auth.map((a) => a.toXdr("base64")),
   };
 }

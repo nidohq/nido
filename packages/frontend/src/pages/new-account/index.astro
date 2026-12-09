@@ -936,7 +936,7 @@ import { NETWORK_LABEL } from "../../lib/network";
       .setTimeout(0)
       .build();
 
-    const sim = await server.simulateTransaction(simTxn);
+    const sim = await server.simulateTransaction(simTxn, undefined, undefined, false);
     if (rpc.Api.isSimulationError(sim) || rpc.Api.isSimulationRestore(sim)) {
       throw new Error(`Simulation failed: ${"error" in sim ? sim.error : "restore needed"}`);
     }

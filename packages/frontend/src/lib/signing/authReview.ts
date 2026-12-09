@@ -21,6 +21,7 @@
 
 import { Address, xdr } from "@stellar/stellar-sdk";
 import { sha256 } from "@noble/hashes/sha2.js";
+import { credentialAddress } from "@nidohq/passkey-sdk";
 import { describeInvokeContract, type OpSummary } from "../transfer/txSummary.js";
 import { esc } from "../html.js";
 import { shortAddr } from "../address.js";
@@ -45,13 +46,13 @@ export function describeAuthTree(
   account: string,
   nameRegistry?: string,
 ): AuthNode {
-  const fn = inv.function();
-  const children = inv.subInvocations().map((sub) => describeAuthTree(sub, account, nameRegistry));
-  if (fn.switch() === xdr.SorobanAuthorizedFunctionType.sorobanAuthorizedFunctionTypeContractFn()) {
-    const ic = fn.contractFn();
+  const fn = inv.function;
+  const children = inv.subInvocations.map((sub) => describeAuthTree(sub, account, nameRegistry));
+  if (fn.type === "sorobanAuthorizedFunctionTypeContractFn") {
+    const ic = fn.contractFn;
     return {
       call: describeInvokeContract(ic, account, nameRegistry),
-      contract: Address.fromScAddress(ic.contractAddress()).toString(),
+      contract: Address.fromScAddress(ic.contractAddress).toString(),
       children,
     };
   }
@@ -167,25 +168,28 @@ export function reviewAuthEntry(
 ): { ok: true; review: AuthEntryReview } | { ok: false; reason: string } {
   let preimage: xdr.HashIdPreimage;
   try {
-    preimage = xdr.HashIdPreimage.fromXDR(authEntryXdr, "base64");
+    preimage = xdr.HashIdPreimage.fromXdr(authEntryXdr, "base64");
   } catch {
     return { ok: false, reason: "This isn't a readable authorization entry." };
   }
-  if (preimage.switch() !== xdr.EnvelopeType.envelopeTypeSorobanAuthorization()) {
+  // Only the classic preimage, as before stellar-sdk 17. CAP-71's
+  // address-bound preimage (`envelopeTypeSorobanAuthorizationWithAddress`) is
+  // refused until accepting it is reviewed on its own.
+  if (preimage.type !== "envelopeTypeSorobanAuthorization") {
     return { ok: false, reason: "This isn't a Soroban authorization entry, so Nido won't sign it." };
   }
-  const auth = preimage.sorobanAuthorization();
+  const auth = preimage.sorobanAuthorization;
   const expected = sha256(new TextEncoder().encode(networkPassphrase));
-  if (!bytesEqual(new Uint8Array(auth.networkId()), expected)) {
+  if (!bytesEqual(auth.networkId.toBytes(), expected)) {
     return {
       ok: false,
       reason: "This authorization is for a different Stellar network than this wallet, so Nido won't sign it.",
     };
   }
-  const tree = describeAuthTree(auth.invocation(), account, nameRegistry);
+  const tree = describeAuthTree(auth.invocation, account, nameRegistry);
   const problem = authTreeProblem(tree, account);
   if (problem) return { ok: false, reason: problem };
-  return { ok: true, review: { expirationLedger: auth.signatureExpirationLedger(), tree } };
+  return { ok: true, review: { expirationLedger: auth.signatureExpirationLedger, tree } };
 }
 
 /** Why an authorization entry's expiry is refused at `latestLedger`. */
@@ -211,11 +215,10 @@ export function accountAuthEntry(
   account: string,
 ): xdr.SorobanAuthorizationEntry {
   const entry = entries[0];
-  if (
-    !entry ||
-    entry.credentials().switch() !== xdr.SorobanCredentialsType.sorobanCredentialsAddress() ||
-    Address.fromScAddress(entry.credentials().address().address()).toString() !== account
-  ) {
+  // `address` or `addressV2` credentials: simulation records CAP-71's v2 on
+  // networks that default to it, and the signer handles both.
+  const address = entry ? credentialAddress(entry) : null;
+  if (!address || Address.fromScAddress(address).toString() !== account) {
     throw new Error("This transaction doesn't ask this account to authorize anything Nido can sign.");
   }
   return entry;

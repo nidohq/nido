@@ -64,14 +64,14 @@ export interface SetupChain {
 }
 
 function invocation(txXdr: string) {
-  const tx = TransactionBuilder.fromXDR(txXdr, Networks.PUBLIC) as unknown as {
-    operations: { func: xdr.HostFunction }[];
-  };
-  const call = tx.operations[0]!.func.invokeContract();
+  const tx = TransactionBuilder.fromXDR(txXdr, Networks.PUBLIC);
+  const op = tx.operations[0];
+  if (!op || op.type !== 'invokeHostFunction') throw new Error('setupFlowMock: expected a contract invocation');
+  const call = xdr.expectUnionVariant(op.func, 'hostFunctionTypeInvokeContract').invokeContract;
   return {
-    contract: Address.fromScAddress(call.contractAddress()).toString(),
-    fn: call.functionName().toString(),
-    args: call.args(),
+    contract: Address.fromScAddress(call.contractAddress).toString(),
+    fn: call.functionName.toString(),
+    args: call.args,
   };
 }
 
@@ -88,7 +88,7 @@ function classicAccountEntry(g: string) {
       homeDomain: '',
       thresholds: Buffer.from([1, 0, 0, 0]),
       signers: [],
-      ext: new xdr.AccountEntryExt(0),
+      ext: xdr.AccountEntryExt.v0(),
     }),
   ).toXDR('base64');
 }
@@ -164,12 +164,12 @@ export async function mockSetupChain(context: BrowserContext, opts: SetupChainOp
       }
       const entries = (body.params.keys as string[]).flatMap((key) => {
         const k = xdr.LedgerKey.fromXDR(key, 'base64');
-        if (k.switch() === xdr.LedgerEntryType.account()) {
-          const g = Address.account(k.account().accountId().ed25519()).toString();
+        if (k.type === 'account') {
+          const g = Address.account(k.account.accountId.ed25519.toBytes()).toString();
           return g === SIM_SOURCE ? [{ key, xdr: classicAccountEntry(g), lastModifiedLedgerSeq: 1 }] : [];
         }
-        if (k.switch() === xdr.LedgerEntryType.contractData()) {
-          const contract = Address.fromScAddress(k.contractData().contract()).toString();
+        if (k.type === 'contractData') {
+          const contract = Address.fromScAddress(k.contractData.contract).toString();
           if (deployed.has(contract)) return [{ key, xdr: reads.created.instance, lastModifiedLedgerSeq: 1 }];
         }
         return [];
@@ -183,7 +183,7 @@ export async function mockSetupChain(context: BrowserContext, opts: SetupChainOp
     if (call.contract === deployment.factory && call.fn === 'get_c_address') {
       retval = Address.fromString(ACCOUNT).toScVal();
     } else if (call.contract === deployment.factory && call.fn === 'create_account') {
-      adminKeys.set(ACCOUNT, Buffer.from(call.args[1]!.bytes()));
+      adminKeys.set(ACCOUNT, Buffer.from(xdr.expectUnionVariant(call.args[1]!, 'scvBytes').bytes.toBytes()));
       retval = xdr.ScVal.scvVoid();
     } else if (call.fn === 'configuration' && deployed.has(call.contract)) {
       const key = adminKeys.get(call.contract);

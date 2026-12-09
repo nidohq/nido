@@ -10,12 +10,12 @@ deployment is in this file's git history (`git log -p -- DEPLOYED.md`).
 
 Perch deploys its stack; Nido deploys none of it. The record is Perch's
 manifest,
-[`deployments/testnet.json`](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/deployments/testnet.json)
+[`deployments/testnet.json`](https://github.com/stellar-registry/perch/blob/8672ecc58e8bc170f25aa0c2d4687107e0572f2a/deployments/testnet.json)
 (`vendor/perch/deployments/testnet.json`), at the Perch commit Nido pins: for
 every contract its version, wasm sha256, and content address under the
 manifest's registry, plus the Perch commit and toolchain that built them and
 the ledger they were deployed at. Perch's
-[`scripts/verify-deployment.sh`](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/scripts/verify-deployment.sh)
+[`scripts/verify-deployment.sh`](https://github.com/stellar-registry/perch/blob/8672ecc58e8bc170f25aa0c2d4687107e0572f2a/scripts/verify-deployment.sh)
 (`vendor/perch/scripts/verify-deployment.sh`) checks the manifest against the
 chain by hash and address.
 
@@ -27,18 +27,18 @@ field, taking Nido's factory address from this record (SECURITY_INVARIANTS W6). 
 | Manifest field (`PerchDeployment`) | Contract | Address or value |
 | --- | --- | --- |
 | `network` | | `Test SDF Network ; September 2015` |
-| `factory` | `nido-factory` (Nido's, [below](#nidos-factory)) | `CDDIW3F63PB6ZKMJN7CCGJSCYXTAVAVEEYNS36K2YFEJH7GQ3ADVZSVS` |
-| `webauthnVerifier` | `perch-webauthn-verifier` | `CDEV5YPS5IITPLQPYTKJGWBNZ2YZ7FQZIJNSHUMJRBE4QWYK2IVK4EJT` |
+| `factory` | `nido-factory` (Nido's, [below](#nidos-factory)) | `CCBKEFAW7MB7G7IRKZD4MM3HTRLXLFJO547VP76RCFCYX6BYJCSYJ3SZ` |
+| `webauthnVerifier` | `perch-webauthn-verifier` | `CB5OHHMFCANLWLHXROFNUA2EBOBR6VCBIIT7YNQD6DM4TFVGBGEFFHTS` |
 | `statelessRegistry` | Perch's registry instance | `CDZGU4AIND6QRCGAN72I7DCS2EKRZ76JSKYY7KKJR4CG5IR2AMFIBZTM` |
-| `docCompiler` | `perch-doc-compiler` | `CAYCPM5O6SGGAZOCCAUJ27CZZ7SMHU4VYSA25ZHDMGKILP4Z5RGF467E` |
-| `interpreter` | `perch-interpreter` | `CBOGVUQWY5G7BP7OWEJX3Z5PSZLYJXHM54A7OEMXQQ7ZO4GHHM4WCEAP` |
-| `spendingLimit` | `perch-spending-limit` | `CAG3IDO3FXE2HQVQHRGRBKWGL2IPAA2V6B3UMHES4ZUNS7OEV646HYV5` |
-| `recoveryController` | `perch-recovery` | `CBOFO5KWQKCZ7LBS4LDIYXA6LGZSUSA6JKOHHBBL64KQNZLPGDJ252FT` |
-| `zkPool` | `perch-zk-pool` | `CASXCXSBIG6ECB3LO4LCEW6SZIFHZDTJ3PFOZJK5JI56VKXLSZY6J67P` |
-| `zkAdapter` | `perch-zk-adapter` | `CDWVAUSTU2DHBBWANQKGSHCXFK5C46WMUEMWRBOV2LBVXQGK4PGIFBQS` |
+| `docCompiler` | `perch-doc-compiler` | `CB66WZHQ5XH6BERTN45BYRGTM2GXOQ2ZZMFTJ7IYB4E4K2PLMOAEEXE4` |
+| `interpreter` | `perch-interpreter` | `CC6HX5JUB326BHVXKUQYHBCLIOUD6XL7DMVWTL5GVP6QCYLH3JZ42GYC` |
+| `spendingLimit` | `perch-spending-limit` | `CBFXAZBNU47SW7TFPVUNBIBTYMKLO5VEGWJTKAMDRHAB2XE3FO4OAW4N` |
+| `recoveryController` | `perch-recovery` | `CAPP4XYVRWUNXTE44MICR5NV33MJE32JHQM732V3QGS3Z3VZ6MCDLMWB` |
+| `zkPool` | `perch-zk-pool` | `CCJJXQNCLJCSOZ3NLN3XEXM7W2GOW4KNDVUBSRU64NRQX67LXNF5OVWC` |
+| `zkAdapter` | `perch-zk-adapter` | `CB4YSTHEO4BVLH4F3XOZM5RFSFQREMM56V2L7A6SK5CGB6SLQCN7PKOB` |
 | `circuitId` | | `9e39c41f4f35aad43e64b255dfe3ba13f10e8c9d36d6f56fce23c2d97c0a0b4a` |
 | `treeDepth` | | `32` |
-| `accountWasmHash` | `perch-account` (installed, not deployed) | `2c976bfd98678f3b6fcf5514420a81ef5e5b9fc1c5b6c60ec6f2dd64448479d5` |
+| `accountWasmHash` | `perch-account` (installed, not deployed) | `b7cbceb23296d8fb4ee06f1aa4fbf05ca2b92479019e498c2f610ecf2581215c` |
 
 The manifest also lists Perch's own factory (`perch-account-factory`), which
 Nido does not use: its addresses commit to the admin signers, but a Nido
@@ -61,24 +61,24 @@ and verifier against the manifest's `perch-account` and
 
 | Field | Value |
 | --- | --- |
-| Address | `CDDIW3F63PB6ZKMJN7CCGJSCYXTAVAVEEYNS36K2YFEJH7GQ3ADVZSVS` (`perch.TESTNET.factory`) |
-| Wasm sha256 | `02482b9ae2feaa25e7ec836be8dd839b0c3bc035d1d5a595585ab6582ea44995` |
-| Deploys | Perch account `2c976bfd98678f3b6fcf5514420a81ef5e5b9fc1c5b6c60ec6f2dd64448479d5` (the manifest's `perch-account`, Perch `c135aca`) |
-| Verifier pin | `CDEV5YPS5IITPLQPYTKJGWBNZ2YZ7FQZIJNSHUMJRBE4QWYK2IVK4EJT` (the manifest's `perch-webauthn-verifier`) |
+| Address | `CCBKEFAW7MB7G7IRKZD4MM3HTRLXLFJO547VP76RCFCYX6BYJCSYJ3SZ` (`perch.TESTNET.factory`) |
+| Wasm sha256 | `fd1f8ed4aea604fba34d33250e5bc866dc0a7825b8d3d39475c6d9ec084e3333` |
+| Deploys | Perch account `b7cbceb23296d8fb4ee06f1aa4fbf05ca2b92479019e498c2f610ecf2581215c` (the manifest's `perch-account`, Perch `8672ecc`) |
+| Verifier pin | `CB5OHHMFCANLWLHXROFNUA2EBOBR6VCBIIT7YNQD6DM4TFVGBGEFFHTS` (perch/verifiers' `perch-webauthn-verifier`) |
 | Interface | `create_account(setup_pk, key, setup_sig)`, which checks the setup key's signature over the passkey and derives the address from the setup key; `get_c_address(setup_pk)`; `upgrade` / `pin_verifier` / `set_manager` / `set_admin`, each immediate and announced. Constructor `(admin, verifier, manager)`. |
 | Change delay | None in the factory: the delay belongs to the admin smart account (RUNBOOKS §3). |
-| Admin | `GAWIDMB5EIWL4DLYSWG2BADMYMSXESPQC4P2FJ4VMHEHSI2ZLDP76B6K`, a single throwaway testnet key |
+| Admin | `GAMPJROHOAW662FINQ4XQOY2ULX5IEGYXCI4SMZYE75EHQBR6PSTJG3M`, the Aha Company's deploy key (testnet only here; mainnet must hand the factory to the admin smart account, MAINNET_READINESS B1) |
 | Manager | None |
-| Deployed | 2026-10-22 by `scripts/deploy-factory.sh` (Nido `951ad2e8`, Perch `6af7622`) |
+| Deployed | 2026-12-07 by `scripts/deploy-factory.sh` (Nido `0bdce420`, Perch `8672ecc`) |
 | Registry name | None |
 
-**Previous factories.** `CAE33LHBXQGBI6QLDHBUOSCLPUD267NRJXANHO65PQ6PU2BMGHOKF6QV` (wasm `218ed001…`, deploys the 603f7d5 account `d99d56fc…`, verifier pin `CDRYDB7O…`, admin `GDR4OGZX…`, deployed 2026-10-21) has the same interface and remains on chain; accounts it minted keep working on the earlier Perch stack. `CBJRCUECFC2FSJBSVOVYHWC73A2SN7LIKSLWJBQUNEOWPE4PXG33M54H` (wasm `c858f314…`, deploys the 845c49a account `d3d4c28a…`, verifier pin `CAL7IEAJ…`, admin `GA2MQ7MB…`, deployed 2026-10-12) remains on chain. It has the old interface, `create_account(salt, key)` with a caller-chosen salt, which the wallet in this tree no longer calls. Accounts it minted keep working; new accounts come from the factory above.
+**Previous factories.** `CDDIW3F63PB6ZKMJN7CCGJSCYXTAVAVEEYNS36K2YFEJH7GQ3ADVZSVS` (wasm `02482b9a…`, deploys the c135aca account `2c976bfd…`, verifier pin `CDEV5YPS…`, admin `GAWIDMB5…`, deployed 2026-10-22) has the same interface and remains on chain; accounts it minted keep working on the earlier Perch stack. `CAE33LHBXQGBI6QLDHBUOSCLPUD267NRJXANHO65PQ6PU2BMGHOKF6QV` (wasm `218ed001…`, deploys the 603f7d5 account `d99d56fc…`, verifier pin `CDRYDB7O…`, admin `GDR4OGZX…`, deployed 2026-10-21) has the same interface and remains on chain; accounts it minted keep working on the earlier Perch stack. `CBJRCUECFC2FSJBSVOVYHWC73A2SN7LIKSLWJBQUNEOWPE4PXG33M54H` (wasm `c858f314…`, deploys the 845c49a account `d3d4c28a…`, verifier pin `CAL7IEAJ…`, admin `GA2MQ7MB…`, deployed 2026-10-12) remains on chain. It has the old interface, `create_account(salt, key)` with a caller-chosen salt, which the wallet in this tree no longer calls. Accounts it minted keep working; new accounts come from the factory above.
 
 ## Nido contracts in use
 
 | Name | Address | Notes |
 |---|---|---|
-| Factory | `CDDIW3F63PB6ZKMJN7CCGJSCYXTAVAVEEYNS36K2YFEJH7GQ3ADVZSVS` | **Setup-key factory (2026-10-22)**, see [Nido's factory](#nidos-factory). `create_account(setup_pk, key, setup_sig)` deploys doc-only Perch accounts by the account wasm hash pinned from the manifest (`2c976bfd…`, reported by `account_wasm_hash`), with Perch's WebAuthn verifier `CDEV5YPS…` pinned at construction and no manager. Admin `GAWIDMB5EIWL4DLYSWG2BADMYMSXESPQC4P2FJ4VMHEHSI2ZLDP76B6K`, a throwaway testnet deploy key, NOT a human-held key (testnet only; mainnet must hand the factory to the admin smart account that enforces the change delay, MAINNET_READINESS B1). Not registry-registered: `perch.TESTNET.factory` in `packages/passkey-sdk/src/perch/deployment.ts` is the source of truth. Previous factories `CAE33LHBXQGBI6QLDHBUOSCLPUD267NRJXANHO65PQ6PU2BMGHOKF6QV` (2026-10-21, 603f7d5 account), `CBJRCUECFC2FSJBSVOVYHWC73A2SN7LIKSLWJBQUNEOWPE4PXG33M54H` (2026-10-12, salt interface, 845c49a account) and `CCJFOM6UGOH7JSAX22C3FAECG5657HKIUYDBTCMUMILKDA6LOA2J2EGG` (pre-redeploy Perch account) remain on chain. |
+| Factory | `CCBKEFAW7MB7G7IRKZD4MM3HTRLXLFJO547VP76RCFCYX6BYJCSYJ3SZ` | **Setup-key factory (2026-12-07)**, see [Nido's factory](#nidos-factory). `create_account(setup_pk, key, setup_sig)` deploys doc-only Perch accounts by the account wasm hash pinned from the manifest (`b7cbceb2…`, reported by `account_wasm_hash`), with perch/verifiers' WebAuthn verifier `CB5OHHMF…` pinned at construction and no manager. Admin `GAMPJROHOAW662FINQ4XQOY2ULX5IEGYXCI4SMZYE75EHQBR6PSTJG3M`, the Aha Company's deploy key (testnet only here; mainnet must hand the factory to the admin smart account that enforces the change delay, MAINNET_READINESS B1). Not registry-registered: `perch.TESTNET.factory` in `packages/passkey-sdk/src/perch/deployment.ts` is the source of truth. Previous factories `CDDIW3F63PB6ZKMJN7CCGJSCYXTAVAVEEYNS36K2YFEJH7GQ3ADVZSVS` (2026-10-22, c135aca account), `CAE33LHBXQGBI6QLDHBUOSCLPUD267NRJXANHO65PQ6PU2BMGHOKF6QV` (2026-10-21, 603f7d5 account), `CBJRCUECFC2FSJBSVOVYHWC73A2SN7LIKSLWJBQUNEOWPE4PXG33M54H` (2026-10-12, salt interface, 845c49a account) and `CCJFOM6UGOH7JSAX22C3FAECG5657HKIUYDBTCMUMILKDA6LOA2J2EGG` (pre-redeploy Perch account) remain on chain. |
 | WebAuthn verifier | `CDEV5YPS5IITPLQPYTKJGWBNZ2YZ7FQZIJNSHUMJRBE4QWYK2IVK4EJT` | Perch's redeployed WebAuthn verifier (`perch-webauthn-verifier` in `vendor/perch/deployments/testnet.json`). Constructorless, no admin. Implements `canonicalize_key` / `batch_canonicalize_key`; the factory pins it and passkey signers name it. Previous verifiers `CDRYDB7O2JFLF7FAIIQUQK4BKQT3N6ACFFGZQ7AHKMX52RIWTHBHJY6K` (Perch 603f7d5), `CAL7IEAJO7S3SJI4EXESMUNPOEYW6QNR3PQTO7AVHD75YGURSZ5CW27Z` (Perch 845c49a), and Nido's former `CACVGSAHYFBXY4LJKWW5B57LAAXHCZVDZOANUTYPLNV6HHQI4Q35EGMY`. |
 | Multisig policy | `CCSDKJYOFCPTCCGQZPF73RJNHFC7TPO532Q36N3M2VBYZFWQOTDB7J7G` | Registered as `unverified/multisig-policy`. Built against soroban-sdk 26 + OZ stellar-contracts main — accepts v0.7 `ContextRule` (with `signer_ids`/`policy_ids`). |
 | Spending-limit policy | `CCJMCPGADKMVKYOIZXMV7UWH62XYDAIT6GJRNJPQSZ2CHPOF4K2AU2QC` | Registered as `unverified/spending-limit-policy`. Built against soroban-sdk 26 + OZ stellar-contracts rev `637c53a` — wraps `policies::spending_limit` (rolling window, meters SAC `transfer`). |

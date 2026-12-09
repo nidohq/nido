@@ -6,8 +6,8 @@
 //!   - signers:      `[]`  (NONE — the sweep is intentionally permissionless)
 //!   - policies:     `[PreauthSweepPolicy { source: G }]`
 //!
-//! `deploy_smart_account` already creates the passkey Default rule at id 0, so
-//! the sweep rule installed second lands at id 1 (see [`SWEEP_RULE_ID`]).
+//! Every payload selects the sweep rule by the id the account assigned it at
+//! install ([`World::rule_id`]), not by an assumed position.
 //!
 //! ## The headline: permissionless authorization on the real path
 //!
@@ -38,10 +38,6 @@ use soroban_sdk::auth::{Context, ContractContext};
 use soroban_sdk::testutils::Address as _;
 use soroban_sdk::{symbol_short, token, vec, Address, Bytes, Env, IntoVal, Map, Symbol, Val};
 use stellar_accounts::smart_account::{do_check_auth, AuthPayload, ContextRuleType};
-
-/// The passkey Default rule is id 0; the sweep rule is installed second, so it
-/// lands at id 1.
-const SWEEP_RULE_ID: u32 = 1;
 
 /// Deploy the preauthorized-sweep policy contract from its wasm and return its
 /// address.
@@ -75,6 +71,7 @@ struct World {
     sac: Address,     // the token this rule is pinned to
     source_g: Address,
     attacker: Address,
+    rule_id: u32, // the sweep rule, as the account numbered it
 }
 
 /// Deploy account + policy and install the sweep rule scoped to
@@ -98,7 +95,7 @@ fn setup() -> World {
     // policies are both empty).
     // DOC-ONLY: staged via the library backdoor (no add_context_rule
     // outside the recovery-completion window).
-    let _ = install_rule_direct(
+    let rule = install_rule_direct(
         &env,
         &account,
         &ContextRuleType::CallContract(sac.clone()),
@@ -114,6 +111,7 @@ fn setup() -> World {
         sac,
         source_g,
         attacker,
+        rule_id: rule.id,
     }
 }
 
@@ -163,10 +161,10 @@ fn sig_payload(env: &Env) -> soroban_sdk::crypto::Hash<32> {
 
 /// Build an **empty** `AuthPayload` — zero signers — selecting the sweep rule.
 /// This is the permissionless payload: no signatures, just the rule id.
-fn empty_auth(env: &Env) -> AuthPayload {
+fn empty_auth(env: &Env, rule_id: u32) -> AuthPayload {
     AuthPayload {
         signers: Map::new(env),
-        context_rule_ids: vec![env, SWEEP_RULE_ID],
+        context_rule_ids: vec![env, rule_id],
     }
 }
 
@@ -176,7 +174,7 @@ fn empty_auth(env: &Env) -> AuthPayload {
 fn run(world: &World, ctx: Context) -> std::thread::Result<()> {
     let env = &world.env;
     let hash = sig_payload(env);
-    let auth = empty_auth(env);
+    let auth = empty_auth(env, world.rule_id);
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         env.as_contract(&world.account, || {
             do_check_auth(env, &hash, &auth, &vec![env, ctx]).unwrap();
@@ -194,7 +192,7 @@ fn run_two(world: &World, a: Context, b: Context) -> std::thread::Result<()> {
     // One rule id per context: both contexts are authorized under the sweep rule.
     let auth = AuthPayload {
         signers: Map::new(env),
-        context_rule_ids: vec![env, SWEEP_RULE_ID, SWEEP_RULE_ID],
+        context_rule_ids: vec![env, world.rule_id, world.rule_id],
     };
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         env.as_contract(&world.account, || {

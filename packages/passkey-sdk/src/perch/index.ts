@@ -6,6 +6,7 @@
  */
 
 export * from './deployment.js';
+export * from './parseDeployment.js';
 export * from './statement.js';
 export * from './doc.js';
 export * from './recovery.js';

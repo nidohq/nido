@@ -25,6 +25,7 @@ import { buildOperation } from "./operationBuilders";
 import { describeOperation } from "../transfer/txSummary";
 import { fetchRegistryAddress } from "../policyChainFetch";
 import { xdr } from "@stellar/stellar-sdk";
+import { invokeContractOf } from "../testXdr";
 
 const C1 = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
 // Valid C-addresses for token and recipient in transfer tests.
@@ -142,10 +143,9 @@ describe("buildOperation", () => {
         const op = await buildOperation({ type: "register", name: "bob" }, C1);
         // Verify it's a proper XDR operation with an invokeHostFunction body.
         expect(op).toBeInstanceOf(xdr.Operation);
-        const body = op.body();
-        expect(body.switch()).toEqual(xdr.OperationType.invokeHostFunction());
-        const ic = body.invokeHostFunctionOp().hostFunction().invokeContract();
-        expect(ic.functionName().toString()).toBe("register");
+        expect(op.body.type).toBe("invokeHostFunction");
+        const ic = invokeContractOf(op);
+        expect(ic.functionName.toString()).toBe("register");
       } finally {
         warnSpy.mockRestore();
       }
