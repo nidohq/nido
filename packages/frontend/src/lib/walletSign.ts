@@ -32,8 +32,10 @@ import {
   loadCredential,
   buildAuthHash,
   computeAuthDigest,
+  injectAuthPayloadXdr,
   injectPasskeySignature,
   injectSignedAuthPayload,
+  webAuthnSigDataBytes,
   identifyAssertionSigner,
   parseAssertionResponse,
   perch,
@@ -49,6 +51,8 @@ import {
 } from './policyChainFetch.js';
 import { signatureExpirationOffset } from './relayerClient';
 import { NO_DEVICE_PASSKEY } from './devicePasskey.js';
+import { mainKeyCosigner, otherDeviceHint } from './pqKey/cosign';
+import { prfEvalExtension, prfResult } from './pqKey/prf';
 import { deriveMessageChallenge } from './messageSigning.js';
 import { RPC_URL, NETWORK_PASSPHRASE, latestLedgerSequence } from './network.js';
 import {
@@ -207,6 +211,9 @@ export async function signTransactionXdr(args: {
     );
   }
   const verifierAddress = resolved.verifier;
+  // A hybrid rule's other signer is this passkey's derived ML-DSA key: one
+  // prompt signs for both (pqKey/cosign.ts), so it needs no other passkey.
+  const cosigner = await mainKeyCosigner(args.account, resolved.signers, cred.publicKey);
 
   // Preflight (issue #87): read the resolved rule BEFORE the WebAuthn ceremony.
   // A policy-less multi-signer rule is N-of-N under OZ semantics — one passkey
@@ -216,7 +223,7 @@ export async function signTransactionXdr(args: {
   // passkey ceremony below) or explain in human terms why signing can't work.
   let ruleInfo: DefaultRuleAuthInfo | null = null;
   try {
-    ruleInfo = await fetchDefaultRuleAuthInfo(args.account, resolved.ruleId);
+    if (!cosigner) ruleInfo = await fetchDefaultRuleAuthInfo(args.account, resolved.ruleId);
   } catch {
     // Rule unreadable — fall back to the single-signature ceremony rather
     // than blocking signing on a transient read failure.
@@ -269,7 +276,26 @@ export async function signTransactionXdr(args: {
   // Reassigned with the signed copy: stellar-sdk 17 transactions are immutable.
   let assembledTx = rpc.assembleTransaction(simTx, successSim).build();
 
-  if (requiredSignatures <= 1) {
+  if (cosigner) {
+    // Hybrid rule: the passkey and its derived ML-DSA key, from one prompt.
+    const { signature: parsedSig, prfOutput } = await runIdentifiedAssertionCeremony(
+      challengeBytes,
+      cred.credentialId,
+      { prfSalt: cosigner.derivation.prfSalt, hints: otherDeviceHint(args.account) },
+    );
+    assembledTx = injectAuthPayloadXdr(
+      assembledTx,
+      perch.buildAuthPayload({ account: args.account, revision: resolved.revision, ruleIds: contextRuleIds }, [
+        {
+          signer: { kind: 'external', verifier: verifierAddress, key: hex2buf(cred.publicKey) },
+          signature: webAuthnSigDataBytes(parsedSig),
+        },
+        cosigner.sign(args.account, prfOutput, new Uint8Array(challengeBytes)),
+      ]),
+      lastLedger,
+      expirationOffset,
+    );
+  } else if (requiredSignatures <= 1) {
     // Single-passkey ceremony (the overwhelmingly common case).
     const parsedSig = await runAssertionCeremony(challengeBytes, cred.credentialId);
     assembledTx = injectPasskeySignature(
@@ -331,11 +357,14 @@ async function runAssertionCeremony(
 }
 
 /** {@link runAssertionCeremony}, also returning the id of the credential the
- *  authenticator used (in a discoverable ceremony, the one the user picked). */
+ *  authenticator used (in a discoverable ceremony, the one the user picked),
+ *  and with `opts.prfSalt` the PRF output the same prompt gave (`null` for
+ *  none). `opts.hints` lets the browser offer a phone over QR first. */
 export async function runIdentifiedAssertionCeremony(
   challenge: Uint8Array,
   credentialId?: Uint8Array,
-): Promise<{ credentialId: Uint8Array; signature: PasskeySignature }> {
+  opts: { prfSalt?: Uint8Array; hints?: string[] } = {},
+): Promise<{ credentialId: Uint8Array; signature: PasskeySignature; prfOutput: Uint8Array | null }> {
   const challengeBuf = new ArrayBuffer(challenge.byteLength);
   new Uint8Array(challengeBuf).set(challenge);
   let assertion: PublicKeyCredential | null;
@@ -353,7 +382,9 @@ export async function runIdentifiedAssertionCeremony(
           : {}),
         userVerification: 'required',
         timeout: 60000,
-      },
+        ...(opts.prfSalt ? { extensions: prfEvalExtension(opts.prfSalt) } : {}),
+        ...(opts.hints ? { hints: opts.hints } : {}),
+      } as PublicKeyCredentialRequestOptions,
     })) as PublicKeyCredential | null;
   } catch (e) {
     if (e instanceof DOMException && e.name === 'NotAllowedError') {
@@ -370,6 +401,7 @@ export async function runIdentifiedAssertionCeremony(
       clientDataJSON: response.clientDataJSON,
       signature: response.signature,
     }),
+    prfOutput: opts.prfSalt ? prfResult(assertion.getClientExtensionResults()).first : null,
   };
 }
 
@@ -536,6 +568,12 @@ export async function signMessageRaw(args: { account: string; message: string })
   return passkeyAssertEnvelope(args.account, digest);
 }
 
+/** Why `signAuthEntry` can't sign for a hybrid account. */
+export const HYBRID_AUTH_ENTRY =
+  'This Nido approves with two signatures, its passkey and its post-quantum key, and an ' +
+  "auth-entry signature can only carry the passkey's. Ask the app to send the whole " +
+  'transaction (signTransaction) instead.';
+
 /**
  * Sign a Soroban auth-entry preimage with the primary passkey, after the
  * checks in `reviewAuthEntry` and `authEntryExpiryProblem`. `authEntryXdr`
@@ -555,6 +593,11 @@ export async function signAuthEntryXdr(args: { account: string; authEntryXdr: st
   const resolved = await resolveSignerRule(args.account, cred.publicKey);
   if (!resolved) {
     throw new Error('This passkey is not registered on any authorization rule of the account.');
+  }
+  // The envelope carries the passkey's assertion only; a hybrid rule also
+  // needs the derived ML-DSA key's signature, which it has no place for.
+  if (await mainKeyCosigner(args.account, resolved.signers, cred.publicKey)) {
+    throw new Error(HYBRID_AUTH_ENTRY);
   }
   // The same checks the review ran, enforced here: a Soroban authorization
   // for this network, with a tree a dApp may ask for, expiring soon.
