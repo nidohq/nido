@@ -31,6 +31,12 @@ Plans to move pins to published packages are in
 
 `Cargo.lock` is committed. `cargo audit` runs in CI as an advisory job.
 
+## Wallet cryptography (npm)
+
+| Dependency | Pin | Notes |
+| --- | --- | --- |
+| `@noble/post-quantum` | `0.6.1` (exact, `packages/frontend/package.json`; integrity in the root `package-lock.json`) | ML-DSA-65 key generation and signing for the post-quantum key the wallet derives from the passkey. Imported only by `packages/frontend/src/lib/pqKey/key.ts`. |
+
 ## Proving toolchain
 
 | Tool | Pin | Enforced by |
