@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use crate::address::Key;
-use crate::document::{Book, Record, StoredChallenge, MAX_COUNTER, MAX_IMPORT_COUNTER};
+use crate::document::{Book, Record, StoredChallenge, MAX_COUNTER};
 use crate::ledger::{self, Deployment, CHALLENGE_LEDGERS};
 use crate::merge;
 use crate::ports::{Stamper, Store, Verifier};
@@ -367,7 +367,7 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
     }
 
     pub fn import(&mut self, bytes: &[u8]) -> Result<Vec<Entry>, RegistryError> {
-        let incoming = Book::decode(bytes, MAX_IMPORT_COUNTER)?;
+        let incoming = Book::decode_export(bytes)?;
         self.transact(|book, _, _| Ok(Txn::Commit(merge::merge(book, &incoming))))
     }
 

@@ -41,7 +41,8 @@ record it writes keeps the stamp it arrived with.
 The stored and exported bytes are versioned documents. The stored document
 is the export plus the setup public keys, the outstanding challenges and the
 highest stamp counter seen.
-`export` omits those, and `import` reads only records. A document whose
+`export` omits those, and `import` refuses a document that carries any of
+them with `malformed`, reading only records. A document whose
 version the core does not know is refused with `unsupported-version`, and
 bytes that are not a document with `malformed`; neither is ever guessed at
 or overwritten.

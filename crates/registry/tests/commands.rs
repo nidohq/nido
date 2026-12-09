@@ -665,6 +665,41 @@ mod format {
     }
 
     #[test]
+    fn import_refuses_the_fields_only_the_stored_document_carries() {
+        let record = format!(
+            r#"{{"network":"testnet","address":"{}","state":"known","changed":{{"device":"b","counter":3}},"removed":false}}"#,
+            address(1)
+        );
+        let pending = format!(
+            r#"{{"network":"testnet","address":"{}","state":"pending","changed":{{"device":"b","counter":3}},"removed":false,"setupPublicKey":"{}"}}"#,
+            address(2),
+            "09".repeat(32)
+        );
+        for doc in [
+            format!(r#"{{"version":1,"records":[{record}],"clock":3}}"#),
+            format!(r#"{{"version":1,"records":[{record}],"challenges":[]}}"#),
+            format!(r#"{{"version":1,"records":[{pending}]}}"#),
+        ] {
+            let mut reg = registry("a");
+            assert!(
+                matches!(reg.import(doc.as_bytes()), Err(RegistryError::Malformed(_))),
+                "{doc}"
+            );
+            assert!(reg.store().bytes.is_none());
+        }
+        // A stored document is not an export.
+        let mut stored = registry("b");
+        stored.reserve(&testnet(3), &PK).unwrap();
+        let bytes = stored.store().bytes.clone().unwrap();
+        assert!(matches!(
+            registry("a").import(&bytes),
+            Err(RegistryError::Malformed(_))
+        ));
+        // An export is.
+        assert!(registry("a").import(&stored.export().unwrap()).is_ok());
+    }
+
+    #[test]
     fn import_refuses_a_document_with_one_bad_record() {
         let mut reg = registry("a");
         let doc = format!(
