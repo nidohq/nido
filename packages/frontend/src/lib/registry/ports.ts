@@ -18,9 +18,11 @@ export const registryKeys = (network: string) => ({
 
 /**
  * `store`: the registry document under `key`, as UTF-8 JSON text. `swap`
- * writes only if the stored text is still what the core loaded, so two tabs
- * never overwrite each other's change: the second one's core loads again and
- * reruns its command.
+ * writes only if the stored text is still what the core loaded; when it is
+ * not, the core loads again and reruns its command. Reading and then writing
+ * localStorage is not atomic across tabs, so on its own this narrows a race
+ * rather than closing it: the apex runs every command under a Web Lock
+ * (`underLock` in core.ts), which does.
  */
 export function localStore(storage: KeyValue, key: string) {
   return {

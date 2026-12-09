@@ -48,7 +48,7 @@ export interface AccountMigrationDeps {
   network: Network;
   store: MigrationStore;
   /** The registry's `migrate` command. */
-  migrate(legacy: LegacyEntry[], held: AccountKey[]): Entry[];
+  migrate(legacy: LegacyEntry[], held: AccountKey[]): Entry[] | Promise<Entry[]>;
   /** This build's setups that have not finished, after the 30-minute purge:
    *  `setupKey` is the setup secret while it is still kept. */
   unfinished(): { contractId: string; setupKey?: string }[];
@@ -142,7 +142,7 @@ export async function migrateAccountList(deps: AccountMigrationDeps): Promise<Ac
       return [{ tag: "unfinished", val: key(p.contractId) }];
     }
   });
-  deps.migrate(
+  await deps.migrate(
     [...[...kept, ...dropped].map((c): LegacyEntry => ({ tag: "account", val: key(c) })), ...setups],
     kept.map(key),
   );

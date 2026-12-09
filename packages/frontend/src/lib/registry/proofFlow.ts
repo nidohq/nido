@@ -15,6 +15,12 @@ import { registryError, type RegistryCommands, type RegistryVerifier } from "./c
 import { bytesToHex, hexToBytes, PROVE_SIGN_PATH, proveSignQuery } from "./ownershipProof";
 import type { ProofVerifier } from "./proofVerifier";
 
+/** A command as the core's bindings give it, or under the apex's Web Lock
+ *  (core.ts `underLock`), which answers the same value as a promise. */
+type Command<K extends keyof RegistryCommands> = RegistryCommands[K] extends (...a: infer A) => infer R
+  ? (...a: A) => R | Promise<R>
+  : never;
+
 /** Where the apex returns once a proof is accepted: one of its own pages, by
  *  path, or the account's own wallet page, carrying the account origin's
  *  sign-in list nonce (nidoSharedStorage.ts `takeSignInListReturn`). */
@@ -55,7 +61,7 @@ function apexPath(path: string): string {
 
 export interface ProofStartDeps {
   network: Network;
-  commands: Pick<RegistryCommands, "issueChallenge">;
+  commands: { issueChallenge: Command<"issueChallenge"> };
   store: Pick<Storage, "getItem" | "setItem">;
   /** The apex page's location, for the account page's URL. */
   location: Pick<Location, "protocol" | "host">;
@@ -67,7 +73,7 @@ export interface ProofStartDeps {
 export async function startProof(deps: ProofStartDeps, account: string, back: ProofBack): Promise<string> {
   const entropy = deps.entropy ?? ((n: number) => crypto.getRandomValues(new Uint8Array(n)));
   const key: AccountKey = { network: deps.network, address: account };
-  const challenge = deps.commands.issueChallenge(key, entropy(32), await deps.latestLedger());
+  const challenge = await deps.commands.issueChallenge(key, entropy(32), await deps.latestLedger());
   const nonce = bytesToHex(challenge.nonce);
   const backs = readBacks(deps.store, deps.network).filter((b) => b.nonce !== nonce);
   backs.push({ nonce, account, back: back.kind === "apex" ? { kind: "apex", path: apexPath(back.path) } : back });
@@ -100,7 +106,7 @@ export type ProofOutcome =
   | { kind: "unchecked"; reason: string };
 
 export interface ProofFinishDeps {
-  commands: Pick<RegistryCommands, "prove">;
+  commands: { prove: Command<"prove"> };
   /** The port the core asks, armed with `verifier` while the proof is checked. */
   port: RegistryVerifier;
   verifier: Pick<ProofVerifier, "prepare" | "check">;
@@ -120,7 +126,7 @@ export async function finishProof(deps: ProofFinishDeps, nonceHex: string, entry
     const keys = new Map<string, Uint8Array>();
     let snapshot: LedgerSnapshot = { protocolVersion: 0, sequence: 0, closeTime: 0n, entries: [], absentKeys: [] };
     for (let round = 0; round <= MAX_READS; round++) {
-      const outcome = deps.commands.prove(nonce, { entryXdr }, snapshot);
+      const outcome = await deps.commands.prove(nonce, { entryXdr }, snapshot);
       if (outcome.tag === "done") return { kind: "owned", entry: outcome.val };
       if (round === MAX_READS) break;
       for (const k of outcome.val) keys.set(bytesToHex(k), k);

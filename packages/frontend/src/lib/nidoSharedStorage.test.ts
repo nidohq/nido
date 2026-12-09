@@ -22,6 +22,7 @@ import {
   migrateOriginList,
 } from "./nidoSharedStorage.js";
 import { reconcileApexList } from "./registry/apexList";
+import { underLock } from "./registry/core";
 import { testRegistry } from "../test/registryCore";
 
 const A = StrKey.encodeContract(Buffer.alloc(32, 1));
@@ -677,7 +678,7 @@ describe("the apex's answer is the list (registry projection)", () => {
 
     await reconcileApexList({
       network: "testnet",
-      commands,
+      commands: underLock(commands, "nido:testnet:registry", null),
       store: apex,
       unfinished: () => [],
       readLedger: async () => {
