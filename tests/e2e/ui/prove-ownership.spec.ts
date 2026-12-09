@@ -93,13 +93,16 @@ async function approveProof(page: Page) {
 /** Counts passkey prompts (WebAuthn `get` calls) on every page of `context`. */
 async function countPasskeyPrompts(context: BrowserContext) {
   await context.addInitScript(() => {
-    const proto = navigator.credentials && Object.getPrototypeOf(navigator.credentials);
-    const get = proto?.get;
-    if (!get) return;
-    proto.get = function (this: CredentialsContainer, ...args: unknown[]) {
+    // Wrap the container's own `get`: the test authenticator patches the
+    // prototype where the engine has one, and defines its own container
+    // (with `get` on it) where it has none (Linux WebKit).
+    const container = navigator.credentials as (CredentialsContainer & { get: (...a: unknown[]) => unknown }) | undefined;
+    if (!container?.get) return;
+    const get = container.get.bind(container);
+    container.get = function (...args: unknown[]) {
       sessionStorage.setItem('__prompts', String(Number(sessionStorage.getItem('__prompts') ?? '0') + 1));
-      return get.apply(this, args as never);
-    };
+      return get(...args);
+    } as never;
   });
 }
 
