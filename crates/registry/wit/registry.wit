@@ -8,7 +8,9 @@
 package nido:registry@0.2.0;
 
 interface types {
-  enum network { mainnet, testnet }
+  /// `local` is a standalone network, such as a quickstart node in
+  /// end-to-end tests (passphrase "Standalone Network ; February 2017").
+  enum network { mainnet, testnet, local }
 
   /// The address stays text at the boundary. A command that takes a key
   /// parses it first. `migrate` skips a bad address; `import` answers

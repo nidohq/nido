@@ -15,7 +15,11 @@ as a label elsewhere.
 
 A record holds:
 
-- `key`: the network and the address, parsed and checksum verified.
+- `key`: the network and the address, parsed and checksum verified. The
+  network is `mainnet`, `testnet` or `local`, a standalone network such as a
+  quickstart node in end-to-end tests; its passphrase, which every proof's
+  payload hashes, is the network's own (`local`: "Standalone Network ;
+  February 2017").
 - `state`: one of the states below.
 - `changed`: the stamp of the change that last wrote the record.
 - `removed`: whether the record is a removal marker.
