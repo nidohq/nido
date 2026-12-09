@@ -19,7 +19,7 @@ type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 type ErrorInfo = { name: string; message: string };
 
 /** Shown on the page and in the copy, so a run can tell which build it saw. */
-const PROBE_VERSION = "2";
+const PROBE_VERSION = "3";
 
 interface ReadResult {
   at: string;
@@ -112,7 +112,32 @@ function stamp(d = new Date()): string {
 // it was, never thrown on. A value that could be the PRF output itself is
 // only ever shown as its length and fingerprint.
 
-const tagOf = (v: unknown): string => Object.prototype.toString.call(v);
+/** Object.prototype.toString, or why it could not run: an object from a
+ *  compartment the page may not see into can throw even on this. */
+const tagOf = (v: unknown): string => {
+  try {
+    return Object.prototype.toString.call(v);
+  } catch (e) {
+    return `unreadable (${errorInfo(e).name}: ${errorInfo(e).message})`;
+  }
+};
+
+/** byteLength of a genuine ArrayBuffer or SharedArrayBuffer, read through the
+ *  built-in getter so a Proxy or a wrapper that merely reports the tag (which
+ *  `new Uint8Array(x)` would quietly read as 0 bytes) is refused. Works on a
+ *  genuine buffer from any realm. */
+function genuineBufferLength(v: unknown): number | null {
+  for (const C of [ArrayBuffer, typeof SharedArrayBuffer === "function" ? SharedArrayBuffer : null]) {
+    if (!C) continue;
+    const get = Object.getOwnPropertyDescriptor(C.prototype, "byteLength")?.get;
+    try {
+      if (get) return get.call(v) as number;
+    } catch {
+      // not this kind of buffer
+    }
+  }
+  return null;
+}
 const isByte = (x: unknown): boolean => typeof x === "number" && Number.isInteger(x) && x >= 0 && x <= 255;
 const isIndexKeyed = (keys: string[]): boolean => keys.length > 0 && keys.every((k, i) => k === String(i));
 
@@ -126,14 +151,17 @@ function shapeOf(v: unknown, depth = 0): Json {
   if (typeof v === "string") return `string (${v.length} chars)`;
   if (typeof v !== "object") return typeof v;
   const out: Record<string, Json> = { tag: tagOf(v) };
+  if (/^\[object (Shared)?ArrayBuffer\]$/.test(out.tag as string) && genuineBufferLength(v) === null) {
+    out.genuineBuffer = false;
+  }
   try {
     out.ctor = (v as { constructor?: { name?: string } }).constructor?.name ?? "none";
   } catch (e) {
     out.ctor = `unreadable (${errorInfo(e).name})`;
   }
   try {
-    if (/^\[object (Shared)?ArrayBuffer\]$/.test(out.tag as string)) {
-      out.byteLength = (v as ArrayBuffer).byteLength;
+    if (genuineBufferLength(v) !== null) {
+      out.byteLength = genuineBufferLength(v);
     } else if (ArrayBuffer.isView(v)) {
       out.byteLength = v.byteLength;
     } else if (Array.isArray(v)) {
@@ -174,8 +202,16 @@ function decodeBase64(s: string): Uint8Array<ArrayBuffer> {
 function asBytes(v: unknown): { form: string; bytes: Uint8Array<ArrayBuffer> } | null {
   if (v === null || v === undefined) return null;
   const tag = tagOf(v);
+  const len = genuineBufferLength(v);
+  if (len !== null) {
+    const bytes = new Uint8Array(v as ArrayBuffer).slice();
+    if (bytes.length !== len) throw new Error(`buffer copy gave ${bytes.length} of ${len} bytes`);
+    return { form: tag.slice(8, -1), bytes };
+  }
   if (tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]") {
-    return { form: tag.slice(8, -1), bytes: new Uint8Array(v as ArrayBuffer).slice() };
+    // Reports a buffer's tag but no built-in accepts it: a Proxy, or an object
+    // from a compartment the page cannot unwrap. Recorded by shape, never read.
+    return null;
   }
   if (ArrayBuffer.isView(v)) {
     const view = new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice();
