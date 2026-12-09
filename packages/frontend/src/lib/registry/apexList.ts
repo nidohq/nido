@@ -20,13 +20,13 @@
 
 import { nidoKey } from "@nidohq/passkey-sdk/storage";
 import type { AccountKey, Entry, LedgerSnapshot } from "@nidohq/registry/types";
-import type { RegistryCommands } from "./core";
+import type { LockedCommands } from "./core";
 
 type Network = "testnet" | "mainnet" | "local";
 
 export interface ApexListDeps {
   network: Network;
-  commands: RegistryCommands;
+  commands: LockedCommands;
   store: Pick<Storage, "getItem" | "setItem">;
   /** This build's setups that have not finished, after the 30-minute purge. */
   unfinished(): { contractId: string; setupKey?: string }[];
@@ -59,12 +59,14 @@ function readList(store: Pick<Storage, "getItem">, key: string): string[] {
  * it answers `needs-state`, again with those entries read.
  */
 export async function withLedger(
-  command: (snapshot: LedgerSnapshot) => { tag: "done"; val: Entry } | { tag: "needs-state"; val: Uint8Array[] },
+  command: (
+    snapshot: LedgerSnapshot,
+  ) => Promise<{ tag: "done"; val: Entry } | { tag: "needs-state"; val: Uint8Array[] }>,
   readLedger: (keys: Uint8Array[]) => Promise<LedgerSnapshot>,
 ): Promise<Entry | null> {
   const empty: LedgerSnapshot = { protocolVersion: 0, sequence: 0, closeTime: 0n, entries: [], absentKeys: [] };
-  let outcome = command(empty);
-  if (outcome.tag === "needs-state") outcome = command(await readLedger(outcome.val));
+  let outcome = await command(empty);
+  if (outcome.tag === "needs-state") outcome = await command(await readLedger(outcome.val));
   return outcome.tag === "done" ? outcome.val : null;
 }
 
@@ -78,7 +80,7 @@ export async function reconcileApexList(deps: ApexListDeps): Promise<ApexListRes
   // Inbox: a setup this apex reserved, reported finished by its own origin.
   const reported = new Set(readList(store, nidoKey("accounts")));
   const finished: string[] = [];
-  for (const entry of live()) {
+  for (const entry of await live()) {
     const { address } = entry.key;
     if (!reported.has(address) || (entry.state !== "pending" && entry.state !== "unfinished")) continue;
     try {
@@ -91,33 +93,33 @@ export async function reconcileApexList(deps: ApexListDeps): Promise<ApexListRes
 
   // Expiry: a pending setup whose secret the host no longer holds.
   const held = secrets();
-  for (const entry of live()) {
-    if (entry.state === "pending" && !held.get(entry.key.address)) commands.expire(entry.key);
+  for (const entry of await live()) {
+    if (entry.state === "pending" && !held.get(entry.key.address)) await commands.expire(entry.key);
   }
 
   // A setup whose secret expired and whose address holds no account can
   // never finish: it is removed rather than offered as "Finish setup".
-  const unfinishable = live().filter((e) => e.state === "unfinished");
+  const unfinishable = (await live()).filter((e) => e.state === "unfinished");
   if (unfinishable.length > 0) {
     try {
       const snapshot = await deps.readLedger(unfinishable.map((e) => deps.instanceKey(e.key.address)));
       const absent = new Set(snapshot.absentKeys.map((k) => Array.from(k).join(",")));
       for (const entry of unfinishable) {
-        if (absent.has(Array.from(deps.instanceKey(entry.key.address)).join(","))) commands.remove(entry.key);
+        if (absent.has(Array.from(deps.instanceKey(entry.key.address)).join(","))) await commands.remove(entry.key);
       }
     } catch {
       /* the chain could not be read: decide on a later pass */
     }
   }
 
-  const entries = live();
-  if (deps.migrated) writeProjection(store, commands, secrets());
+  const entries = await live();
+  if (deps.migrated) await writeProjection(store, commands, secrets());
   return { entries, finished };
 }
 
 /** Every address the registry holds a record for, live or removed. */
-function recordedAddresses(commands: Pick<RegistryCommands, "export">): Set<string> {
-  const doc = JSON.parse(new TextDecoder().decode(commands.export())) as { records: { address: string }[] };
+async function recordedAddresses(commands: Pick<LockedCommands, "export">): Promise<Set<string>> {
+  const doc = JSON.parse(new TextDecoder().decode(await commands.export())) as { records: { address: string }[] };
   return new Set(doc.records.map((r) => r.address));
 }
 
@@ -126,13 +128,13 @@ function recordedAddresses(commands: Pick<RegistryCommands, "export">): Set<stri
  * entries: owned-here accounts, and setups with their secrets. A setup in
  * `secrets` that the registry holds no record for keeps its place and secret.
  */
-export function writeProjection(
+export async function writeProjection(
   store: Pick<Storage, "getItem" | "setItem">,
-  commands: Pick<RegistryCommands, "list" | "export">,
+  commands: Pick<LockedCommands, "list" | "export">,
   secrets: Map<string, string | undefined>,
-): void {
-  const entries = commands.list(undefined);
-  const recorded = recordedAddresses(commands);
+): Promise<void> {
+  const entries = await commands.list(undefined);
+  const recorded = await recordedAddresses(commands);
   const accounts = entries.filter((e) => e.state === "owned-here").map((e) => e.key.address);
   const pending: { contractId: string; setupKey?: string }[] = entries
     .filter((e) => e.state === "pending" || e.state === "unfinished")

@@ -58,6 +58,37 @@ export async function instantiateRegistry(
   return root.commands;
 }
 
+/** The core's commands, each answering a promise because it runs under a lock. */
+export type LockedCommands = {
+  [K in keyof RegistryCommands]: RegistryCommands[K] extends (...args: infer A) => infer R
+    ? (...args: A) => Promise<R>
+    : never;
+};
+
+/**
+ * Runs every command under the Web Lock `name`, so commands from two tabs
+ * never interleave: each command's load and swap of the store happen while
+ * this tab holds the lock. A command is synchronous, so the lock is held only
+ * for one command, never across a ledger read. With `locks` null (no Web
+ * Locks API), commands run unlocked and the store's compare-and-swap is the
+ * only guard.
+ */
+export function underLock(
+  commands: RegistryCommands,
+  name: string,
+  locks: Pick<LockManager, "request"> | null = globalThis.navigator?.locks ?? null,
+): LockedCommands {
+  const run = <T>(fn: () => T): Promise<T> =>
+    Promise.resolve().then(() => (locks ? (locks.request(name, () => fn()) as Promise<T>) : fn()));
+  const locked: Record<string, unknown> = {};
+  for (const [name_, command] of Object.entries(commands)) {
+    if (typeof command === "function") {
+      locked[name_] = (...args: unknown[]) => run(() => (command as (...a: unknown[]) => unknown)(...args));
+    }
+  }
+  return locked as LockedCommands;
+}
+
 /** The WIT error a command threw: the bindings throw the error value, or an
  *  Error carrying it as `payload`. */
 export function registryError(e: unknown): { tag: string; val?: unknown } | null {

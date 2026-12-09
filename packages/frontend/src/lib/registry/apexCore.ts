@@ -2,10 +2,13 @@
 // localStorage. Only apex pages call this.
 
 import { NETWORK_NAME } from "../network";
-import { instantiateRegistry, type RegistryCommands } from "./core";
+import { instantiateRegistry, underLock, type LockedCommands } from "./core";
 
-let core: Promise<RegistryCommands> | null = null;
+let core: Promise<LockedCommands> | null = null;
 
-export function apexRegistry(): Promise<RegistryCommands> {
-  return (core ??= instantiateRegistry(NETWORK_NAME, localStorage));
+/** The core, each command under the registry's Web Lock (see `underLock`). */
+export function apexRegistry(): Promise<LockedCommands> {
+  return (core ??= instantiateRegistry(NETWORK_NAME, localStorage).then((commands) =>
+    underLock(commands, `nido:${NETWORK_NAME}:registry`),
+  ));
 }
