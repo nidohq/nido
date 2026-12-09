@@ -24,13 +24,12 @@ const seed = Buffer.from(SEED_HEX, 'hex');
 // packages/frontend/src/lib/registry/ownershipProof.ts builds them.
 const PROOF_SIGNING_DOMAIN = 'Nido ownership proof (v1):\n';
 const sha256 = (b: string | Buffer) => createHash('sha256').update(b).digest();
-function proofPreimage(network: string, account: string, nonce: bigint, expirationLedger: number): Buffer {
+function proofPreimage(network: string, account: string, nonce: bigint, expirationLedger: number): string {
   const target = StrKey.encodeContract(sha256('nido/registry/prove-ownership/v1'));
-  // stellar-sdk 17's toXDR() returns a Uint8Array: Buffer it for base64.
-  return Buffer.from(xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
+  return xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
     new xdr.HashIdPreimageSorobanAuthorization({
       networkId: sha256(network),
-      nonce: xdr.Int64.fromString(nonce.toString()),
+      nonce,
       signatureExpirationLedger: expirationLedger,
       invocation: new xdr.SorobanAuthorizedInvocation({
         function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
@@ -43,7 +42,7 @@ function proofPreimage(network: string, account: string, nonce: bigint, expirati
         subInvocations: [],
       }),
     }),
-  ).toXDR());
+  ).toXDR('base64');
 }
 
 async function syncedPasskey(): Promise<{ credentialIdB64u: string; publicKey: Buffer }> {
@@ -79,12 +78,32 @@ async function openChooser(page: Page) {
   await expect(page.locator('#accounts-checking')).toBeHidden({ timeout: 20_000 });
 }
 
-/** On the account's /sign/prove/ page: approve with the passkey. */
+/** On the account's /sign/prove/ page: it names the Nido and the site that
+ *  asked, and only the click on "Set up this Nido here" starts the passkey. */
 async function approveProof(page: Page) {
   await page.waitForURL(`${accountOrigin(ACCOUNT)}/sign/prove/?**`, { timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Set up this Nido here?' })).toBeVisible();
   await expect(page.locator('#prove-account')).toHaveText(ACCOUNT);
-  await expect(page.locator('#approve')).toBeEnabled();
-  await page.locator('#approve').click();
+  await expect(page.locator('#prove-asker-row')).toHaveText(APEX);
+  const setUp = page.getByRole('button', { name: 'Set up this Nido here' });
+  await expect(setUp).toBeEnabled({ timeout: 20_000 });
+  await setUp.click();
+}
+
+/** Counts passkey prompts (WebAuthn `get` calls) on every page of `context`. */
+async function countPasskeyPrompts(context: BrowserContext) {
+  await context.addInitScript(() => {
+    // Wrap the container's own `get`: the test authenticator patches the
+    // prototype where the engine has one, and defines its own container
+    // (with `get` on it) where it has none (Linux WebKit).
+    const container = navigator.credentials as (CredentialsContainer & { get: (...a: unknown[]) => unknown }) | undefined;
+    if (!container?.get) return;
+    const get = container.get.bind(container);
+    container.get = function (...args: unknown[]) {
+      sessionStorage.setItem('__prompts', String(Number(sessionStorage.getItem('__prompts') ?? '0') + 1));
+      return get(...args);
+    } as never;
+  });
 }
 
 function expectNothingSubmitted(chain: SetupChain & { relayed: () => number }) {
@@ -171,6 +190,35 @@ test.describe('@fast ownership proof from the account page', () => {
   });
 });
 
+test.describe('@fast ownership proof confirmation', () => {
+  test.describe.configure({ timeout: 90_000 });
+
+  test('a link alone raises no passkey prompt, and Cancel returns to the apex with nothing added', async ({
+    context,
+    page,
+  }) => {
+    await countPasskeyPrompts(context);
+    const chain = await mockAccount(context);
+    await noteOnApex(page);
+    await openChooser(page);
+    await page.locator('#known-list').getByRole('button', { name: 'Set up here' }).click();
+
+    await page.waitForURL(`${accountOrigin(ACCOUNT)}/sign/prove/?**`, { timeout: 30_000 });
+    await expect(page.getByRole('button', { name: 'Set up this Nido here' })).toBeEnabled({ timeout: 20_000 });
+    await page.waitForTimeout(1_000);
+    // The counter is in place on this page, and nothing has prompted.
+    expect(await page.evaluate(() => String(navigator.credentials.get).includes('__prompts'))).toBe(true);
+    expect(await page.evaluate(() => sessionStorage.getItem('__prompts'))).toBeNull();
+
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.waitForURL(`https://${APEX}/`, { timeout: 30_000 });
+    await openChooser(page);
+    await expect(page.locator('#accounts-list .account-row')).toHaveCount(0);
+    await expect(page.locator('#known-list .account-row')).toHaveCount(1);
+    expectNothingSubmitted(chain);
+  });
+});
+
 test.describe('@fast ownership proof refusals', () => {
   test.describe.configure({ timeout: 90_000 });
 
@@ -223,7 +271,7 @@ test.describe('@fast ownership proof refusals', () => {
     );
     const sign = (params: Record<string, string>) =>
       `${accountOrigin(ACCOUNT)}/sign/?${new URLSearchParams({ ...params, dapp: DAPP, return: `${DAPP}/cb` })}`;
-    const entry = proofPreimage(Networks.PUBLIC, ACCOUNT, 0xaan, 1_050).toString('base64');
+    const entry = proofPreimage(Networks.PUBLIC, ACCOUNT, 0xaan, 1_050);
 
     for (const url of [
       sign({ kind: 'message', message: `${PROOF_SIGNING_DOMAIN}${'00'.repeat(32)}` }),

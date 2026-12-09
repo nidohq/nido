@@ -11,7 +11,7 @@ import Icon from "../../../components/Icon.astro";
 import PasskeySheet from "../../../components/PasskeySheet.astro";
 ---
 
-<NidoLayout title="Add this Nido" shell="focused">
+<NidoLayout title="Set up this Nido here?" shell="focused">
   <div class="topbar">
     <Logo mark size={20} />
   </div>
@@ -22,21 +22,28 @@ import PasskeySheet from "../../../components/PasskeySheet.astro";
         <span class="chip acc"><Icon name="shieldcheck" size={14} stroke={2} /> This device</span>
       </div>
 
-      <h1 class="disp head">Add this Nido here</h1>
+      <h1 class="disp head">Set up this Nido here?</h1>
       <p class="lead mut">
-        Confirm with this Nido's passkey to add it to the Nido list on this device.
-        Apps you connect to can then offer it.
+        <code class="hl" id="prove-asker">…</code> asked to set this Nido up on this device.
+        If you go ahead, you'll confirm with this Nido's passkey, and apps you connect to can
+        then offer it here.
       </p>
 
       <div class="card identity">
-        <div class="id-label mut">Nido</div>
-        <code class="id-addr mono" id="prove-account"></code>
+        <div class="id-row">
+          <span class="id-label mut">Nido</span>
+          <code class="id-addr mono" id="prove-account"></code>
+        </div>
+        <div class="id-row">
+          <span class="id-label mut">Asked by</span>
+          <code class="id-addr mono" id="prove-asker-row"></code>
+        </div>
       </div>
 
       <p class="mut note">
         Nothing is sent to the network and nothing is paid. Your passkey signs a
         one-time request that only this device's Nido list accepts, and only for
-        the next few minutes.
+        the next few minutes. Didn't ask for this? Cancel.
       </p>
 
       <div id="error-box" role="alert" class="alert danger" style="display:none"></div>
@@ -47,8 +54,8 @@ import PasskeySheet from "../../../components/PasskeySheet.astro";
   <div class="footer">
     <div class="btn-row">
       <button id="cancel" type="button" class="btn ghost">Cancel</button>
-      <button id="approve" type="button" class="btn acc">
-        <Icon name="faceid" size={18} stroke={2} color="#fff" /> Confirm
+      <button id="approve" type="button" class="btn acc" disabled>
+        <Icon name="faceid" size={18} stroke={2} color="#fff" /> Set up this Nido here
       </button>
     </div>
   </div>
@@ -61,8 +68,14 @@ import PasskeySheet from "../../../components/PasskeySheet.astro";
   .eyebrow { margin: 4px 0 14px; }
   .head { font-weight: 800; font-size: 30px; margin: 0 0 8px; }
   .lead { font-size: 14.5px; line-height: 1.55; margin: 0 0 20px; }
-  .identity { display: flex; flex-direction: column; gap: 6px; padding: 15px 16px; margin-bottom: 14px; }
+  .identity { display: flex; flex-direction: column; gap: 12px; padding: 15px 16px; margin-bottom: 14px; }
+  .id-row { display: flex; flex-direction: column; gap: 4px; }
   .id-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+  code.hl {
+    font-family: var(--mono); font-size: 12.5px; color: var(--acc-ink);
+    background: var(--acc-soft); padding: 1px 7px; border-radius: var(--r-sm);
+    word-break: break-all;
+  }
   .id-addr { font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
   .note { font-size: 12.5px; line-height: 1.5; margin: 0 0 14px; }
   .status { font-size: 13px; margin: 4px 0 0; min-height: 18px; }
@@ -74,7 +87,6 @@ import PasskeySheet from "../../../components/PasskeySheet.astro";
 
 <script>
   import {
-    accountUrl,
     contractIdFromHostname,
     hex2buf,
     isContractId,
@@ -89,8 +101,19 @@ import PasskeySheet from "../../../components/PasskeySheet.astro";
   import { checkPasskeySupport } from "../../../lib/passkeySupport.js";
   import { runIdentifiedAssertionCeremony } from "../../../lib/walletSign.js";
   import { parseProveSignQuery, PROVE_APEX_PATH, proofReturnFragment } from "../../../lib/registry/ownershipProof";
-  import { firstRuleSigners, proveExpiryProblem, signOwnershipProof } from "../../../lib/signing/proveOwnership";
+  import {
+    adminRuleSigners,
+    prepareOwnershipProof,
+    signPreparedProof,
+    type PreparedProof,
+    type ProveSignDeps,
+  } from "../../../lib/signing/proveOwnership";
   import { detectPasskeyLabel } from "../../../lib/passkeyLabel";
+
+  // Nothing here starts a passkey prompt by itself: a link only opens this
+  // page, which reads what the proof needs and waits. Only the person's click
+  // on "Set up this Nido here" starts the ceremony, at once, inside that
+  // click's user activation.
 
   const $err = document.getElementById("error-box")!;
   const $status = document.getElementById("status")!;
@@ -100,20 +123,26 @@ import PasskeySheet from "../../../components/PasskeySheet.astro";
 
   const account = contractIdFromHostname(window.location.hostname);
   const req = parseProveSignQuery(window.location.search);
-  const apex = `${window.location.protocol}//${stripSubdomain(window.location.host)}`;
+  // The only site that can ask, and the only one a proof returns to: this
+  // account's own apex.
+  const apexHost = stripSubdomain(window.location.host);
+  const apex = `${window.location.protocol}//${apexHost}`;
 
+  let refused = false;
   function refuse(message: string) {
+    refused = true;
     $err.textContent = message;
     $err.style.display = "block";
     approve.disabled = true;
   }
 
   document.getElementById("prove-account")!.textContent = account ?? "(missing)";
+  document.getElementById("prove-asker")!.textContent = apexHost;
+  document.getElementById("prove-asker-row")!.textContent = apexHost;
 
+  // Cancel goes back to the site that asked, with no proof.
   cancel.addEventListener("click", () => {
-    window.location.href = account && isContractId(account)
-      ? `${window.location.protocol}${accountUrl(window.location.host, account, "/account/")}`
-      : `${apex}/`;
+    window.location.href = `${apex}/`;
   });
 
   if (!account || !isContractId(account)) {
@@ -123,39 +152,47 @@ import PasskeySheet from "../../../components/PasskeySheet.astro";
   } else {
     const support = checkPasskeySupport();
     if (!support.ok) refuse(support.message ?? "This browser can't use passkeys.");
-    void latestLedgerSequence()
-      .then((latest) => {
-        const problem = proveExpiryProblem(req.expirationLedger, latest);
-        if (problem) refuse(problem);
+
+    const deps: ProveSignDeps = {
+      account,
+      networkPassphrase: NETWORK_PASSPHRASE,
+      page: { rpId: window.location.hostname, origin: window.location.origin },
+      latestLedger: () => latestLedgerSequence(),
+      ruleSigners: async (a, latest) =>
+        adminRuleSigners((await readAccountConfiguration(a)).rules, a, perchDeployment()?.webauthnVerifier, latest),
+      stored: () => {
+        const cred = loadCredential(account);
+        return cred && { credentialId: cred.credentialId, publicKey: new Uint8Array(hex2buf(cred.publicKey)) };
+      },
+      getAssertion: (challenge, credentialId) => runIdentifiedAssertionCeremony(challenge, credentialId),
+      save: saveCredential,
+    };
+
+    let prepared: PreparedProof | null = null;
+    $status.textContent = "Checking this Nido…";
+    void prepareOwnershipProof(deps, req)
+      .then((ready) => {
+        $status.textContent = "";
+        if (!ready.ok) return refuse(ready.message);
+        prepared = ready.prepared;
+        if (!refused) approve.disabled = false;
       })
-      .catch(() => {});
+      .catch(() => {
+        $status.textContent = "";
+        refuse("This Nido couldn't be read just now. Reload this page to try again.");
+      });
 
     approve.addEventListener("click", async () => {
+      if (!prepared || refused) return;
       approve.disabled = true;
       $err.style.display = "none";
       $status.textContent = `Confirming with ${passkey.label}…`;
       try {
-        const result = await withPasskeySheet(
-          () =>
-            signOwnershipProof(
-              {
-                account,
-                networkPassphrase: NETWORK_PASSPHRASE,
-                page: { rpId: window.location.hostname, origin: window.location.origin },
-                latestLedger: () => latestLedgerSequence(),
-                ruleSigners: async (a) =>
-                  firstRuleSigners((await readAccountConfiguration(a)).rules, perchDeployment()?.webauthnVerifier),
-                stored: () => {
-                  const cred = loadCredential(account);
-                  return cred && { credentialId: cred.credentialId, publicKey: new Uint8Array(hex2buf(cred.publicKey)) };
-                },
-                getAssertion: (challenge, credentialId) => runIdentifiedAssertionCeremony(challenge, credentialId),
-                save: saveCredential,
-              },
-              req,
-            ),
-          { title: "Add this Nido here", sub: `Confirm with ${passkey.label}.` },
-        );
+        const ready = prepared;
+        const result = await withPasskeySheet(() => signPreparedProof(deps, req, ready), {
+          title: "Set up this Nido here",
+          sub: `Confirm with ${passkey.label}.`,
+        });
         if (!result.ok) {
           $status.textContent = "";
           refuse(result.message);

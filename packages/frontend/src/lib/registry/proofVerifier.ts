@@ -6,10 +6,14 @@
 // that signed it signs for the account, from the ledger entries the host read
 // with getLedgerEntries:
 //
-// - the account's rule 0 (`ContextRuleData(0)`) and the signer entries it
-//   names (`SignerData(id)`), as the account stores them: the proof's signer
-//   must be one of them, an External signer under this build's WebAuthn
-//   verifier, and the rule must not have expired;
+// - the account's rule set, as a Perch 0.6.0 account stores it (`RuleSet`:
+//   its signer table and its rule records, `perch-smart-account`
+//   `rules.rs`). The rule the proof names must be a self-admin rule chosen
+//   from that record, never by a fixed id: scoped to the account itself, any
+//   of its functions, no conditions, cap, grant or exact root, not expired,
+//   and naming the proof's signer, a passkey under this build's WebAuthn
+//   verifier. An account that stores no rule set (an older account version)
+//   is refused;
 // - the assertion: its challenge is SHA-256(PROOF_SIGNING_DOMAIN ‖ the
 //   challenge's authorization payload), its origin and rpId are the
 //   account's own subdomain, not cross-origin, with the User Present and User
@@ -31,7 +35,7 @@ import { Address, xdr } from "@stellar/stellar-sdk";
 import { sha256 } from "@noble/hashes/sha2.js";
 import type { LedgerSnapshot } from "@nidohq/registry/types";
 import { buf2base64url } from "@nidohq/passkey-sdk";
-import { bytesToHex, PROOF_RULE_ID, proofChallenge, proofPreimage } from "./ownershipProof";
+import { bytesToHex, proofChallenge, proofPreimage } from "./ownershipProof";
 
 export type Verdict =
   | { tag: "accepted" }
@@ -49,36 +53,37 @@ export interface ProofVerifierConfig {
 const FLAG_USER_PRESENT = 0x01;
 const FLAG_USER_VERIFIED = 0x04;
 
-function oz(account: string, variant: string, id: number): xdr.LedgerKey {
+/** The LedgerKey of the account's rule set, as a Perch 0.6.0 account stores
+ *  it: persistent contract data under the symbol `RuleSet`. */
+export function ruleSetLedgerKey(account: string): xdr.LedgerKey {
   return xdr.LedgerKey.contractData(
     new xdr.LedgerKeyContractData({
       contract: Address.fromString(account).toScAddress(),
-      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(variant), xdr.ScVal.scvU32(id)]),
+      key: xdr.ScVal.scvSymbol("RuleSet"),
       durability: xdr.ContractDataDurability.persistent,
     }),
   );
 }
 
-/** The LedgerKey of the account's context rule `id`, as stellar-accounts stores it. */
-export const ruleLedgerKey = (account: string, id: number) => oz(account, "ContextRuleData", id);
-/** The LedgerKey of the account's signer entry `id`. */
-export const signerLedgerKey = (account: string, id: number) => oz(account, "SignerData", id);
-
-const keyHex = (k: xdr.LedgerKey | Uint8Array) => bytesToHex(k instanceof Uint8Array ? k : new Uint8Array(k.toXDR()));
+const hexOf = (b: Uint8Array) => bytesToHex(b);
+const keyHex = (k: xdr.LedgerKey | Uint8Array) => hexOf(k instanceof Uint8Array ? k : new Uint8Array(k.toXDR()));
 
 /** A contract-data value in the snapshot, `absent`, or `unknown`. */
 function lookup(snapshot: LedgerSnapshot, key: xdr.LedgerKey): xdr.ScVal | "absent" | "unknown" {
   const wanted = keyHex(key);
   if (snapshot.absentKeys.some((k) => keyHex(k) === wanted)) return "absent";
-  const data = xdr.expectUnionVariant(key, "contractData").contractData;
+  if (key.type !== "contractData") return "unknown";
+  const data = key.contractData;
+  const contract = hexOf(new Uint8Array(data.contract.toXDR()));
+  const storageKey = hexOf(new Uint8Array(data.key.toXDR()));
   for (const e of snapshot.entries) {
     const entry = xdr.LedgerEntry.fromXDR(e.entryXdr);
     if (entry.data.type !== "contractData") continue;
     const d = entry.data.contractData;
     if (
-      d.contract.toXDR("hex") === data.contract.toXDR("hex") &&
-      d.key.toXDR("hex") === data.key.toXDR("hex") &&
-      d.durability === data.durability
+      hexOf(new Uint8Array(d.contract.toXDR())) === contract &&
+      hexOf(new Uint8Array(d.key.toXDR())) === storageKey &&
+      d.durability.name === data.durability.name
     ) {
       return d.val;
     }
@@ -86,21 +91,33 @@ function lookup(snapshot: LedgerSnapshot, key: xdr.LedgerKey): xdr.ScVal | "abse
   return "unknown";
 }
 
+function vec(val: xdr.ScVal): xdr.ScVal[] {
+  if (val.type !== "scvVec" || !val.vec) throw new Error("not a vector");
+  return val.vec;
+}
+
+function bytesOf(val: xdr.ScVal): Uint8Array {
+  if (val.type !== "scvBytes") throw new Error("not bytes");
+  return new Uint8Array(val.bytes.toBytes());
+}
+
+function u32Of(val: xdr.ScVal): number {
+  if (val.type !== "scvU32") throw new Error("not a u32");
+  return val.u32;
+}
+
+const isVoid = (val: xdr.ScVal) => val.type === "scvVoid";
+
 /** A Soroban struct (an ScMap with Symbol keys) as a field lookup. */
 function struct(val: xdr.ScVal): Map<string, xdr.ScVal> {
-  if (val.type !== "scvMap") throw new Error("not a struct");
-  return new Map((val.map ?? []).map((e) => [xdr.expectUnionVariant(e.key, "scvSymbol").sym.toString(), e.val]));
+  if (val.type !== "scvMap" || !val.map) throw new Error("not a struct");
+  return new Map(val.map.map((e) => [e.key.type === "scvSymbol" ? e.key.sym.toString() : "", e.val]));
 }
 
 function field(s: Map<string, xdr.ScVal>, name: string): xdr.ScVal {
   const v = s.get(name);
   if (!v) throw new Error(`missing ${name}`);
   return v;
-}
-
-function bytesOf(val: xdr.ScVal): Uint8Array {
-  if (val.type !== "scvBytes") throw new Error("not bytes");
-  return new Uint8Array(val.bytes.toBytes());
 }
 
 /** An External signer as an `ScVal::Vec([Symbol("External"), Address, Bytes])`. */
@@ -110,12 +127,52 @@ interface External {
 }
 
 function external(val: xdr.ScVal): External | null {
-  if (val.type !== "scvVec") return null;
-  const parts = val.vec ?? [];
-  const tag = parts[0];
-  if (parts.length !== 3 || tag?.type !== "scvSymbol") return null;
-  if (tag.sym.toString() !== "External") return null;
+  if (val.type !== "scvVec" || !val.vec) return null;
+  const parts = val.vec;
+  if (parts.length !== 3 || parts[0]!.type !== "scvSymbol") return null;
+  if (parts[0]!.sym.toString() !== "External") return null;
   return { verifier: Address.fromScVal(parts[1]!).toString(), key: bytesOf(parts[2]!) };
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+/** One rule record of a 0.6.0 rule set, as far as the proof reads it. */
+export interface AdminRule {
+  id: number;
+  signers: External[];
+}
+
+/**
+ * The self-admin rules in a 0.6.0 `RuleSet` value at ledger `sequence`: the
+ * records whose stored rule is scoped to `account` itself, allows any of its
+ * functions (`AnyExcept([])`), with no conditions, no cap, no grant
+ * generation and no exact root, and has not expired; each with the External
+ * signers its positions name in the signer table. Throws on a value that is
+ * not a rule set.
+ *
+ * `RuleSet(signers, records)`; `RuleRecord(id, name, policies, rule)`;
+ * `StoredRule(contract, functions, conditions, signer positions, threshold,
+ * caps, last ledger, grant generation, exact root)`.
+ */
+export function selfAdminRules(ruleSet: xdr.ScVal, account: string, sequence: number): AdminRule[] {
+  const [table, records] = vec(ruleSet);
+  const signers = vec(table!).map(external);
+  const out: AdminRule[] = [];
+  for (const record of vec(records!)) {
+    const [id, , , rule] = vec(record);
+    const [contract, functions, conditions, positions, , caps, validUntil, generation, root] = vec(rule!);
+    if (Address.fromScVal(contract!).toString() !== account) continue;
+    const [scope, names] = vec(functions!);
+    if (scope?.type !== "scvSymbol" || scope.sym.toString() !== "AnyExcept" || vec(names!).length !== 0) continue;
+    if (vec(conditions!).length !== 0 || vec(caps!).length !== 0) continue;
+    if (!isVoid(generation!) || !isVoid(root!)) continue;
+    if (!isVoid(validUntil!) && u32Of(validUntil!) < sequence) continue;
+    const named = vec(positions!).map((p) => signers[u32Of(p)]);
+    out.push({ id: u32Of(id!), signers: named.filter((s): s is External => !!s) });
+  }
+  return out;
 }
 
 interface ProofSignature extends External {
@@ -126,12 +183,13 @@ interface ProofSignature extends External {
 
 /** The signers and rule ids of an entry's `AuthPayload`. */
 function readPayload(entry: xdr.SorobanAuthorizationEntry): { ruleIds: number[]; signers: ProofSignature[] } {
-  const payload = struct(xdr.expectUnionVariant(entry.credentials, "sorobanCredentialsAddress").address.signature);
-  const ruleIds = (xdr.expectUnionVariant(field(payload, "context_rule_ids"), "scvVec").vec ?? []).map(
-    (v) => xdr.expectUnionVariant(v, "scvU32").u32,
-  );
+  if (entry.credentials.type !== "sorobanCredentialsAddress") throw new Error("not address credentials");
+  const payload = struct(entry.credentials.address.signature);
+  const ruleIds = vec(field(payload, "context_rule_ids")).map(u32Of);
+  const map = field(payload, "signers");
+  if (map.type !== "scvMap" || !map.map) throw new Error("no signers");
   const signers: ProofSignature[] = [];
-  for (const e of xdr.expectUnionVariant(field(payload, "signers"), "scvMap").map ?? []) {
+  for (const e of map.map) {
     const signer = external(e.key);
     if (!signer) throw new Error("a signer that is not a passkey");
     const sig = struct(xdr.ScVal.fromXDR(bytesOf(e.val)));
@@ -153,8 +211,7 @@ function signedMessage(s: ProofSignature): Uint8Array {
   return out;
 }
 
-const triple = (s: ProofSignature) =>
-  `${bytesToHex(s.key)}:${bytesToHex(signedMessage(s))}:${bytesToHex(s.signature)}`;
+const triple = (s: ProofSignature) => `${hexOf(s.key)}:${hexOf(signedMessage(s))}:${hexOf(s.signature)}`;
 
 const copy = (b: Uint8Array) => {
   const out = new ArrayBuffer(b.byteLength);
@@ -179,10 +236,6 @@ async function webCryptoVerifies(s: ProofSignature): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
 /** Why the assertion is not this proof's, from this account's own page, or null. */
@@ -231,11 +284,15 @@ export class ProofVerifier {
    *  not one proof call, which the core never builds. */
   check(networkPassphrase: string, envelopeXdr: Uint8Array, snapshot: LedgerSnapshot): Verdict {
     const refuse = (val: string): Verdict => ({ tag: "refused", val });
-    const envelope = xdr.expectUnionVariant(xdr.TransactionEnvelope.fromXDR(envelopeXdr), "envelopeTypeTx").v1;
-    const op = envelope.tx.operations[0];
-    const entry = op ? xdr.expectUnionVariant(op.body, "invokeHostFunction").invokeHostFunctionOp.auth[0] : undefined;
-    if (!entry) throw new Error("the envelope carries no authorization entry");
-    const credentials = xdr.expectUnionVariant(entry.credentials, "sorobanCredentialsAddress").address;
+    const envelope = xdr.TransactionEnvelope.fromXDR(envelopeXdr);
+    if (envelope.type !== "envelopeTypeTx") throw new Error("the envelope is not a transaction");
+    const op = envelope.v1.tx.operations[0];
+    if (op?.body.type !== "invokeHostFunction") throw new Error("the envelope carries no contract call");
+    const entry = op.body.invokeHostFunctionOp.auth[0];
+    if (!entry || entry.credentials.type !== "sorobanCredentialsAddress") {
+      throw new Error("the envelope carries no authorization entry");
+    }
+    const credentials = entry.credentials.address;
     const account = Address.fromScAddress(credentials.address).toString();
 
     const verifier = this.config.webauthnVerifier;
@@ -247,45 +304,27 @@ export class ProofVerifier {
     } catch {
       return refuse("the proof's signature is not a passkey signature");
     }
-    if (payload.ruleIds.length !== 1 || payload.ruleIds[0] !== PROOF_RULE_ID) {
-      return refuse("the proof does not name the account's first rule");
-    }
+    if (payload.ruleIds.length !== 1) return refuse("the proof must name exactly one rule");
     if (payload.signers.length !== 1) return refuse("the proof must carry exactly one passkey signature");
     const proof = payload.signers[0]!;
     if (proof.verifier !== verifier) return refuse("the proof's passkey is not checked by this wallet's verifier");
 
-    // Rule 0, then the signer entries it names.
-    const rule = lookup(snapshot, ruleLedgerKey(account, PROOF_RULE_ID));
-    if (rule === "unknown") return { tag: "needs-state", val: [new Uint8Array(ruleLedgerKey(account, PROOF_RULE_ID).toXDR())] };
-    if (rule === "absent") return refuse("the account has no first rule");
-    let signerIds: number[];
+    // The account's rule set, and in it the self-admin rule the proof names.
+    const key = ruleSetLedgerKey(account);
+    const ruleSet = lookup(snapshot, key);
+    if (ruleSet === "unknown") return { tag: "needs-state", val: [new Uint8Array(key.toXDR())] };
+    if (ruleSet === "absent") return refuse("the account stores no rule set; its version can't be checked here");
+    let admins: AdminRule[];
     try {
-      const r = struct(rule);
-      const validUntil = field(r, "valid_until");
-      if (validUntil.type === "scvU32" && validUntil.u32 < snapshot.sequence) {
-        return refuse("the account's first rule has expired");
-      }
-      signerIds = (xdr.expectUnionVariant(field(r, "signer_ids"), "scvVec").vec ?? []).map(
-        (v) => xdr.expectUnionVariant(v, "scvU32").u32,
-      );
+      admins = selfAdminRules(ruleSet, account, snapshot.sequence);
     } catch {
-      return refuse("the account's first rule is not readable");
+      return refuse("the account's rule set is not readable");
     }
-    const missing = signerIds
-      .map((id) => signerLedgerKey(account, id))
-      .filter((k) => lookup(snapshot, k) === "unknown");
-    if (missing.length > 0) return { tag: "needs-state", val: missing.map((k) => new Uint8Array(k.toXDR())) };
-    const listed = signerIds.some((id) => {
-      const val = lookup(snapshot, signerLedgerKey(account, id));
-      if (typeof val === "string") return false;
-      try {
-        const s = external(field(struct(val), "signer"));
-        return !!s && s.verifier === proof.verifier && sameBytes(s.key, proof.key);
-      } catch {
-        return false;
-      }
-    });
-    if (!listed) return refuse("the passkey that signed is not a signer of the account's first rule");
+    const named = admins.find((r) => r.id === payload.ruleIds[0]);
+    if (!named) return refuse("the proof does not name one of the account's admin rules");
+    if (!named.signers.some((s) => s.verifier === verifier && sameBytes(s.key, proof.key))) {
+      return refuse("the passkey that signed is not a signer of the account's admin rule");
+    }
 
     const challenge = proofChallenge(
       proofPreimage(

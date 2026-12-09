@@ -41,10 +41,6 @@ export const PROOF_TARGET = StrKey.encodeContract(Buffer.from(sha256(new TextEnc
  *  ledgers (about five minutes), plus slack for an RPC node that lags. */
 export const PROOF_MAX_LIFETIME_LEDGERS = 72;
 
-/** The context rule a proof names, and the rule the apex checks its signer
- *  against: the account's first rule, its admin rule from creation. */
-export const PROOF_RULE_ID = 0;
-
 const NONCE_HEX_RE = /^[0-9a-f]{16}$/;
 
 /** The 8-byte nonce as hex (16 lowercase digits), or null if `hex` isn't one. */
@@ -64,8 +60,8 @@ export function hexToBytes(hex: string): Uint8Array {
 }
 
 /** The core reads the nonce as a big-endian i64. */
-function nonceInt64(nonceHex: string): xdr.Int64 {
-  return xdr.Int64.fromString(BigInt.asIntN(64, BigInt(`0x${nonceHex}`)).toString());
+function nonceInt64(nonceHex: string): bigint {
+  return BigInt.asIntN(64, BigInt(`0x${nonceHex}`));
 }
 
 /** The call a proof authorizes: `account` calling its own `execute` on
@@ -142,8 +138,11 @@ export function carriesProofDomain(message: string): boolean {
   return message.includes(PROOF_SIGNING_DOMAIN.trimEnd());
 }
 
-/** The signer a proof names: a passkey under a WebAuthn verifier. */
+/** The signer a proof names: a passkey under a WebAuthn verifier, and the
+ *  account's admin rule it signs under. */
 export interface ProofSigner {
+  /** The id of the account's self-admin rule that names this signer. */
+  ruleId: number;
   verifier: string;
   /** 65-byte SEC1 uncompressed P-256 public key. */
   publicKey: Uint8Array;
@@ -152,7 +151,8 @@ export interface ProofSigner {
 /**
  * The challenge's authorization entry, signed: the account's address
  * credentials with the challenge's nonce and expiry, an `AuthPayload` naming
- * the signer under rule 0 with its assertion, and the proof invocation.
+ * the signer under its admin rule with its assertion, and the proof
+ * invocation.
  * Returns the SorobanAuthorizationEntry XDR.
  */
 export function buildProofEntry(args: {
@@ -169,7 +169,7 @@ export function buildProofEntry(args: {
         nonce: nonceInt64(args.nonceHex),
         signatureExpirationLedger: args.expirationLedger,
         signature: buildAuthPayloadScVal({
-          contextRuleIds: [PROOF_RULE_ID],
+          contextRuleIds: [args.signer.ruleId],
           signers: [
             {
               kind: "external",

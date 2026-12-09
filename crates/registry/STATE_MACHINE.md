@@ -15,7 +15,11 @@ as a label elsewhere.
 
 A record holds:
 
-- `key`: the network and the address, parsed and checksum verified.
+- `key`: the network and the address, parsed and checksum verified. The
+  network is `mainnet`, `testnet` or `local`, a standalone network such as a
+  quickstart node in end-to-end tests; its passphrase, which every proof's
+  payload hashes, is the network's own (`local`: "Standalone Network ;
+  February 2017").
 - `state`: one of the states below.
 - `changed`: the stamp of the change that last wrote the record.
 - `removed`: whether the record is a removal marker.
@@ -36,12 +40,17 @@ highest counter. A change made on this device is therefore newer than every
 record it has seen, including imported ones. `import` takes no stamp: each
 record it writes keeps the stamp it arrived with.
 
+A device id is at most 64 bytes. A document with a longer one is
+`malformed`, and so is a command whose stamp the `stamper` gives a longer
+one; nothing is written either way.
+
 ### Format
 
 The stored and exported bytes are versioned documents. The stored document
 is the export plus the setup public keys, the outstanding challenges and the
 highest stamp counter seen.
-`export` omits those, and `import` reads only records. A document whose
+`export` omits those, and `import` refuses a document that carries any of
+them with `malformed`, reading only records. A document whose
 version the core does not know is refused with `unsupported-version`, and
 bytes that are not a document with `malformed`; neither is ever guessed at
 or overwritten.
@@ -55,19 +64,28 @@ import at that bound.
 
 ## States
 
-| State | Meaning | Offered by the chooser |
+| State | Meaning | Offered to a dApp |
 | --- | --- | --- |
 | absent | No record for the key. | no |
 | `pending` | A setup started in this browser; the host still holds its setup secret. | no |
 | `unfinished` | A setup started in this browser; its secret has expired. | no |
 | `known` | An account deployed at the address; this browser has not shown it can sign for it. | no |
-| `owned-here` | This browser holds a passkey record for the account. | yes |
+| `owned-here` | This browser can authorize for the account: it holds a signer the account's own check accepts. | yes |
 | `watch-only` | Defined in the format. No command adds one until the login origin exists. | no |
 | removed | A removal marker: the record's last state, with `removed` set. | no |
 
 `owned-here`, `known` and `watch-only` are the three kinds of entry #369
-names. `pending` and `unfinished` are the setup it requires to stay visible
+names. `owned-here` means "can authorize from this browser", whatever the
+signer: a passkey today, and any other key kind the account accepts, such
+as a post-quantum key, without the core learning each kind. It is reached
+by finishing setup here, by a proof the account's own check accepts, or by
+the one-time migration. `pending` and `unfinished` are the setup it requires to stay visible
 with a "Finish setup" action.
+
+"Offered to a dApp" means the chooser a dApp opens to connect (`/connect/`):
+only `owned-here` records can be picked there. The wallet's own account menu
+lists every live record, whatever its state, and the chooser also shows
+`pending` and `unfinished` setups with "Finish setup", without offering them.
 
 ## Commands
 
@@ -95,13 +113,17 @@ or if it holds the instance entry and also lists its key as absent.
 | From | To |
 | --- | --- |
 | absent, removed | `pending` |
-| `pending` | `pending`, with the new setup public key |
+| `pending`, the same setup public key | unchanged |
+| `pending`, another setup public key | `wrong-state` |
 | `unfinished`, `known`, `owned-here`, `watch-only` | `wrong-state` |
 
 A setup public key that is not 32 bytes answers `malformed`. The core stores
-the key on the `pending` record. No command in this version reads it. It is
-kept so that a later version can check that the address derives from it
-without changing the interface.
+the key on the `pending` record. The address derives from the setup key
+alone (the factory's `get_c_address`), so one address never legitimately
+comes with two setup keys: reserving it again with the same key changes
+nothing, and with another key answers `wrong-state`. A later version can
+also check that the address derives from the key, without changing the
+interface.
 
 ### `finish-setup(key, snapshot)`
 
@@ -197,10 +219,13 @@ Merges another registry's export, record by record:
   this device.
 - Otherwise the record with the newer stamp wins, and keeps its own stamp.
 
-The first three rules apply to live records only. A removal marker, local or
-incoming, competes by stamp like any other record, whatever its last state.
-An incoming marker that wins is stored as a marker, so it never reads as
-live.
+The first three rules apply to live records only, and are checked before
+any stamps are compared. So a local live `owned-here`, `pending` or
+`unfinished` record is kept even against a newer incoming removal marker.
+Only after them does the stamp decide: a local removal marker, or a local
+live `known` or `watch-only` record, competes by stamp with what arrives,
+whatever the incoming record's last state. An incoming marker that wins is
+stored as a marker, so it never reads as live.
 
 A document with any record that does not parse, a bad address included, is
 refused whole with `malformed`, and nothing is merged.
@@ -214,8 +239,9 @@ Milestone 3 (#373); this merge trusts the bytes it is given.
 ### `migrate(legacy, held)`
 
 The one-time move from the Milestone 1 lists, and the one place the host's
-word is taken: `held` names the legacy entries whose passkey record this
-browser holds. For each legacy entry whose key has no record, live or
+word is taken: `held` names the legacy entries this browser can authorize
+for, because it holds a signer for them (in the wallet today, the account's
+passkey record). For each legacy entry whose key has no record, live or
 removed:
 
 | Legacy entry | Result |
@@ -273,8 +299,8 @@ What the core leaves to the wallet:
 - Keep the setup secret, delete it 30 minutes after setup starts (#369), then
   call `expire`.
 - Read the ledger entries a command names in `needs-state`, and run it again.
-- Ask an account's own origin whether this browser holds its passkey record,
-  to fill `held` for `migrate`.
+- Ask an account's own origin whether this browser holds a signer for it
+  (in the wallet today, its passkey record), to fill `held` for `migrate`.
 - Until the core can tell, check before `finish-setup` that the deployed
   account is the one the factory makes for this setup's passkey, as
   Milestone 1 does. In the wallet, the apex's hand-off page makes that check
@@ -282,3 +308,9 @@ What the core leaves to the wallet:
   made it before reporting (`verifyNewNidoAccount`, then `activateAccount`),
   and the bridge accepts only an origin's own account.
 - Offer only `owned-here` records in the chooser.
+- Make the stamper's device id unique to this browser: generate it from
+  fresh randomness on first use, and never copy it to another browser. A
+  cloned profile or restored storage that carries the id lets two browsers
+  stamp two different changes alike; the merge still settles them the same
+  way everywhere (by content), but one change then silently hides the
+  other.

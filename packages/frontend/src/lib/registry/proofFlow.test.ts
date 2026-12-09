@@ -2,7 +2,8 @@
 // Ownership proofs end to end through the real registry core: the apex issues
 // a challenge, the account's sign page builds and signs its entry
 // (ownershipProof.ts), and `prove` checks it with the verifier port
-// (proofVerifier.ts) against a fake chain holding the account's rule 0.
+// (proofVerifier.ts) against a fake chain holding the account's rule set in
+// the Perch 0.6.0 layout, pinned to a live testnet account's entry below.
 import { describe, expect, it } from "vitest";
 import { Address, Networks, StrKey, xdr } from "@stellar/stellar-sdk";
 import { p256 } from "@noble/curves/nist.js";
@@ -21,8 +22,8 @@ import {
   proofReturnFragment,
 } from "./ownershipProof";
 import { finishProof, startProof, takeProofBack } from "./proofFlow";
-import { ProofVerifier, ruleLedgerKey, signerLedgerKey } from "./proofVerifier";
-import { mapOf, symKey } from "../testXdr";
+import { ProofVerifier, ruleSetLedgerKey, selfAdminRules } from "./proofVerifier";
+import live from "./testdata/perch-0.6.0-account.testnet.json";
 
 const NETWORK = Networks.TESTNET;
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 0x31));
@@ -89,44 +90,80 @@ function contractData(account: string, key: xdr.ScVal, val: xdr.ScVal): xdr.Ledg
 }
 
 const sym = (s: string) => xdr.ScVal.scvSymbol(s);
-const map = (fields: [string, xdr.ScVal][]) =>
-  xdr.ScVal.scvMap(fields.map(([k, v]) => new xdr.ScMapEntry({ key: sym(k), val: v })));
+const vec = (v: xdr.ScVal[]) => xdr.ScVal.scvVec(v);
+const u32 = (n: number) => xdr.ScVal.scvU32(n);
 
-/** A fake chain where `account`'s rule 0 names `keys` as its signers (ids 0..). */
-function chain(account: string, keys: Uint8Array[], opts: { validUntil?: number; sequence?: number } = {}) {
+interface RuleOpts {
+  id?: number;
+  name?: string;
+  /** The rule's contract; the account itself by default. */
+  contract?: string;
+  /** `Only` these functions instead of any (`AnyExcept([])`). */
+  only?: string[];
+  validUntil?: number;
+}
+
+/**
+ * A Perch 0.6.0 `RuleSet` value (perch-smart-account `rules.rs`): the signer
+ * table, then each rule's record `(id, name, policies, StoredRule)`, the
+ * stored rule `(contract, functions, conditions, signer positions,
+ * threshold, caps, last ledger, grant generation, exact root)`. Every rule
+ * names every signer, as the constructor's admin rule does.
+ */
+function ruleSet(account: string, verifier: string, keys: Uint8Array[], rules: RuleOpts[] = [{}]): xdr.ScVal {
+  const table = vec(keys.map((k) => vec([sym("External"), Address.fromString(verifier).toScVal(), xdr.ScVal.scvBytes(Buffer.from(k))])));
+  const records = rules.map((r, i) =>
+    vec([
+      u32(r.id ?? i),
+      xdr.ScVal.scvString(r.name ?? "admin"),
+      vec([]),
+      vec([
+        Address.fromString(r.contract ?? account).toScVal(),
+        vec([sym(r.only ? "Only" : "AnyExcept"), vec((r.only ?? []).map(sym))]),
+        vec([]),
+        vec(keys.map((_, j) => u32(j))),
+        u32(keys.length),
+        vec([]),
+        r.validUntil === undefined ? xdr.ScVal.scvVoid() : u32(r.validUntil),
+        xdr.ScVal.scvVoid(),
+        xdr.ScVal.scvVoid(),
+      ]),
+    ]),
+  );
+  return vec([table, vec(records)]);
+}
+
+/** The storage key a Perch 0.5.1 account kept a rule under. */
+const legacyKey = (variant: string, id: number) => vec([sym(variant), u32(id)]);
+
+/** A fake chain where `account` stores `ruleSet(account, VERIFIER, keys, rules)`.
+ *  `legacy` stores the 0.5.1 layout instead: rule 0 and its signer entries,
+ *  and no rule set. */
+function chain(
+  account: string,
+  keys: Uint8Array[],
+  opts: { rules?: RuleOpts[]; sequence?: number; legacy?: boolean } = {},
+) {
   const reads: number[] = [];
   const entries = new Map<string, xdr.LedgerEntry>();
-  const put = (k: xdr.LedgerKey, e: xdr.LedgerEntry) => entries.set(k.toXDR("hex"), e);
-  put(
-    ruleLedgerKey(account, 0),
-    contractData(
-      account,
-      xdr.expectUnionVariant(ruleLedgerKey(account, 0), "contractData").contractData.key,
-      map([
-        ["context_type", xdr.ScVal.scvVec([sym("CallContract"), Address.fromString(account).toScVal()])],
-        ["name", xdr.ScVal.scvString("admin")],
-        ["policy_ids", xdr.ScVal.scvVec([])],
-        ["signer_ids", xdr.ScVal.scvVec(keys.map((_, i) => xdr.ScVal.scvU32(i)))],
-        ["valid_until", opts.validUntil === undefined ? xdr.ScVal.scvVoid() : xdr.ScVal.scvU32(opts.validUntil)],
-      ]),
-    ),
-  );
-  keys.forEach((key, i) =>
-    put(
-      signerLedgerKey(account, i),
-      contractData(
-        account,
-        xdr.expectUnionVariant(signerLedgerKey(account, i), "contractData").contractData.key,
-        map([
-          ["count", xdr.ScVal.scvU32(1)],
-          [
-            "signer",
-            xdr.ScVal.scvVec([sym("External"), Address.fromString(VERIFIER).toScVal(), xdr.ScVal.scvBytes(Buffer.from(key))]),
-          ],
-        ]),
-      ),
-    ),
-  );
+  const put = (key: xdr.ScVal, val: xdr.ScVal) => {
+    const k = xdr.LedgerKey.contractData(
+      new xdr.LedgerKeyContractData({
+        contract: Address.fromString(account).toScAddress(),
+        key,
+        durability: xdr.ContractDataDurability.persistent,
+      }),
+    );
+    entries.set(Buffer.from(k.toXDR()).toString("hex"), contractData(account, key, val));
+  };
+  if (opts.legacy) {
+    put(legacyKey("ContextRuleData", 0), xdr.ScVal.scvMap([]));
+    keys.forEach((k, i) =>
+      put(legacyKey("SignerData", i), vec([sym("External"), Address.fromString(VERIFIER).toScVal(), xdr.ScVal.scvBytes(Buffer.from(k))])),
+    );
+  } else {
+    put(sym("RuleSet"), ruleSet(account, VERIFIER, keys, opts.rules));
+  }
   return {
     reads,
     readLedger: async (ks: Uint8Array[]): Promise<LedgerSnapshot> => {
@@ -177,19 +214,54 @@ async function issue(
 function sign(
   key: ReturnType<typeof passkey>,
   c: { nonceHex: string; exp: number },
-  opts: { account?: string; signedFor?: string; at?: { origin: string; rpId: string }; challenge?: Uint8Array } = {},
+  opts: {
+    account?: string;
+    signedFor?: string;
+    at?: { origin: string; rpId: string };
+    challenge?: Uint8Array;
+    ruleId?: number;
+    /** Flip one bit of the signature after signing. */
+    tamper?: boolean;
+  } = {},
 ) {
   const account = opts.account ?? ACCOUNT;
   const challenge =
     opts.challenge ?? proofChallenge(proofPreimage(NETWORK, opts.signedFor ?? account, c.nonceHex, c.exp));
+  const signature = assertion(key.secret, challenge, opts.at ?? page(account));
+  if (opts.tamper) signature.signature[10] ^= 1;
   return buildProofEntry({
     account,
     nonceHex: c.nonceHex,
     expirationLedger: c.exp,
-    signer: { verifier: VERIFIER, publicKey: key.publicKey },
-    signature: assertion(key.secret, challenge, opts.at ?? page(account)),
+    signer: { ruleId: opts.ruleId ?? 0, verifier: VERIFIER, publicKey: key.publicKey },
+    signature,
   });
 }
+
+describe("the Perch 0.6.0 rule set", () => {
+  // A live account: what Nido's testnet factory stored for a throwaway passkey.
+  const storageKeyOf = (k: xdr.LedgerKey) => (k.type === "contractData" ? k.contractData.key : null);
+  const entry = xdr.LedgerEntryData.fromXDR(
+    live.entries.find((e) => storageKeyOf(xdr.LedgerKey.fromXDR(e.key, "base64"))?.type === "scvSymbol")!.xdr,
+    "base64",
+  );
+  const stored = entry.type === "contractData" ? entry.contractData : null;
+  const testnetVerifier = "CB5OHHMFCANLWLHXROFNUA2EBOBR6VCBIIT7YNQD6DM4TFVGBGEFFHTS";
+
+  it("is what this file's fake chain stores, byte for byte", () => {
+    expect(stored!.key.toXDR("hex")).toBe(storageKeyOf(ruleSetLedgerKey(live.account))!.toXDR("hex"));
+    expect(Buffer.from(stored!.val.toXDR()).toString("hex")).toBe(
+      Buffer.from(ruleSet(live.account, testnetVerifier, [Buffer.from(live.adminKey, "hex")]).toXDR()).toString("hex"),
+    );
+  });
+
+  it("yields its self-admin rule with the passkey the factory installed", () => {
+    expect(selfAdminRules(stored!.val, live.account, live.latestLedger)).toEqual([
+      { id: 0, signers: [{ verifier: testnetVerifier, key: new Uint8Array(Buffer.from(live.adminKey, "hex")) }] },
+    ]);
+    expect(selfAdminRules(stored!.val, OTHER, live.latestLedger)).toEqual([]);
+  });
+});
 
 describe("ownership proof", () => {
   it("the sign page rebuilds exactly the payload the core issued", async () => {
@@ -211,7 +283,7 @@ describe("ownership proof", () => {
     const outcome = await finishProof({ commands, port, verifier: verifier(), readLedger: ledger.readLedger }, returned.nonceHex, returned.entryXdr);
 
     expect(outcome).toMatchObject({ kind: "owned", entry: { state: "owned-here", key: { address: ACCOUNT } } });
-    expect(ledger.reads).toEqual([1, 3]); // rule 0, then rule 0 and its two signers
+    expect(ledger.reads).toEqual([1]); // the rule set, in one read
     expect(commands.list("owned-here").map((e) => e.key.address)).toEqual([ACCOUNT]);
     expect(takeProofBack(store, "testnet", c.nonceHex)).toEqual({
       account: ACCOUNT,
@@ -266,49 +338,20 @@ describe("ownership proof", () => {
     const { store, port, commands, verifier } = await setup();
     const key = passkey();
     const ledger = chain(ACCOUNT, [key.publicKey]);
-    const run = async (tamper: (entry: Uint8Array) => Uint8Array, opts: Parameters<typeof sign>[2] = {}) => {
+    const run = async (opts: Parameters<typeof sign>[2] = {}) => {
       const c = await issue(commands, store);
-      return finishProof({ commands, port, verifier: verifier(), readLedger: ledger.readLedger }, c.nonceHex, tamper(sign(key, c, opts)));
+      return finishProof({ commands, port, verifier: verifier(), readLedger: ledger.readLedger }, c.nonceHex, sign(key, c, opts));
     };
-    const flipLast = (entry: Uint8Array) => {
-      // The entry ends with the invocation; the signature bytes sit before it.
-      // XDR values are immutable: rebuild the path down to the signature.
-      const e = xdr.SorobanAuthorizationEntry.fromXDR(entry);
-      const creds = xdr.expectUnionVariant(e.credentials, "sorobanCredentialsAddress").address;
-      const withField = (m: xdr.ScVal, name: string, f: (v: xdr.ScVal) => xdr.ScVal) =>
-        xdr.ScVal.scvMap(mapOf(m).map((x) => (symKey(x) === name ? new xdr.ScMapEntry({ key: x.key, val: f(x.val) }) : x)));
-      const payload = withField(creds.signature, "signers", (signers) => {
-        const [signer, ...rest] = mapOf(signers);
-        const sig = withField(xdr.ScVal.fromXDR(xdr.expectUnionVariant(signer!.val, "scvBytes").bytes.toBytes()), "signature", (raw) => {
-          const bytes = Buffer.from(xdr.expectUnionVariant(raw, "scvBytes").bytes.toBytes());
-          bytes[10] ^= 1;
-          return xdr.ScVal.scvBytes(bytes);
-        });
-        return xdr.ScVal.scvMap([new xdr.ScMapEntry({ key: signer!.key, val: xdr.ScVal.scvBytes(Buffer.from(sig.toXDR())) }), ...rest]);
-      });
-      const tampered = new xdr.SorobanAuthorizationEntry({
-        credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
-          new xdr.SorobanAddressCredentials({
-            address: creds.address,
-            nonce: creds.nonce,
-            signatureExpirationLedger: creds.signatureExpirationLedger,
-            signature: payload,
-          }),
-        ),
-        rootInvocation: e.rootInvocation,
-      });
-      return new Uint8Array(tampered.toXDR());
-    };
-    expect(await run(flipLast)).toEqual({ kind: "refused", reason: "the passkey's signature does not verify" });
-    expect(await run((e) => e, { at: { origin: "https://evil.example", rpId: page(ACCOUNT).rpId } })).toEqual({
+    expect(await run({ tamper: true })).toEqual({ kind: "refused", reason: "the passkey's signature does not verify" });
+    expect(await run({ at: { origin: "https://evil.example", rpId: page(ACCOUNT).rpId } })).toEqual({
       kind: "refused",
       reason: "the passkey was used on another page than the account's own",
     });
-    expect(await run((e) => e, { at: { origin: page(ACCOUNT).origin, rpId: "test.nido.fyi" } })).toEqual({
+    expect(await run({ at: { origin: page(ACCOUNT).origin, rpId: "test.nido.fyi" } })).toEqual({
       kind: "refused",
       reason: "the passkey belongs to another site than the account's own",
     });
-    expect(await run((e) => e, { challenge: new Uint8Array(32).fill(9) })).toEqual({
+    expect(await run({ challenge: new Uint8Array(32).fill(9) })).toEqual({
       kind: "refused",
       reason: "the passkey signed another challenge",
     });
@@ -325,7 +368,7 @@ describe("ownership proof", () => {
       account: ACCOUNT,
       nonceHex: c.nonceHex,
       expirationLedger: c.exp,
-      signer: { verifier: VERIFIER, publicKey: key.publicKey },
+      signer: { ruleId: 0, verifier: VERIFIER, publicKey: key.publicKey },
       signature: assertion(key.secret, challenge, page(ACCOUNT), 0x01),
     });
     const outcome = await finishProof({ commands, port, verifier: verifier(), readLedger: ledger.readLedger }, c.nonceHex, entry);
@@ -347,21 +390,64 @@ describe("ownership proof", () => {
     expect(commands.list(undefined)).toEqual([]);
   });
 
-  it("refuses a passkey that is not a signer of the account's first rule", async () => {
+  it("refuses a passkey that is not a signer of the account's admin rule", async () => {
     const { store, port, commands, verifier } = await setup();
     const ledger = chain(ACCOUNT, [passkey().publicKey]);
     const c = await issue(commands, store);
     const outcome = await finishProof({ commands, port, verifier: verifier(), readLedger: ledger.readLedger }, c.nonceHex, sign(passkey(), c));
-    expect(outcome).toEqual({ kind: "refused", reason: "the passkey that signed is not a signer of the account's first rule" });
+    expect(outcome).toEqual({ kind: "refused", reason: "the passkey that signed is not a signer of the account's admin rule" });
   });
 
-  it("refuses an expired first rule", async () => {
+  it("finds the admin rule by its record, not by its id", async () => {
     const { store, port, commands, verifier } = await setup();
     const key = passkey();
-    const ledger = chain(ACCOUNT, [key.publicKey], { validUntil: LATEST - 1 });
+    // A document replaced the constructor's rule: the admin rule is now id 7,
+    // after a scoped rule that names the same passkey.
+    const ledger = chain(ACCOUNT, [key.publicKey], {
+      rules: [{ id: 3, name: "app", only: ["transfer"] }, { id: 7 }],
+    });
+    const deps = () => ({ commands, port, verifier: verifier(), readLedger: ledger.readLedger });
+
+    const scoped = await issue(commands, store);
+    expect(await finishProof(deps(), scoped.nonceHex, sign(key, scoped, { ruleId: 3 }))).toEqual({
+      kind: "refused",
+      reason: "the proof does not name one of the account's admin rules",
+    });
+    const gone = await issue(commands, store);
+    expect(await finishProof(deps(), gone.nonceHex, sign(key, gone, { ruleId: 0 }))).toEqual({
+      kind: "refused",
+      reason: "the proof does not name one of the account's admin rules",
+    });
+    const admin = await issue(commands, store);
+    expect((await finishProof(deps(), admin.nonceHex, sign(key, admin, { ruleId: 7 }))).kind).toBe("owned");
+  });
+
+  it("refuses an admin rule scoped to another contract", async () => {
+    const { store, port, commands, verifier } = await setup();
+    const key = passkey();
+    const ledger = chain(ACCOUNT, [key.publicKey], { rules: [{ contract: OTHER }] });
     const c = await issue(commands, store);
     const outcome = await finishProof({ commands, port, verifier: verifier(), readLedger: ledger.readLedger }, c.nonceHex, sign(key, c));
-    expect(outcome).toEqual({ kind: "refused", reason: "the account's first rule has expired" });
+    expect(outcome).toEqual({ kind: "refused", reason: "the proof does not name one of the account's admin rules" });
+  });
+
+  it("refuses an expired admin rule", async () => {
+    const { store, port, commands, verifier } = await setup();
+    const key = passkey();
+    const ledger = chain(ACCOUNT, [key.publicKey], { rules: [{ validUntil: LATEST - 1 }] });
+    const c = await issue(commands, store);
+    const outcome = await finishProof({ commands, port, verifier: verifier(), readLedger: ledger.readLedger }, c.nonceHex, sign(key, c));
+    expect(outcome).toEqual({ kind: "refused", reason: "the proof does not name one of the account's admin rules" });
+  });
+
+  it("refuses an account in the Perch 0.5.1 layout, which stores no rule set", async () => {
+    const { store, port, commands, verifier } = await setup();
+    const key = passkey();
+    const ledger = chain(ACCOUNT, [key.publicKey], { legacy: true });
+    const c = await issue(commands, store);
+    const outcome = await finishProof({ commands, port, verifier: verifier(), readLedger: ledger.readLedger }, c.nonceHex, sign(key, c));
+    expect(outcome).toEqual({ kind: "refused", reason: "the account stores no rule set; its version can't be checked here" });
+    expect(commands.list(undefined)).toEqual([]);
   });
 
   it("refuses a proof over a challenge this browser never issued, as a crafted link carries one", async () => {

@@ -8,7 +8,7 @@ import { instantiateRegistry, type RegistryCommands, type RegistryVerifier } fro
 const dist = join(dirname(fileURLToPath(import.meta.url)), "../../../registry/dist");
 
 export function testRegistry(
-  network: "testnet" | "mainnet",
+  network: "testnet" | "mainnet" | "local",
   storage: Pick<Storage, "getItem" | "setItem">,
   verifier?: RegistryVerifier,
 ): Promise<RegistryCommands> {

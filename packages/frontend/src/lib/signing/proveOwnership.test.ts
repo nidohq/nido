@@ -5,7 +5,14 @@ import { p256 } from "@noble/curves/nist.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import type { PasskeySignature } from "@nidohq/passkey-sdk";
 import { proofChallenge, proofInvocation, proofPreimage } from "../registry/ownershipProof";
-import { firstRuleSigners, proveExpiryProblem, signOwnershipProof, type ProveSignDeps } from "./proveOwnership";
+import {
+  adminRuleSigners,
+  prepareOwnershipProof,
+  proveExpiryProblem,
+  signOwnershipProof,
+  signPreparedProof,
+  type ProveSignDeps,
+} from "./proveOwnership";
 
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 0x41));
 const VERIFIER = StrKey.encodeContract(Buffer.alloc(32, 0x77));
@@ -63,7 +70,7 @@ describe("signOwnershipProof", () => {
   it("signs the proof challenge in a discoverable ceremony and sets up this device", async () => {
     const key = passkey();
     const auth = authenticator([key]);
-    const { d, saved } = deps({ ruleSigners: async () => [{ verifier: VERIFIER, publicKey: key.publicKey }], getAssertion: auth.getAssertion });
+    const { d, saved } = deps({ ruleSigners: async () => [{ ruleId: 4, verifier: VERIFIER, publicKey: key.publicKey }], getAssertion: auth.getAssertion });
 
     const result = await signOwnershipProof(d, REQ);
 
@@ -73,18 +80,23 @@ describe("signOwnershipProof", () => {
     expect(auth.calls[0]!.challenge).toEqual(proofChallenge(proofPreimage(Networks.TESTNET, ACCOUNT, REQ.nonceHex, REQ.expirationLedger)));
     expect(saved).toEqual([{ credentialId: key.credentialId, publicKey: key.publicKey }]);
 
-    const entry = xdr.SorobanAuthorizationEntry.fromXDR(Buffer.from((result as { entryXdr: Uint8Array }).entryXdr));
-    const creds = xdr.expectUnionVariant(entry.credentials, "sorobanCredentialsAddress").address;
+    const entry = xdr.SorobanAuthorizationEntry.fromXDR((result as { entryXdr: Uint8Array }).entryXdr);
+    if (entry.credentials.type !== "sorobanCredentialsAddress") throw new Error("not address credentials");
+    const creds = entry.credentials.address;
     expect(creds.signatureExpirationLedger).toBe(REQ.expirationLedger);
     expect(creds.nonce).toBe(0x0102030405060708n);
     expect(entry.rootInvocation.toXDR("hex")).toBe(proofInvocation(ACCOUNT).toXDR("hex"));
+    // It names the admin rule the passkey signs under.
+    const payload = creds.signature.type === "scvMap" ? creds.signature.map! : [];
+    const ids = payload.find((m) => m.key.type === "scvSymbol" && m.key.sym.toString() === "context_rule_ids")!.val;
+    expect(ids.type === "scvVec" ? ids.vec!.map((v) => (v.type === "scvU32" ? v.u32 : -1)) : []).toEqual([4]);
   });
 
   it("uses this origin's passkey record when it has one, and saves nothing", async () => {
     const key = passkey();
     const auth = authenticator([passkey(), key]);
     const { d, saved } = deps({
-      ruleSigners: async () => [{ verifier: VERIFIER, publicKey: key.publicKey }],
+      ruleSigners: async () => [{ ruleId: 4, verifier: VERIFIER, publicKey: key.publicKey }],
       stored: () => ({ credentialId: key.credentialId, publicKey: key.publicKey }),
       getAssertion: auth.getAssertion,
     });
@@ -93,17 +105,17 @@ describe("signOwnershipProof", () => {
     expect(saved).toEqual([]);
   });
 
-  it("refuses a passkey that does not sign for the first rule, saving nothing", async () => {
+  it("refuses a passkey that does not sign for an admin rule, saving nothing", async () => {
     const auth = authenticator([passkey()]);
-    const { d, saved } = deps({ ruleSigners: async () => [{ verifier: VERIFIER, publicKey: passkey().publicKey }], getAssertion: auth.getAssertion });
-    expect(await signOwnershipProof(d, REQ)).toEqual({ ok: false, message: expect.stringContaining("isn't on this Nido's first rule") });
+    const { d, saved } = deps({ ruleSigners: async () => [{ ruleId: 4, verifier: VERIFIER, publicKey: passkey().publicKey }], getAssertion: auth.getAssertion });
+    expect(await signOwnershipProof(d, REQ)).toEqual({ ok: false, message: expect.stringContaining("isn't on this Nido's admin rule") });
     expect(saved).toEqual([]);
   });
 
   it("refuses an assertion made on another page", async () => {
     const key = passkey();
     const auth = authenticator([key], { rpId: HOST, origin: "https://evil.example" });
-    const { d } = deps({ ruleSigners: async () => [{ verifier: VERIFIER, publicKey: key.publicKey }], getAssertion: auth.getAssertion });
+    const { d } = deps({ ruleSigners: async () => [{ ruleId: 4, verifier: VERIFIER, publicKey: key.publicKey }], getAssertion: auth.getAssertion });
     expect(await signOwnershipProof(d, REQ)).toEqual({ ok: false, message: expect.stringContaining("couldn't be checked") });
   });
 
@@ -117,15 +129,55 @@ describe("signOwnershipProof", () => {
   });
 });
 
-describe("firstRuleSigners", () => {
-  it("takes rule 0's passkeys under the deployment's verifier only", () => {
+describe("signPreparedProof", () => {
+  it("starts the ceremony first, with no read before it, so a click's user activation reaches the prompt", async () => {
+    const key = passkey();
+    const auth = authenticator([key]);
+    const order: string[] = [];
+    const { d } = deps({
+      latestLedger: async () => (order.push("ledger"), 1_000),
+      ruleSigners: async () => (order.push("signers"), [{ ruleId: 4, verifier: VERIFIER, publicKey: key.publicKey }]),
+      getAssertion: (challenge, id) => (order.push("ceremony"), auth.getAssertion(challenge, id)),
+    });
+
+    const ready = await prepareOwnershipProof(d, REQ);
+    expect(ready.ok).toBe(true);
+    expect(order).toEqual(["ledger", "signers"]);
+    order.length = 0;
+
+    let started = false;
+    const signing = signPreparedProof(
+      { ...d, getAssertion: (c, id) => ((started = true), d.getAssertion(c, id)) },
+      REQ,
+      (ready as { prepared: Parameters<typeof signPreparedProof>[2] }).prepared,
+    );
+    // The ceremony began synchronously, in the same task as the call.
+    expect(started).toBe(true);
+    expect((await signing).ok).toBe(true);
+    expect(order).toEqual(["ceremony"]);
+  });
+});
+
+describe("adminRuleSigners", () => {
+  it("takes the passkeys of the account's own, unexpired, non-recovery rules, with their rule ids", () => {
     const k = new Uint8Array(65).fill(4);
+    const k2 = new Uint8Array(65).fill(5);
+    const ext = (key: Uint8Array, verifier = VERIFIER) => ({ kind: "external" as const, verifier, key });
+    const rule = (id: number, over: Partial<{ recovery: boolean; contract: string; validUntil: number | null; authRoot: unknown }>, signers: ReturnType<typeof ext>[]) => ({
+      id, recovery: false, contract: ACCOUNT, validUntil: null, authRoot: null, signers, ...over,
+    });
     const rules = [
-      { id: 0, signers: [{ kind: "external" as const, verifier: VERIFIER, key: k }, { kind: "delegated" as const }] },
-      { id: 1, signers: [{ kind: "external" as const, verifier: VERIFIER, key: new Uint8Array(65) }] },
+      rule(2, {}, [ext(k), ext(k2, StrKey.encodeContract(Buffer.alloc(32, 9)))]),
+      rule(3, { recovery: true }, [ext(k2)]),
+      rule(4, { contract: StrKey.encodeContract(Buffer.alloc(32, 8)) }, [ext(k2)]),
+      rule(5, { validUntil: 999 }, [ext(k2)]),
+      rule(6, { authRoot: { contract: ACCOUNT, function: "execute" } }, [ext(k2)]),
+      rule(7, { validUntil: 1_000 }, [ext(k2)]),
     ];
-    expect(firstRuleSigners(rules, VERIFIER)).toEqual([{ verifier: VERIFIER, publicKey: k }]);
-    expect(firstRuleSigners(rules, StrKey.encodeContract(Buffer.alloc(32, 9)))).toEqual([]);
-    expect(firstRuleSigners(rules.slice(1), VERIFIER)).toEqual([]);
+    expect(adminRuleSigners(rules, ACCOUNT, VERIFIER, 1_000)).toEqual([
+      { ruleId: 2, verifier: VERIFIER, publicKey: k },
+      { ruleId: 7, verifier: VERIFIER, publicKey: k2 },
+    ]);
+    expect(adminRuleSigners(rules, ACCOUNT, undefined, 1_000)).toEqual([]);
   });
 });

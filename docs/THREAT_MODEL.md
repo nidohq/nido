@@ -300,11 +300,13 @@ and infrastructure bring.
     under a domain prefix no other signing path uses; every dApp path on
     `/sign/` refuses a message with that prefix and an authorization of
     that shape. The apex checks the assertion's challenge, origin, rpId and
-    flags and its P-256 signature against a signer of the account's rule 0
+    flags and its P-256 signature against a signer of a self-admin rule
+    (scoped to the account, any function, no conditions or cap, not
+    expired) chosen from the account's stored rule set, never by a fixed id,
     as `getLedgerEntries` reads it
     (`packages/frontend/src/lib/registry/proofVerifier.ts`). It does not run
     the account's `__check_auth`: policies, thresholds and other rules are
-    not consulted, so a proof shows this browser holds a rule-0 passkey,
+    not consulted, so a proof shows this browser holds an admin passkey,
     not that the account would authorize anything. Nothing is submitted,
     and every transaction is still checked on chain. On an account
     origin, the same page answers only its own apex, and only whether that

@@ -138,7 +138,8 @@ top-level `/new-account/finish/` (`packages/frontend/src/lib/signInListHandoff.t
 An account this browser did not set up becomes one the apex offers to dApps
 through an ownership proof: the apex issues a challenge, the account's own
 `/sign/prove/` page has its passkey sign it, and the apex checks the signature
-against the account's rule 0 read from the ledger, submitting nothing
+against a self-admin rule in the account's stored rule set, read from the ledger,
+submitting nothing
 (`packages/frontend/src/lib/registry/proofFlow.ts`).
 
 Hosts are read against a list of known apexes, never by counting labels:

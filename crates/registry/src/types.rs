@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 pub enum Network {
     Mainnet,
     Testnet,
+    /// A standalone network, such as a quickstart node in end-to-end tests.
+    Local,
 }
 
 impl Network {
@@ -19,6 +21,7 @@ impl Network {
         match self {
             Network::Mainnet => "Public Global Stellar Network ; September 2015",
             Network::Testnet => "Test SDF Network ; September 2015",
+            Network::Local => "Standalone Network ; February 2017",
         }
     }
 }
