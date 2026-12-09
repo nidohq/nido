@@ -147,6 +147,15 @@ describe("the apex's account list: the bridge's inbox", () => {
     expect(a.projected()).toEqual([RESERVED]);
   });
 
+  it("builds the contract instance's key exactly as the core does", async () => {
+    const a = await apex({ setups: [{ contractId: RESERVED, setupKey: SECRET }] });
+    a.commands.reserve(key(RESERVED), new Uint8Array(32).fill(9));
+    const empty = { protocolVersion: 0, sequence: 0, closeTime: 0n, entries: [], absentKeys: [] };
+    const outcome = a.commands.finishSetup(key(RESERVED), empty);
+    expect(outcome.tag).toBe("needs-state");
+    expect(outcome.val).toEqual([instanceKey(RESERVED)]);
+  });
+
   it("runs every command under the registry's lock", async () => {
     const store = new MemoryStore();
     const names: string[] = [];
