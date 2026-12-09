@@ -24,7 +24,7 @@ pub const MAX_CHALLENGES: usize = 16;
 const MAX_ATTEMPTS: usize = 8;
 
 /// What a command decided, and whether its changes are written.
-enum Txn<R> {
+enum Decision<R> {
     /// Write the changes, if any, and answer `R`.
     Commit(R),
     /// Write nothing and fail.
@@ -114,17 +114,21 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
         Ok((bytes, book))
     }
 
-    fn transact<R>(
+    /// Updates the registry document in the store: loads it, lets `decide`
+    /// change a copy, and writes the copy back with compare-and-swap,
+    /// deciding again on top of another writer's change. Nothing here
+    /// touches the chain.
+    fn update<R>(
         &mut self,
-        mut decide: impl FnMut(&mut Book, &mut T, &mut V) -> Result<Txn<R>, RegistryError>,
+        mut decide: impl FnMut(&mut Book, &mut T, &mut V) -> Result<Decision<R>, RegistryError>,
     ) -> Result<R, RegistryError> {
         for _ in 0..MAX_ATTEMPTS {
             let (bytes, book) = self.load()?;
             let mut next = book.clone();
             let (write, answer) = match decide(&mut next, &mut self.stamper, &mut self.verifier)? {
-                Txn::Commit(r) => (true, Ok(r)),
-                Txn::Abort(e) => (false, Err(e)),
-                Txn::CommitThenFail(e) => (true, Err(e)),
+                Decision::Commit(r) => (true, Ok(r)),
+                Decision::Abort(e) => (false, Err(e)),
+                Decision::CommitThenFail(e) => (true, Err(e)),
             };
             if !write || next == book {
                 return answer;
@@ -152,9 +156,9 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
         let setup_public_key: [u8; 32] = setup_public_key
             .try_into()
             .map_err(|_| RegistryError::Malformed("a setup public key is 32 bytes".into()))?;
-        self.transact(|book, stamper, _| {
+        self.update(|book, stamper, _| {
             Ok(match live(book, &key) {
-                None => Txn::Commit(put(
+                None => Decision::Commit(put(
                     book,
                     stamper,
                     &key,
@@ -165,11 +169,11 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
                     if r.state == State::Pending
                         && r.setup_public_key == Some(setup_public_key) =>
                 {
-                    Txn::Commit(r.entry(&key))
+                    Decision::Commit(r.entry(&key))
                 }
                 // The address derives from its setup key alone, so another
                 // key for a pending reservation is never legitimate.
-                Some(r) => Txn::Abort(RegistryError::WrongState(r.state)),
+                Some(r) => Decision::Abort(RegistryError::WrongState(r.state)),
             })
         })
     }
@@ -180,40 +184,42 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
         snapshot: &LedgerSnapshot,
     ) -> Result<Outcome, RegistryError> {
         let (key, hash) = Key::parse(key)?;
-        self.transact(|book, stamper, _| {
+        self.update(|book, stamper, _| {
             Ok(match live(book, &key) {
-                None => Txn::Abort(RegistryError::UnknownEntry),
-                Some(r) if r.state == State::OwnedHere => Txn::Commit(Outcome::Done(r.entry(&key))),
+                None => Decision::Abort(RegistryError::UnknownEntry),
+                Some(r) if r.state == State::OwnedHere => {
+                    Decision::Commit(Outcome::Done(r.entry(&key)))
+                }
                 Some(r) if matches!(r.state, State::Pending | State::Unfinished) => {
                     match ledger::deployment(snapshot, hash)? {
-                        Deployment::Deployed => Txn::Commit(Outcome::Done(put(
+                        Deployment::Deployed => Decision::Commit(Outcome::Done(put(
                             book,
                             stamper,
                             &key,
                             State::OwnedHere,
                             None,
                         )?)),
-                        Deployment::NotDeployed => Txn::Abort(RegistryError::NotDeployed),
+                        Deployment::NotDeployed => Decision::Abort(RegistryError::NotDeployed),
                         Deployment::Unknown => {
-                            Txn::Commit(Outcome::NeedsState(vec![ledger::instance_key(hash)]))
+                            Decision::Commit(Outcome::NeedsState(vec![ledger::instance_key(hash)]))
                         }
                     }
                 }
-                Some(r) => Txn::Abort(RegistryError::WrongState(r.state)),
+                Some(r) => Decision::Abort(RegistryError::WrongState(r.state)),
             })
         })
     }
 
     pub fn expire(&mut self, key: &AccountKey) -> Result<Entry, RegistryError> {
         let (key, _) = Key::parse(key)?;
-        self.transact(|book, stamper, _| {
+        self.update(|book, stamper, _| {
             Ok(match live(book, &key) {
-                None => Txn::Abort(RegistryError::UnknownEntry),
+                None => Decision::Abort(RegistryError::UnknownEntry),
                 Some(r) if r.state == State::Pending => {
-                    Txn::Commit(put(book, stamper, &key, State::Unfinished, None)?)
+                    Decision::Commit(put(book, stamper, &key, State::Unfinished, None)?)
                 }
-                Some(r) if r.state == State::Unfinished => Txn::Commit(r.entry(&key)),
-                Some(r) => Txn::Abort(RegistryError::WrongState(r.state)),
+                Some(r) if r.state == State::Unfinished => Decision::Commit(r.entry(&key)),
+                Some(r) => Decision::Abort(RegistryError::WrongState(r.state)),
             })
         })
     }
@@ -244,7 +250,7 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
             ),
             expiration_ledger,
         };
-        self.transact(|book, _, _| {
+        self.update(|book, _, _| {
             book.challenges.retain(|c| c.nonce != nonce);
             if book.challenges.len() >= MAX_CHALLENGES {
                 let first = (0..book.challenges.len())
@@ -257,7 +263,7 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
                 nonce,
                 expiration_ledger,
             });
-            Ok(Txn::Commit(challenge.clone()))
+            Ok(Decision::Commit(challenge.clone()))
         })
     }
 
@@ -267,15 +273,15 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
         proof: &SignedAuthEntry,
         snapshot: &LedgerSnapshot,
     ) -> Result<Outcome, RegistryError> {
-        self.transact(|book, stamper, verifier| {
+        self.update(|book, stamper, verifier| {
             let Some(at) = book.challenges.iter().position(|c| c.nonce[..] == *nonce) else {
-                return Ok(Txn::Abort(RegistryError::UnknownChallenge));
+                return Ok(Decision::Abort(RegistryError::UnknownChallenge));
             };
             let challenge = book.challenges[at].clone();
             let (_, hash) = Key::parse(&challenge.key.account_key())?;
             if snapshot.sequence > challenge.expiration_ledger {
                 book.challenges.remove(at);
-                return Ok(Txn::CommitThenFail(RegistryError::NotProven(
+                return Ok(Decision::CommitThenFail(RegistryError::NotProven(
                     "the challenge expired".into(),
                 )));
             }
@@ -288,7 +294,7 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
                 Ok(entry) => entry,
                 Err(why) => {
                     book.challenges.remove(at);
-                    return Ok(Txn::CommitThenFail(RegistryError::NotProven(why)));
+                    return Ok(Decision::CommitThenFail(RegistryError::NotProven(why)));
                 }
             };
             let envelope = ledger::proof_envelope(hash, entry);
@@ -302,11 +308,11 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
                 .check(challenge.key.network.passphrase(), &envelope, snapshot)
                 .map_err(RegistryError::VerifierFailed);
             Ok(match verdict {
-                Err(e) => Txn::Abort(e),
-                Ok(Verdict::NeedsState(keys)) => Txn::Commit(Outcome::NeedsState(keys)),
+                Err(e) => Decision::Abort(e),
+                Ok(Verdict::NeedsState(keys)) => Decision::Commit(Outcome::NeedsState(keys)),
                 Ok(Verdict::Refused(why)) => {
                     book.challenges.remove(at);
-                    Txn::CommitThenFail(RegistryError::NotProven(why))
+                    Decision::CommitThenFail(RegistryError::NotProven(why))
                 }
                 Ok(Verdict::Accepted) => {
                     book.challenges.remove(at);
@@ -314,7 +320,7 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
                         Some(r) if r.state == State::OwnedHere => r.entry(&challenge.key),
                         _ => put(book, stamper, &challenge.key, State::OwnedHere, None)?,
                     };
-                    Txn::Commit(Outcome::Done(entry))
+                    Decision::Commit(Outcome::Done(entry))
                 }
             })
         })
@@ -326,16 +332,20 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
         snapshot: &LedgerSnapshot,
     ) -> Result<Outcome, RegistryError> {
         let (key, hash) = Key::parse(key)?;
-        self.transact(|book, stamper, _| {
+        self.update(|book, stamper, _| {
             Ok(match live(book, &key) {
-                Some(r) => Txn::Commit(Outcome::Done(r.entry(&key))),
+                Some(r) => Decision::Commit(Outcome::Done(r.entry(&key))),
                 None => match ledger::deployment(snapshot, hash)? {
-                    Deployment::Deployed => {
-                        Txn::Commit(Outcome::Done(put(book, stamper, &key, State::Known, None)?))
-                    }
-                    Deployment::NotDeployed => Txn::Abort(RegistryError::NotDeployed),
+                    Deployment::Deployed => Decision::Commit(Outcome::Done(put(
+                        book,
+                        stamper,
+                        &key,
+                        State::Known,
+                        None,
+                    )?)),
+                    Deployment::NotDeployed => Decision::Abort(RegistryError::NotDeployed),
                     Deployment::Unknown => {
-                        Txn::Commit(Outcome::NeedsState(vec![ledger::instance_key(hash)]))
+                        Decision::Commit(Outcome::NeedsState(vec![ledger::instance_key(hash)]))
                     }
                 },
             })
@@ -344,12 +354,12 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
 
     pub fn remove(&mut self, key: &AccountKey) -> Result<(), RegistryError> {
         let (key, _) = Key::parse(key)?;
-        self.transact(|book, stamper, _| {
+        self.update(|book, stamper, _| {
             let Some(record) = book.records.get(&key).cloned() else {
-                return Ok(Txn::Abort(RegistryError::UnknownEntry));
+                return Ok(Decision::Abort(RegistryError::UnknownEntry));
             };
             if record.removed {
-                return Ok(Txn::Commit(()));
+                return Ok(Decision::Commit(()));
             }
             let marker = Record {
                 state: record.state,
@@ -358,7 +368,7 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
                 setup_public_key: None,
             };
             book.records.insert(key.clone(), marker);
-            Ok(Txn::Commit(()))
+            Ok(Decision::Commit(()))
         })
     }
 
@@ -379,7 +389,7 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
 
     pub fn import(&mut self, bytes: &[u8]) -> Result<Vec<Entry>, RegistryError> {
         let incoming = Book::decode_export(bytes)?;
-        self.transact(|book, _, _| Ok(Txn::Commit(merge::merge(book, &incoming))))
+        self.update(|book, _, _| Ok(Decision::Commit(merge::merge(book, &incoming))))
     }
 
     /// A key listed as an account is decided by its account entry alone: held
@@ -410,7 +420,7 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
         };
         let mut ordered: Vec<&LegacyEntry> = legacy.iter().collect();
         ordered.sort_by_key(|e| rank(e));
-        self.transact(|book, stamper, _| {
+        self.update(|book, stamper, _| {
             let mut added = Vec::new();
             for entry in &ordered {
                 let (account, state, setup_public_key) = match entry {
@@ -436,7 +446,7 @@ impl<S: Store, T: Stamper, V: Verifier> Registry<S, T, V> {
                     added.push(put(book, stamper, &key, state, setup_public_key)?);
                 }
             }
-            Ok(Txn::Commit(added))
+            Ok(Decision::Commit(added))
         })
     }
 }
