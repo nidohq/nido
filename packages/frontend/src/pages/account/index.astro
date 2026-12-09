@@ -345,6 +345,7 @@ import RecoveryWarning from "../../components/RecoveryWarning.astro";
   import { createNido } from "../../lib/createNido";
   import { markUsed, readLastUsed } from "../../lib/lastUsed";
   import { shouldShowBackupBanner, snoozeBackupPrompt } from "../../lib/recoveryBackupPrompt";
+  import { mountRecoveryWarnings } from "../../lib/recovery/warningBanner";
   import { toast } from "../../lib/toast";
   import { stashSignRequest, type SignRequest } from "../../lib/signing/signRequest";
   import { EXPLORER_BASE, RPC_URL, NETWORK_PASSPHRASE } from "../../lib/network";
@@ -411,6 +412,10 @@ import RecoveryWarning from "../../components/RecoveryWarning.astro";
       if (resolved) {
         // Stay on name subdomain — use resolved ID for all operations
         contractId = resolved;
+        void mountRecoveryWarnings(resolved, {
+          cancel: false,
+          settingsHref: `${window.location.protocol}${accountUrl(stripSubdomain(window.location.host), resolved, "/security/recovery/")}`,
+        });
       } else {
         // Syntactically-valid but unclaimed name → offer to claim it.
         // The entry view OWNS the page (it picks a claiming account and

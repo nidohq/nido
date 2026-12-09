@@ -142,6 +142,29 @@ test.describe('recovery warning @fast', () => {
     await expect(page.getByRole('button', { name: 'Cancel this recovery' })).toHaveCount(0);
   });
 
+  test('the account home on a name subdomain warns, and sends the owner to the account’s own subdomain to cancel', async ({ page }) => {
+    // The name is already resolved in the session's name cache (the SDK's
+    // `resolveNameCached`), so the page takes ACCOUNT for `alice`.
+    await page.addInitScript(
+      ([account, key]) => {
+        sessionStorage.setItem('nido:name:alice', JSON.stringify({ contractId: account, timestamp: Date.now() }));
+        localStorage.setItem(`passkey:${account}:credentialId`, 'AQID');
+        localStorage.setItem(`passkey:${account}:publicKey`, key);
+      },
+      [ACCOUNT, KEY],
+    );
+    await chain(page, { attempts: [authorizedAttempt], authorized: 0n });
+    await page.goto('http://alice.nido.localhost:4397/account/');
+    const warning = page.locator('[data-recovery-warning="authorized"]');
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText('A recovery of this Nido was approved');
+    await expect(warning.getByRole('link', { name: 'See recovery settings' })).toHaveAttribute(
+      'href',
+      `${host}/security/recovery/`,
+    );
+    await expect(page.getByRole('button', { name: 'Cancel this recovery' })).toHaveCount(0);
+  });
+
   test('a protected Nido frozen by an approved recovery says only helpers can cancel', async ({ page }) => {
     await page.addInitScript(
       ([account, key]) => {

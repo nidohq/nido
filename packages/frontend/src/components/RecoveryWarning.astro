@@ -2,8 +2,9 @@
 // The recovery warning on the account home, every signing screen, and the
 // Security hub: an approved recovery waiting out its delay (with the owner's
 // cancel under `loss`), or a softer note while a request is still collecting
-// approvals. Reads the account from this page's own subdomain; empty and
-// hidden otherwise (lib/recovery/warningBanner.ts).
+// approvals. Reads the account from this page's own contract-id subdomain;
+// on a name subdomain the account home mounts it with the account the name
+// resolves to. Empty and hidden otherwise (lib/recovery/warningBanner.ts).
 import Icon from './Icon.astro';
 
 interface Props {
@@ -31,12 +32,8 @@ const { class: className, style } = Astro.props;
 
 <script>
   import { contractIdFromHostname, isContractId } from '@nidohq/passkey-sdk';
-  import { mountRecoveryWarning } from '../lib/recovery/warningBanner';
+  import { mountRecoveryWarnings } from '../lib/recovery/warningBanner';
 
   const account = contractIdFromHostname(window.location.hostname);
-  if (account && isContractId(account)) {
-    for (const slot of document.querySelectorAll<HTMLElement>('[data-recovery-warning-slot]')) {
-      void mountRecoveryWarning(slot, account);
-    }
-  }
+  if (account && isContractId(account)) void mountRecoveryWarnings(account);
 </script>

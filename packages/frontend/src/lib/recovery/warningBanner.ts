@@ -15,8 +15,17 @@ import { toast } from '../toast.js';
 import { perchDeployment } from './deployment.js';
 import { warningCopy, type RecoveryWarning } from './warning.js';
 
-/** Read `account`'s recovery and show its warning in `root`, if any. */
-export async function mountRecoveryWarning(root: HTMLElement, account: string): Promise<void> {
+/** Where a warning is drawn. A page off the account's own subdomain (the
+ *  account home on a name host) cannot sign with the passkey, so it shows no
+ *  cancel and links to the settings on the account's subdomain. */
+export interface RecoveryWarningPlace {
+  cancel?: boolean;
+  settingsHref?: string;
+}
+
+/** Read `account`'s recovery and show its warning, if any, in every
+ *  `RecoveryWarning.astro` slot on the page. */
+export async function mountRecoveryWarnings(account: string, place: RecoveryWarningPlace = {}): Promise<void> {
   if (!perchDeployment()) return;
   let warning: RecoveryWarning | undefined;
   try {
@@ -26,16 +35,24 @@ export async function mountRecoveryWarning(root: HTMLElement, account: string): 
     return;
   }
   if (!warning) return;
-  renderRecoveryWarning(root, account, warning);
+  for (const slot of document.querySelectorAll<HTMLElement>('[data-recovery-warning-slot]')) {
+    renderRecoveryWarning(slot, account, warning, place);
+  }
 }
 
 /** Fill the slot's alert (`RecoveryWarning.astro`) with `warning`. */
-export function renderRecoveryWarning(root: HTMLElement, account: string, warning: RecoveryWarning): void {
+export function renderRecoveryWarning(
+  root: HTMLElement,
+  account: string,
+  warning: RecoveryWarning,
+  place: RecoveryWarningPlace = {},
+): void {
   const alert = root.querySelector('[data-recovery-alert]') as HTMLElement | null;
   const body = root.querySelector('[data-recovery-body]') as HTMLElement | null;
   if (!alert || !body) return;
   const copy = warningCopy(warning);
-  const canCancel = copy.cancel && warning.kind === 'authorized' && loadCredential(account) !== null;
+  const canCancel =
+    place.cancel !== false && copy.cancel && warning.kind === 'authorized' && loadCredential(account) !== null;
   alert.className = `alert ${copy.tone}`;
   alert.setAttribute('role', copy.tone === 'danger' ? 'alert' : 'status');
   alert.dataset.recoveryWarning = warning.kind;
@@ -44,7 +61,7 @@ export function renderRecoveryWarning(root: HTMLElement, account: string, warnin
     `<div class="rw-text">${esc(copy.body)}</div>` +
     '<div class="rw-actions">' +
     (canCancel ? '<button type="button" class="btn soft sm" data-recovery-cancel>Cancel this recovery</button>' : '') +
-    '<a class="rw-link" href="/security/recovery/">See recovery settings</a>' +
+    `<a class="rw-link" href="${esc(place.settingsHref ?? '/security/recovery/')}">See recovery settings</a>` +
     '</div>' +
     '<div class="rw-status" data-recovery-status hidden></div>';
   root.hidden = false;
