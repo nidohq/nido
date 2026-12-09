@@ -30,6 +30,9 @@ import { NETWORK_LABEL } from "../../lib/network";
     </div>
 
     <div id="error-box" role="alert" class="alert danger" style="display:none; margin-bottom:18px;"></div>
+    <!-- Why the post-quantum key was not added. Setup goes on passkey-only, so
+         this stays through funding and the done screen (clearError leaves it). -->
+    <div id="pq-skipped-note" role="status" class="alert warn" style="display:none; margin-bottom:18px;"></div>
     <SignInListNotice style="margin-bottom:18px;" handoff={false} />
 
     <!-- ===================== STEP 1 · LOCK IT TO YOU ===================== -->
@@ -438,6 +441,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   const $pqRetryBtn = document.getElementById("pq-retry-btn") as HTMLButtonElement;
   const $pqRetryWithout = document.getElementById("pq-retry-without") as HTMLButtonElement;
   const $pqRetryText = document.getElementById("pq-retry-text")!;
+  const $pqSkippedNote = document.getElementById("pq-skipped-note")!;
   const $step1 = document.getElementById("step-1")!;
   const $step2 = document.getElementById("step-2")!;
 
@@ -1337,7 +1341,8 @@ import { NETWORK_LABEL } from "../../lib/network";
           mainKeyPlan = { kind: "passkey-only", reason: "no-prf" };
           pqSettled = true;
           $checkPq.classList.add("hidden");
-          showError(err.message);
+          $pqSkippedNote.textContent = err.message;
+          $pqSkippedNote.style.display = "block";
           return;
         }
         renderPqCheck("pending");
