@@ -964,6 +964,13 @@ import { NETWORK_LABEL } from "../../lib/network";
     } finally {
       $enrollContinueBtn.disabled = $enrollNowBtn.disabled = $pqPrimary.disabled = false;
     }
+    if (mainKeyPlan.kind === "passkey-only" && mainKeyPlan.reason === "browser") {
+      // No prompt was opened: this browser would only offer security keys.
+      // Another browser can add the key; "continue" settles on passkey-only.
+      mainKeyPlan = null;
+      showPqChoice("browser");
+      return;
+    }
     if (mainKeyPlan.kind === "passkey-only" && mainKeyPlan.reason === "no-prf") {
       // Offer a phone first (or, after one, say it couldn't either); the
       // screen's "continue" settles on passkey-only.

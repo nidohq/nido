@@ -40,7 +40,9 @@ import {
 } from '../pqKey/derive';
 import { withMainPqKey, type PublishedVerifier } from '../pqKey/hybrid';
 import type { MlDsaKey } from '../pqKey/key';
-import { prfEvalExtension } from '../pqKey/prf';
+import { currentUserAgent, prfCreateGoesToSecurityKeys, prfEvalExtension } from '../pqKey/prf';
+
+export { prfCreateGoesToSecurityKeys };
 
 /** The passkey's signer id in the factory's account and its baseline. */
 const PASSKEY_ID = 'admin';
@@ -51,21 +53,11 @@ export type MainKeyPlan =
   | {
       kind: 'passkey-only';
       /** `unavailable`: no ML-DSA verifier on this network (or it could not
-       *  be read); `no-prf`: this passkey gives no PRF output. */
-      reason: 'unavailable' | 'no-prf';
+       *  be read); `no-prf`: this passkey gives no PRF output; `browser`:
+       *  this browser would send the PRF read to security keys alone
+       *  (`prfCreateGoesToSecurityKeys`), so it was not asked. */
+      reason: 'unavailable' | 'no-prf' | 'browser';
     };
-
-/**
- * Whether this browser sends a `create()` that asks for PRF to USB security
- * keys alone: Firefox (and Firefox-based browsers such as Zen) on a Mac below
- * macOS 26.4 do, unless the request asks for a platform authenticator
- * (Firefox `dom/webauthn/WebAuthnService.cpp`, `PrfRequestedForSecurityKey`).
- * The user agent does not give the macOS version, so this is every Firefox
- * on a Mac.
- */
-export function prfCreateGoesToSecurityKeys(userAgent: string): boolean {
-  return /\bFirefox\//.test(userAgent) && /Macintosh|Mac OS X/.test(userAgent) && !/Mobile/.test(userAgent);
-}
 
 /** `options` (a passkey's `create()` options) asking for the PRF output of
  *  the derivation's salt, with `phone` steering the browser to a phone over
@@ -82,7 +74,7 @@ export function withPrfRequest(
   opts: { phone?: boolean; userAgent?: string } = {},
 ): CredentialCreationOptions {
   const publicKey = options.publicKey!;
-  const userAgent = opts.userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '');
+  const userAgent = opts.userAgent ?? currentUserAgent();
   const securityKeysOnly = prfCreateGoesToSecurityKeys(userAgent);
   const askPrf = !(securityKeysOnly && opts.phone);
   const attachment: AuthenticatorAttachment | undefined = opts.phone
@@ -106,15 +98,19 @@ export function withPrfRequest(
 }
 
 /** Decide the account's signer once its passkey exists. `firstRead` is one
- *  `get()` asking for the PRF output (normalised, `null` for none). */
+ *  `get()` asking for the PRF output (normalised, `null` for none); it is
+ *  not made where `userAgent` would send it to security keys alone. */
 export async function planMainKey(deps: {
   verifier: PublishedVerifier | null;
   /** What `create()` reported (`prf.enabled`), `undefined` when it said
    *  nothing: some providers report PRF only at `get()`. */
   prfEnabledAtCreate: boolean | undefined;
   firstRead(): Promise<Uint8Array | null>;
+  /** Defaults to this browser's. */
+  userAgent?: string;
 }): Promise<MainKeyPlan> {
   if (!deps.verifier) return { kind: 'passkey-only', reason: 'unavailable' };
+  if (prfCreateGoesToSecurityKeys(deps.userAgent ?? currentUserAgent())) return { kind: 'passkey-only', reason: 'browser' };
   if (deps.prfEnabledAtCreate === false) return { kind: 'passkey-only', reason: 'no-prf' };
   const firstPrf = await deps.firstRead();
   if (!firstPrf) return { kind: 'passkey-only', reason: 'no-prf' };
@@ -127,6 +123,9 @@ export async function planMainKey(deps: {
  * - `no-prf`: it has no PRF output. A phone over QR usually has one, so that
  *   comes first; "continue" is the passkey-only fallback.
  * - `phone-no-prf`: the phone's passkey had none either; passkey-only.
+ * - `browser`: this browser would send the passkey prompt to security keys
+ *   alone (`prfCreateGoesToSecurityKeys`), so none is opened: another
+ *   browser can add the key, or setup goes on passkey-only.
  * - `closed`: the prompt closed or failed before it said. Try again, or go
  *   on passkey-only (the key can be added later, nidohq/nido#409); there is
  *   no opt-out before a prompt has closed.
@@ -134,7 +133,7 @@ export async function planMainKey(deps: {
  * `primary` and `secondary` are the two buttons' labels; absent, the button
  * is not offered.
  */
-export type PqChoice = 'no-prf' | 'phone-no-prf' | 'closed';
+export type PqChoice = 'no-prf' | 'phone-no-prf' | 'closed' | 'browser';
 
 export function pqChoiceCopy(choice: PqChoice): {
   title: string;
@@ -162,6 +161,13 @@ export function pqChoiceCopy(choice: PqChoice): {
         primary: 'Use my phone',
         secondary: PQ_CONTINUE_WITHOUT,
       };
+    case 'browser':
+      return {
+        title: 'Add post-quantum protection',
+        body: "This browser can't add post-quantum protection on this Mac.",
+        note: PQ_OTHER_BROWSER,
+        secondary: PQ_CONTINUE_WITHOUT,
+      };
     case 'phone-no-prf':
       return {
         title: 'Continue with your passkey',
@@ -175,6 +181,8 @@ export function pqChoiceCopy(choice: PqChoice): {
 /** The two ways on after a post-quantum approval closed or failed. */
 export const PQ_TRY_AGAIN = 'Try again';
 export const PQ_CONTINUE_WITHOUT = 'Continue without it';
+/** Where to go instead, in a browser that can't make the key on this Mac. */
+export const PQ_OTHER_BROWSER = 'Open this page in Safari or Chrome.';
 
 /** The account's first document: the factory's passkey admin, with the
  *  derived key beside it, `all[admin, pq]`. Deterministic, so a resumed setup

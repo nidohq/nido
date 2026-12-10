@@ -54,3 +54,21 @@ export function prfEvalExtension(salt: Uint8Array): AuthenticationExtensionsClie
   new Uint8Array(first).set(salt);
   return { prf: { eval: { first } } } as AuthenticationExtensionsClientInputs;
 }
+
+/**
+ * Whether this browser sends a WebAuthn request that asks for PRF to USB
+ * security keys alone, never to the Mac's passkeys or a password manager:
+ * Firefox (and Firefox-based browsers such as Zen) on a Mac below macOS
+ * 26.4 do (Firefox `dom/webauthn/WebAuthnService.cpp`,
+ * `PrfRequestedForSecurityKey`). A `create()` that asks for a platform
+ * authenticator escapes it; a `get()` has nothing that does. The user agent
+ * does not give the macOS version, so this is every Firefox on a Mac.
+ */
+export function prfCreateGoesToSecurityKeys(userAgent: string): boolean {
+  return /\bFirefox\//.test(userAgent) && /Macintosh|Mac OS X/.test(userAgent) && !/Mobile/.test(userAgent);
+}
+
+/** This browser's user agent, or `''` outside one. */
+export function currentUserAgent(): string {
+  return typeof navigator !== 'undefined' ? navigator.userAgent : '';
+}

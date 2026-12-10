@@ -12,6 +12,7 @@ import {
   pqChoiceCopy,
   prfCreateGoesToSecurityKeys,
   PQ_CONTINUE_WITHOUT,
+  PQ_OTHER_BROWSER,
   PQ_TRY_AGAIN,
   withPrfRequest,
   type MainKeyPlan,
@@ -118,7 +119,27 @@ describe('create() in a browser that sends PRF requests to security keys', () =>
   });
 });
 
+const FIREFOX_MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:145.0) Gecko/20100101 Firefox/145.0 Zen/1.24.3b';
+const SAFARI_MAC =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15';
+
 describe('planMainKey', () => {
+  it('opens no prompt in a browser that would send it to security keys alone', async () => {
+    const firstRead = vi.fn(async () => prf);
+    expect(await planMainKey({ verifier: VERIFIER, prfEnabledAtCreate: true, firstRead, userAgent: FIREFOX_MAC })).toEqual({
+      kind: 'passkey-only',
+      reason: 'browser',
+    });
+    expect(firstRead).not.toHaveBeenCalled();
+  });
+
+  it('reads as before in Safari on a Mac', async () => {
+    const firstRead = vi.fn(async () => prf);
+    const plan = await planMainKey({ verifier: VERIFIER, prfEnabledAtCreate: true, firstRead, userAgent: SAFARI_MAC });
+    expect(plan.kind).toBe('hybrid');
+    expect(firstRead).toHaveBeenCalledOnce();
+  });
+
   it('derives the key from a get(), not from create()', async () => {
     const firstRead = vi.fn(async () => prf);
     const plan = await planMainKey({ verifier: VERIFIER, prfEnabledAtCreate: true, firstRead });
@@ -347,6 +368,15 @@ describe('what setup offers before deploy when no post-quantum key came back', (
   it('a passkey without PRF is offered a phone first, then the passkey-only fallback', () => {
     expect(pqChoiceCopy('no-prf')).toMatchObject({ primary: 'Use my phone', secondary: 'Continue without it' });
     expect(pqChoiceCopy('no-prf').body).toMatch(/iOS 18\.4/);
+  });
+
+  it('a browser that can only offer security keys points to Safari or Chrome, or passkey-only', () => {
+    const copy = pqChoiceCopy('browser');
+    expect(copy.body).toBe("This browser can't add post-quantum protection on this Mac.");
+    expect(copy.note).toBe(PQ_OTHER_BROWSER);
+    expect(PQ_OTHER_BROWSER).toBe('Open this page in Safari or Chrome.');
+    expect(copy.primary).toBeUndefined();
+    expect(copy.secondary).toBe(PQ_CONTINUE_WITHOUT);
   });
 
   it("after the phone's passkey had no PRF either, only going on passkey-only", () => {

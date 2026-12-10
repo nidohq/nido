@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { perch } from '@nidohq/passkey-sdk';
 import type { SignerKey } from '@stellar-registry/perch';
-import { mainKeyCosigner, otherDeviceHint } from './cosign';
+import { BrowserCantSign, mainKeyCosigner, otherDeviceHint } from './cosign';
 import { DERIVATION_V1, deriveMainKey, DeviceCantSign, loadMainKeyRecord, mainKeyRecord } from './derive';
 import { parseSigData, verifyDigest } from './key';
 
@@ -36,7 +36,25 @@ beforeEach(() => {
   sessionStorage.clear();
 });
 
+const FIREFOX_MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0';
+
 describe('mainKeyCosigner', () => {
+  it('refuses a hybrid rule before any prompt in a browser that would send it to security keys alone', async () => {
+    const err = await mainKeyCosigner(ACCOUNT, [passkey, pq], PASSKEY, {
+      docVerifiers,
+      store: memoryStore(),
+      userAgent: FIREFOX_MAC,
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BrowserCantSign);
+    expect((err as Error).message).toBe("This browser can't sign for this Nido. Open it in Safari or Chrome.");
+  });
+
+  it('lets that browser sign a passkey-only rule as before', async () => {
+    expect(
+      await mainKeyCosigner(ACCOUNT, [passkey], PASSKEY, { docVerifiers, store: memoryStore(), userAgent: FIREFOX_MAC }),
+    ).toBeNull();
+  });
+
   it('is nothing for a passkey-only rule, without reading the document', async () => {
     expect(await mainKeyCosigner(ACCOUNT, [passkey], PASSKEY, { docVerifiers, store: memoryStore() })).toBeNull();
     expect(docVerifiers).not.toHaveBeenCalled();

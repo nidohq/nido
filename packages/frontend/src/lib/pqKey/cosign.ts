@@ -29,6 +29,16 @@ import {
 } from './derive';
 import { hasOtherExternalSigner, mlDsaVerifiersOf, ruleCosigners } from './hybrid';
 import { signSigData } from './key';
+import { currentUserAgent, prfCreateGoesToSecurityKeys } from './prf';
+
+/** Thrown before any prompt where this browser would send the PRF read to
+ *  security keys alone (`prfCreateGoesToSecurityKeys`). */
+export class BrowserCantSign extends Error {
+  constructor() {
+    super("This browser can't sign for this Nido. Open it in Safari or Chrome.");
+    this.name = 'BrowserCantSign';
+  }
+}
 
 /** The rule's ML-DSA signer, and how this device signs for it. */
 export interface MainKeyCosigner {
@@ -60,13 +70,15 @@ function derivationFor(record: MainKeyRecord | null, commitment: string): Deriva
 /**
  * What a rule needs from this device besides its passkey (`passkeyHex`):
  * `null` for a passkey-only rule, or the derived key's cosigner. Throws when
- * the rule names a signer neither can sign for alongside an ML-DSA one.
+ * the rule names a signer neither can sign for alongside an ML-DSA one, and
+ * throws `BrowserCantSign` for a hybrid rule in a browser that would send
+ * the passkey prompt to security keys alone.
  */
 export async function mainKeyCosigner(
   account: string,
   ruleSigners: readonly SignerKey[],
   passkeyHex: string,
-  deps: { docVerifiers?: DocVerifiers; store?: Pick<Storage, 'getItem' | 'setItem'> } = {},
+  deps: { docVerifiers?: DocVerifiers; store?: Pick<Storage, 'getItem' | 'setItem'>; userAgent?: string } = {},
 ): Promise<MainKeyCosigner | null> {
   if (!hasOtherExternalSigner(ruleSigners, passkeyHex)) return null;
   const verifiers = await (deps.docVerifiers ?? appliedDocVerifiers)(account);
@@ -75,6 +87,7 @@ export async function mainKeyCosigner(
   if (others > 0) {
     throw new Error("This rule needs a signer this device doesn't hold besides its passkey and post-quantum key.");
   }
+  if (prfCreateGoesToSecurityKeys(deps.userAgent ?? currentUserAgent())) throw new BrowserCantSign();
   const store = deps.store ?? localStorage;
   const record = loadMainKeyRecord(account, store);
   const derivation = derivationFor(record, pq.commitment);
