@@ -293,7 +293,22 @@ and infrastructure bring.
     account entry is only a report: the apex lists it, and offers it to a
     dApp, only if it finishes a setup the apex's account registry reserved
     and the chain shows an account there
-    (`packages/frontend/src/lib/registry/apexList.ts`). On an account
+    (`packages/frontend/src/lib/registry/apexList.ts`), or if this
+    browser's passkey proves ownership. A proof is the account's passkey
+    signing, on the account's own `/sign/prove/` page, a challenge the apex
+    issued and keeps in this browser (single-use, about five minutes),
+    under a domain prefix no other signing path uses; every dApp path on
+    `/sign/` refuses a message with that prefix and an authorization of
+    that shape. The apex checks the assertion's challenge, origin, rpId and
+    flags and its P-256 signature against a signer of a self-admin rule
+    (scoped to the account, any function, no conditions or cap, not
+    expired) chosen from the account's stored rule set, never by a fixed id,
+    as `getLedgerEntries` reads it
+    (`packages/frontend/src/lib/registry/proofVerifier.ts`). It does not run
+    the account's `__check_auth`: policies, thresholds and other rules are
+    not consulted, so a proof shows this browser holds an admin passkey,
+    not that the account would authorize anything. Nothing is submitted,
+    and every transaction is still checked on chain. On an account
     origin, the same page answers only its own apex, and only whether that
     origin holds the account's passkey record (the sign-in list's migration
     asks) (`packages/frontend/src/lib/nidoSharedStorage.ts`,

@@ -25,7 +25,7 @@ import { createNido } from "./createNido";
 import { migrateOriginList, ownAccount, requestBridgeSync } from "./nidoSharedStorage";
 import { RPC_URL, NETWORK_PASSPHRASE } from "./network";
 import { allowAccountCreation, INVITE_URL } from "./allowAccountCreation";
-import { noteOnApex, onApex, removeOnApex, syncApexList } from "./registry/apexRegistry";
+import { noteOnApex, onApex, removeOnApex, startProofOnApex, syncApexList } from "./registry/apexRegistry";
 import type { Entry } from "@nidohq/registry/types";
 import { registryError } from "./registry/core";
 import { accountDeployed, verifyNewNidoAccount } from "./newAccount/verifyNewAccount";
@@ -95,12 +95,17 @@ function rowHtml(row: MyNidoRow): string {
       <span class="mn-chev">›</span></a>${removeHtml(row)}</div>`;
   }
   // A known account opens like any other, but this device can't sign for it
-  // yet, so no dApp is offered it.
-  const meta = row.status === "known" ? "Not set up on this device" : esc(shortAddr(row.contractId, 6, 6));
-  return `<div class="mn-item"><a class="mn-row${row.status === "known" ? " mn-known" : ""}" role="menuitem" href="${href}" data-balance-for="${esc(row.contractId)}">${av}
+  // yet, so no dApp is offered it until its passkey shows it can
+  // (lib/registry/proofFlow.ts).
+  const known = row.status === "known";
+  const meta = known ? "Not set up on this device" : esc(shortAddr(row.contractId, 6, 6));
+  const prove = known && apex
+    ? `<button class="mn-prove btn soft sm" type="button" data-prove="${esc(row.contractId)}">Set up here</button>`
+    : "";
+  return `<div class="mn-item"><a class="mn-row${known ? " mn-known" : ""}" role="menuitem" href="${href}" data-balance-for="${esc(row.contractId)}">${av}
     <span class="mn-main"><span class="mn-name">${title}</span><span class="mn-meta">${meta}</span></span>
     <span class="mn-bal"><span class="skeleton">&nbsp;</span></span>
-    <span class="mn-chev">›</span></a>${removeHtml(row)}</div>`;
+    <span class="mn-chev">›</span></a>${prove}${removeHtml(row)}</div>`;
 }
 
 function existingNidoFormHtml(): string {
@@ -315,6 +320,7 @@ export function mountNidoSwitcher(root: HTMLElement, opts: MountOptions = {}): v
     wireCreate();
     wireExistingNidoForm();
     wireRemove();
+    wireProve();
     if (model.state !== "empty") {
       loadBalances();
       void resolveNames(model.rows);
@@ -403,6 +409,29 @@ export function mountNidoSwitcher(root: HTMLElement, opts: MountOptions = {}): v
       });
     });
   }
+  // "Set up here": this account's passkey shows this device can sign for it,
+  // on the account's own sign page, and the menu's page is where it returns.
+  function wireProve() {
+    panel!.querySelectorAll<HTMLButtonElement>("[data-prove]").forEach((button) => {
+      button.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        button.disabled = true;
+        const back = { kind: "apex" as const, path: `${window.location.pathname}${window.location.search}` };
+        void startProofOnApex(button.dataset.prove!, back)
+          .then((url) => window.location.assign(url))
+          .catch(() => {
+            button.disabled = false;
+            const err = panel!.querySelector<HTMLElement>(".mn-err");
+            if (err) {
+              err.textContent = "We couldn't start that just now. Try again in a moment.";
+              err.style.display = "block";
+            }
+          });
+      });
+    });
+  }
+
   function wireCreate() {
     const cbtn = panel!.querySelector<HTMLButtonElement>(".mn-create-btn");
     if (!cbtn || cbtn.disabled) return;

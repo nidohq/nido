@@ -25,6 +25,23 @@ import { credentialAddress } from "@nidohq/passkey-sdk";
 import { describeInvokeContract, type OpSummary } from "../transfer/txSummary.js";
 import { esc } from "../html.js";
 import { shortAddr } from "../address.js";
+import { carriesProofDomain, isProofInvocation } from "../registry/ownershipProof.js";
+
+/** Why a dApp's request is refused for carrying an ownership proof's shape
+ *  (lib/registry/ownershipProof.ts): a call of `execute` on the proof's
+ *  nowhere-contract, for any account, at any depth. Only an account's own
+ *  /sign/prove/ page builds one. */
+export function proofShapeProblem(inv: xdr.SorobanAuthorizedInvocation): string | undefined {
+  return isProofInvocation(inv) ? PROOF_REFUSAL : undefined;
+}
+
+/** Why a dApp's message is refused for carrying the ownership proof domain. */
+export function proofMessageProblem(message: string): string | undefined {
+  return carriesProofDomain(message) ? PROOF_REFUSAL : undefined;
+}
+
+const PROOF_REFUSAL =
+  "This request is shaped like a Nido ownership proof, which only Nido's own pages make. Nido refuses it.";
 
 /** The longest a dApp-requested authorization entry may stay valid: about an
  *  hour of ledgers. Long enough to assemble and submit a transaction, short
@@ -186,6 +203,8 @@ export function reviewAuthEntry(
       reason: "This authorization is for a different Stellar network than this wallet, so Nido won't sign it.",
     };
   }
+  const shape = proofShapeProblem(auth.invocation);
+  if (shape) return { ok: false, reason: shape };
   const tree = describeAuthTree(auth.invocation, account, nameRegistry);
   const problem = authTreeProblem(tree, account);
   if (problem) return { ok: false, reason: problem };

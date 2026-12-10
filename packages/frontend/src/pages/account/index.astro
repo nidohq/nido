@@ -802,6 +802,9 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
       } else {
         $adoptMsg.textContent = result.message;
         $adoptMsg.classList.remove("hidden");
+        // The passkey sheet can leave the page's frame scrolled past the
+        // card's end; bring the message back into view.
+        $adoptMsg.scrollIntoView({ block: "nearest" });
       }
     });
 

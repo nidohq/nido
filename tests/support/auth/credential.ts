@@ -1,7 +1,7 @@
 import { credentialIdForLabel, privateKeyForCredentialId, publicKeyFromPrivate } from './vault';
 import { buildSpki } from './spki';
 import { buildAttestationObject } from './attestation';
-import { makeAssertion } from './assertion';
+import { makeAssertion, type AssertionContext } from './assertion';
 import { compactToDer } from './der';
 
 function toArrayBuffer(u: Uint8Array): ArrayBuffer {
@@ -45,8 +45,9 @@ export async function makeAssertionCredential(
   seed: Uint8Array,
   credentialId: Uint8Array,
   challenge32: Uint8Array,
+  context?: AssertionContext,
 ) {
-  const a = await makeAssertion(seed, credentialId, challenge32);
+  const a = await makeAssertion(seed, credentialId, challenge32, context);
   return {
     id: b64u(credentialId),
     rawId: toArrayBuffer(credentialId),
