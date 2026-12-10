@@ -247,6 +247,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   } from "@nidohq/passkey-sdk";
   import { fetchFactoryAddress } from "../../lib/policyChainFetch.js";
   import { newAccountRefusal, setupAddressMismatch } from "../../lib/newAccount/deployGuard";
+  import { onApex, removeOnApex, reserveOnApex } from "../../lib/registry/apexRegistry";
   import { accountDeployed, verifyNewNidoAccount } from "../../lib/newAccount/verifyNewAccount";
   import { fundWallet, type FundingProgress, type FundWalletDeps } from "../../lib/newAccount/fundWallet";
   import { simulateRead } from "../../lib/simulateRead";
@@ -664,6 +665,7 @@ import { NETWORK_LABEL } from "../../lib/network";
     if (contractId) {
       clearSetupSaltCookie(contractId);
       removePendingAccount(contractId);
+      if (onApex()) void removeOnApex(contractId).catch(() => {});
     }
     saltHex = null;
   }
@@ -749,6 +751,9 @@ import { NETWORK_LABEL } from "../../lib/network";
 
     const cAddress = Address.fromScVal(sim.result.retval).toString();
     savePendingAccount(cAddress, saltHex!);
+    // The apex's registry records the reservation: only a setup reserved
+    // here can later become owned here (lib/registry/apexList.ts).
+    if (onApex()) await reserveOnApex(cAddress, new Uint8Array(perch.setupPublicKey(saltBytes())));
     saveSetupSaltCookie(cAddress, saltHex!);
     void requestBridgeSync();
     return cAddress;

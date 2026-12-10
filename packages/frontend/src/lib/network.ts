@@ -7,17 +7,23 @@ export { NETWORK_NAME };
 
 /** The network as the wallet shows it (the header chips). Pages render this,
  *  never a literal, so a mainnet build never labels itself testnet. */
-export const NETWORK_LABEL = NETWORK_NAME === "mainnet" ? "Mainnet" : "Testnet";
+export const NETWORK_LABEL = NETWORK_NAME === "mainnet" ? "Mainnet" : NETWORK_NAME === "local" ? "Local" : "Testnet";
 
 /** The installed app's name on a home screen (manifest + iOS title). Testnet
  *  says so, so a testnet install can't pass for the mainnet wallet. */
-export const APP_NAME = NETWORK_NAME === "mainnet" ? "Nido" : "Nido Testnet";
+export const APP_NAME = NETWORK_NAME === "mainnet" ? "Nido" : NETWORK_NAME === "local" ? "Nido Local" : "Nido Testnet";
 
-export const NETWORK_PASSPHRASE = NETWORK_NAME === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
+export const NETWORK_PASSPHRASE =
+  NETWORK_NAME === "mainnet" ? Networks.PUBLIC : NETWORK_NAME === "local" ? Networks.STANDALONE : Networks.TESTNET;
+
+/** A local build's RPC: PUBLIC_RPC_URL, or a quickstart node's default. */
+const LOCAL_RPC_URL: string = import.meta.env.PUBLIC_RPC_URL || "http://localhost:8000/soroban/rpc";
 export const RPC_URL =
   NETWORK_NAME === "mainnet"
     ? "https://mainnet.sorobanrpc.com"
-    : "https://soroban-testnet.stellar.org";
+    : NETWORK_NAME === "local"
+      ? LOCAL_RPC_URL
+      : "https://soroban-testnet.stellar.org";
 
 /** The chain tip's ledger sequence, from the RPC's raw `getLatestLedger`
  *  answer. stellar-sdk's `getLatestLedger()` also decodes the tip's whole

@@ -140,8 +140,9 @@ export interface HandoffDeps {
   unfinished(): { contractId: string }[];
   /** Resolve only if `contractId` is the account create_account makes for `publicKey`. */
   verify(contractId: string, publicKey: Uint8Array): Promise<void>;
-  /** Move `contractId` from the pending list to the active one. */
-  activate(contractId: string): void;
+  /** Record the setup as finished: owned here once the chain shows the
+   *  account. Answers whether it is. */
+  activate(contractId: string): boolean | Promise<boolean>;
 }
 
 /** On the apex: list the hand-off's account if the rules above allow it. */
@@ -153,8 +154,7 @@ export async function completeHandoff(h: Handoff, deps: HandoffDeps): Promise<Ha
   } catch {
     return "unverified";
   }
-  deps.activate(h.contractId);
-  return "listed";
+  return (await deps.activate(h.contractId)) ? "listed" : "unverified";
 }
 
 /** On the apex: where the hand-off returns, carrying its outcome and the

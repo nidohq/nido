@@ -130,7 +130,9 @@ export default {
       "Content-Security-Policy-Report-Only",
       [
         "default-src 'self'",
-        "script-src 'self'",
+        // The apex compiles the account registry core (WebAssembly); this
+        // allows compiling WebAssembly, not eval of JavaScript.
+        "script-src 'self' 'wasm-unsafe-eval'",
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "img-src 'self' data:",
         "font-src 'self' data: https://fonts.gstatic.com",
