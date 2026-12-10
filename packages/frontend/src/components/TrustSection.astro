@@ -1,18 +1,18 @@
 ---
 // "Why it's safe" — the trust explainer on the landing page.
 //
-// Alternating editorial rows (a fifth, post-quantum, on testnet), each pairing a decorative diagram with
+// Alternating editorial rows (a fifth, post-quantum, where the network has it), each pairing a decorative diagram with
 // a short headline + one sentence. Sits between the "Why Nido" feature trio and
 // the closing CTA band. Styles live in styles/nido.css (.lp-safe*, .td-*).
 //
 // The graphics are decorative: each is aria-hidden, because the adjacent
 // headline + body already carry the full meaning for assistive tech.
 import Icon from "./Icon.astro";
-import { NETWORK_NAME } from "../lib/network";
+import { postQuantumOnThisNetwork } from "../lib/postQuantum";
 
-// New Nidos get an ML-DSA key beside the passkey (nido#409). Testnet only
-// until perch-mldsa-verifier is published on mainnet.
-const showPostQuantum = NETWORK_NAME === "testnet";
+// Only where this network's Perch deployment names an ML-DSA verifier, so new
+// Nidos there get the post-quantum key (lib/postQuantum.ts).
+const showPostQuantum = postQuantumOnThisNetwork();
 ---
 
 <section class="lp-safe" id="trust">
@@ -177,7 +177,7 @@ const showPostQuantum = NETWORK_NAME === "testnet";
       </p>
     </div>
 
-    <!-- 05 — post-quantum: passkey + ML-DSA, both required (testnet only) -->
+    <!-- 05 — post-quantum: elliptic-curve key + ML-DSA key, both required (where the network has it) -->
     {showPostQuantum && (
       <div class="lp-safe-row" id="quantum">
         <div class="lp-safe-art" aria-hidden="true">
