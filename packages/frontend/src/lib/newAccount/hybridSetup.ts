@@ -316,6 +316,26 @@ export function checkHybridSetup(
   return null;
 }
 
+/**
+ * Pure: the record `checkHybridSetup` needs, read from the account itself
+ * for a reader without this device's record (the apex taking a hand-off,
+ * the account list promoting a finished setup): the ML-DSA signer the
+ * admin rule names under the deployment's verifier. `null` when there is
+ * none. It proves nothing alone; `checkHybridSetup` then requires the
+ * account to hold exactly the first document that record describes, which
+ * only the passkey could have applied.
+ */
+export function hybridRecordOnChain(
+  configuration: perch.AccountConfiguration,
+  deployment: Pick<perch.PerchDeployment, 'mldsaVerifier' | 'mldsaVerifierName'>,
+): Pick<MainKeyRecord, 'commitment' | 'verifier' | 'verifierName'> | null {
+  const { mldsaVerifier, mldsaVerifierName } = deployment;
+  if (!mldsaVerifier || !mldsaVerifierName || configuration.rules.length !== 1) return null;
+  const pq = configuration.rules[0]!.signers.filter((s) => s.kind === 'external' && s.verifier === mldsaVerifier);
+  if (pq.length !== 1 || pq[0]!.kind !== 'external' || pq[0]!.key.length !== 32) return null;
+  return { commitment: bytesToHex(pq[0]!.key), verifier: mldsaVerifier, verifierName: mldsaVerifierName };
+}
+
 function hexToBytes32(hex: string): Uint8Array {
   if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error('a key commitment is 32 bytes of hex');
   return Uint8Array.from(hex.match(/../g)!.map((b) => parseInt(b, 16)));

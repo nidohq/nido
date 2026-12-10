@@ -1281,7 +1281,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   // (checkHybridSetup), recognised from this device's key record.
   async function verifyNewOrHybrid() {
     try {
-      await verifyNewNidoAccount(contractId!, passkeyPublicKey!, { attempts: 10 });
+      await verifyNewNidoAccount(contractId!, passkeyPublicKey!, { attempts: 10, onlyFresh: true });
     } catch (err) {
       const record = err instanceof perch.NewAccountRefused && err.problem === "configured" ? loadMainKeyRecord(contractId!) : null;
       if (!record) throw err;
