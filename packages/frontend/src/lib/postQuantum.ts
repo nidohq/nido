@@ -14,7 +14,7 @@
 import { perchDeployment } from './recovery/deployment';
 
 export function postQuantumOnThisNetwork(
-  deployment: object | undefined = perchDeployment(),
+  deployment: object | null | undefined = perchDeployment(),
 ): boolean {
   if (!deployment || !('mldsaVerifier' in deployment)) return false;
   const verifier = (deployment as { mldsaVerifier?: unknown }).mldsaVerifier;
