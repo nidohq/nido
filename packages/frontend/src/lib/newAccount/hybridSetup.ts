@@ -55,25 +55,51 @@ export type MainKeyPlan =
       reason: 'unavailable' | 'no-prf';
     };
 
+/**
+ * Whether this browser sends a `create()` that asks for PRF to USB security
+ * keys alone: Firefox (and Firefox-based browsers such as Zen) on a Mac below
+ * macOS 26.4 do, unless the request asks for a platform authenticator
+ * (Firefox `dom/webauthn/WebAuthnService.cpp`, `PrfRequestedForSecurityKey`).
+ * The user agent does not give the macOS version, so this is every Firefox
+ * on a Mac.
+ */
+export function prfCreateGoesToSecurityKeys(userAgent: string): boolean {
+  return /\bFirefox\//.test(userAgent) && /Macintosh|Mac OS X/.test(userAgent) && !/Mobile/.test(userAgent);
+}
+
 /** `options` (a passkey's `create()` options) asking for the PRF output of
  *  the derivation's salt, with `phone` steering the browser to a phone over
  *  QR (WebAuthn `hints`, and a cross-platform authenticator for browsers
- *  without hints). */
+ *  without hints).
+ *
+ *  Where a PRF request would go to security keys alone
+ *  (`prfCreateGoesToSecurityKeys`), the passkey on this computer asks for a
+ *  platform authenticator, and the phone route leaves PRF out of `create()`:
+ *  a phone's passkey gives its PRF output at `get()` regardless, and the key
+ *  is only ever derived from a `get()`. */
 export function withPrfRequest(
   options: CredentialCreationOptions,
-  opts: { phone?: boolean } = {},
+  opts: { phone?: boolean; userAgent?: string } = {},
 ): CredentialCreationOptions {
   const publicKey = options.publicKey!;
+  const userAgent = opts.userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '');
+  const securityKeysOnly = prfCreateGoesToSecurityKeys(userAgent);
+  const askPrf = !(securityKeysOnly && opts.phone);
+  const attachment: AuthenticatorAttachment | undefined = opts.phone
+    ? 'cross-platform'
+    : securityKeysOnly
+      ? 'platform'
+      : undefined;
   return {
     ...options,
     publicKey: {
       ...publicKey,
-      extensions: { ...(publicKey.extensions ?? {}), ...prfEvalExtension(DERIVATION_V1.prfSalt) },
-      ...(opts.phone
-        ? {
-            hints: ['hybrid'],
-            authenticatorSelection: { ...publicKey.authenticatorSelection, authenticatorAttachment: 'cross-platform' },
-          }
+      ...(askPrf
+        ? { extensions: { ...(publicKey.extensions ?? {}), ...prfEvalExtension(DERIVATION_V1.prfSalt) } }
+        : {}),
+      ...(opts.phone ? { hints: ['hybrid'] } : {}),
+      ...(attachment
+        ? { authenticatorSelection: { ...publicKey.authenticatorSelection, authenticatorAttachment: attachment } }
         : {}),
     } as PublicKeyCredentialCreationOptions,
   };

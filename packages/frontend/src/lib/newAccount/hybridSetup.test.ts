@@ -10,6 +10,7 @@ import {
   hybridFirstDoc,
   planMainKey,
   pqChoiceCopy,
+  prfCreateGoesToSecurityKeys,
   PQ_CONTINUE_WITHOUT,
   PQ_TRY_AGAIN,
   withPrfRequest,
@@ -62,6 +63,58 @@ describe('rule 1: create() asks for PRF with eval', () => {
     };
     expect(o.hints).toEqual(['hybrid']);
     expect(o.authenticatorSelection).toMatchObject({ authenticatorAttachment: 'cross-platform', userVerification: 'required' });
+  });
+});
+
+describe('create() in a browser that sends PRF requests to security keys', () => {
+  const UA = {
+    firefoxMac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0',
+    zenMac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:145.0) Gecko/20100101 Firefox/145.0 Zen/1.24.3b',
+    safariMac:
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15',
+    chromeMac:
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36',
+    firefoxWindows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0',
+    firefoxIos:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/146.0 Mobile/15E148 Safari/605.1.15',
+  };
+  type Opts = PublicKeyCredentialCreationOptions & { hints?: string[] };
+  const opts = (ua: string, phone = false) => withPrfRequest(createOptions(), { phone, userAgent: ua }).publicKey as Opts;
+  const asksPrf = (o: Opts) => (o.extensions as { prf?: unknown } | undefined)?.prf !== undefined;
+
+  it('is Firefox and Firefox-based browsers on a Mac only', () => {
+    expect(prfCreateGoesToSecurityKeys(UA.firefoxMac)).toBe(true);
+    expect(prfCreateGoesToSecurityKeys(UA.zenMac)).toBe(true);
+    for (const ua of [UA.safariMac, UA.chromeMac, UA.firefoxWindows, UA.firefoxIos]) {
+      expect(prfCreateGoesToSecurityKeys(ua)).toBe(false);
+    }
+  });
+
+  it("asks for this computer's passkey, still with PRF", () => {
+    for (const ua of [UA.firefoxMac, UA.zenMac]) {
+      const o = opts(ua);
+      expect(o.authenticatorSelection).toMatchObject({
+        authenticatorAttachment: 'platform',
+        residentKey: 'required',
+        userVerification: 'required',
+      });
+      expect(asksPrf(o)).toBe(true);
+    }
+  });
+
+  it('leaves PRF out of the phone route, which still asks for a phone', () => {
+    const o = opts(UA.firefoxMac, true);
+    expect(asksPrf(o)).toBe(false);
+    expect(o.hints).toEqual(['hybrid']);
+    expect(o.authenticatorSelection).toMatchObject({ authenticatorAttachment: 'cross-platform', userVerification: 'required' });
+  });
+
+  it('changes nothing in Safari, Chromium, or Firefox elsewhere', () => {
+    for (const ua of [UA.safariMac, UA.chromeMac, UA.firefoxWindows]) {
+      expect(opts(ua).authenticatorSelection?.authenticatorAttachment).toBeUndefined();
+      expect(asksPrf(opts(ua))).toBe(true);
+      expect(asksPrf(opts(ua, true))).toBe(true);
+    }
   });
 });
 
