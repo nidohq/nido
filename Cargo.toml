@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/integration-tests",
+    "crates/registry",
     "contracts/*",
 ]
 # examples/* are self-contained stellar-scaffold projects with their own

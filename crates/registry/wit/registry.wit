@@ -110,8 +110,9 @@ interface types {
     wrong-state(state),
     unknown-challenge,
     unsupported-version(u32),
-    /// Bytes that are not a registry document, or a setup public key that
-    /// is not 32 bytes; the text says which and where.
+    /// Input that is not well formed: a document, a setup public key,
+    /// entropy, or a ledger snapshot; the text says which. STATE_MACHINE.md
+    /// gives each command's causes.
     malformed(string),
     store-failed(string),
     verifier-failed(string),
