@@ -186,11 +186,11 @@ const showPostQuantum = NETWORK_NAME === "testnet";
               <div class="td-ico" style="background: var(--acc-soft);">
                 <Icon name="faceid" size={30} color="var(--acc)" />
               </div>
-              <div class="td-lbl disp">Your passkey</div>
-              <div class="td-sub">Today's standard</div>
+              <div class="td-lbl disp">Elliptic Curve key</div>
+              <div class="td-sub">ED25519</div>
             </div>
             <div class="td-connector">
-              <div class="td-connector-tag">+ both must sign</div>
+              <div class="td-connector-tag">both must sign</div>
               <div class="td-line"></div>
             </div>
             <div class="td-node">
@@ -207,10 +207,9 @@ const showPostQuantum = NETWORK_NAME === "testnet";
         <p class="lp-safe-body">
           A powerful enough quantum computer could one day forge the signatures
           today's passkeys make, and blockchain keys are public, so an attacker
-          can afford to wait. New Nidos on supported devices add a second key built
+          can afford to wait. Nidos add a second key built
           for that future:
-          ML-DSA, the post-quantum standard NIST published in 2024, made from
-          your passkey, so there's still nothing to write down. Every approval
+          ML-DSA, the post-quantum standard NIST published in 2024. Every approval
           needs both keys, so a quantum computer alone can't take your Nido.
         </p>
       </div>
