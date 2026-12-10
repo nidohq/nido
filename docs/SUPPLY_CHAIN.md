@@ -56,6 +56,7 @@ randomized, so CI requires every fresh proof to verify and every
 | Tool | Pin | Status |
 | --- | --- | --- |
 | Rust | `1.96.0` (`rust-toolchain.toml`, CI `dtolnay/rust-toolchain@1.96.0`) | Pinned. Builds Nido's wasm; Perch's wasm isn't built here (the manifest records Perch's own toolchain). |
+| `@bytecodealliance/jco-transpile` | `0.25.0` (exact, `packages/registry/package.json`; locked) | Pinned. Wraps the account registry core (`crates/registry`, built for `wasm32-unknown-unknown`) as a WebAssembly component and generates its JavaScript bindings (`npm run build:component -w @nidohq/registry`). The output in `packages/registry/dist` is committed; CI rebuilds it and fails if it differs. |
 | `stellar-cli` | `cargo install --locked stellar-cli`, unpinned | **Gap.** The CLI writes its version into each wasm's metadata, so the wasm hash depends on it. Pin it and record which version built each deployed wasm ([DEPLOYED.md](../DEPLOYED.md#nidos-factory) records the factory's). `just perch-infra` also uses it to fetch Perch's wasm, whose bytes are checked by hash. |
 | `stellar-scaffold-cli` | `cargo install --locked stellar-scaffold-cli`, unpinned | **Gap.** Builds Nido's own wasm (`just build-contracts`) and records itself in the wasm metadata. |
 | `[profile.contract]` | committed (`lto`, `codegen-units = 1`, `panic = "abort"`, `overflow-checks`, `opt-level = "z"`) | Good for reproducibility. |

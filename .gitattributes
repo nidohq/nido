@@ -14,3 +14,7 @@ crates/integration-tests/fixtures/zk/** linguist-generated=true
 # TypeScript contract clients (`just bindings <name>` / `just bindings-perch`,
 # then scripts/fix-bindings.sh). package.json and README stay reviewable.
 packages/contract-bindings/*/src/** linguist-generated=true
+
+# The account registry as a WebAssembly component and its JavaScript bindings
+# (`npm run build:component -w @nidohq/registry`; CI rebuilds and compares).
+packages/registry/dist/** linguist-generated=true
