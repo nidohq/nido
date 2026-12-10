@@ -89,6 +89,21 @@ import { NETWORK_LABEL } from "../../lib/network";
         </div>
       </div>
 
+      <!-- In a browser that would send the post-quantum prompt to security keys
+           alone (Firefox-based browsers on a Mac), said before any passkey is
+           made: the setup can start afresh in Safari or Chrome
+           (lib/newAccount/hybridSetup.ts PQ_BROWSER_NOTICE). -->
+      <div id="pq-browser-notice" role="status" class="alert warn hidden" style="margin-top:26px;">
+        <div style="flex:1; min-width:0;">
+          <div id="pq-browser-title" style="font-weight:700; font-size:14.5px;"></div>
+          <div id="pq-browser-body" class="mut" style="font-size:13px; line-height:1.45; margin-top:4px;"></div>
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:14px;">
+            <button id="pq-browser-copy" type="button" class="btn soft sm"></button>
+            <button id="pq-browser-without" type="button" class="link" style="font-size:13.5px; background:none; border:none; cursor:pointer;"></button>
+          </div>
+        </div>
+      </div>
+
       <button id="register-btn" class="btn acc" style="margin-top:28px;">
         <Icon name="key" size={20} color="#fff" />
         <span>Create with a passkey</span>
@@ -108,7 +123,7 @@ import { NETWORK_LABEL } from "../../lib/network";
         <h1 class="disp" style="font-weight:800; font-size:28px; line-height:1.06; text-align:center;">
           You're almost in
         </h1>
-        <p class="mut" style="font-size:14.5px; line-height:1.55; margin-top:10px; text-align:center; max-width:330px; margin-inline:auto;">
+        <p id="enroll-intro" class="mut" style="font-size:14.5px; line-height:1.55; margin-top:10px; text-align:center; max-width:330px; margin-inline:auto;">
           Your wallet is ready. You can choose who helps you back in if you lose this passkey now, or anytime later from Security.
         </p>
 
@@ -256,6 +271,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   #preparing-section:not(.hidden) { display: flex; flex-direction: column; }
   #pq-retry:not(.hidden) { display: flex; }
   #pq-info-row:not(.hidden) { display: flex; gap: 13px; align-items: flex-start; }
+  #pq-browser-notice.hidden, #register-btn.hidden, #enroll-now.hidden { display: none; }
   .setup-card.hidden { display: none; }
   /* On a reservation failure the flow stops here, so halt the spinner. */
   #preparing-section.is-error .nest-ring { animation-play-state: paused; }
@@ -317,7 +333,18 @@ import { NETWORK_LABEL } from "../../lib/network";
   import { DERIVATION_V1, loadMainKeyRecord, NoPrf, PrfMismatch } from "../../lib/pqKey/derive";
   import { prfResult } from "../../lib/pqKey/prf";
   import { publishedMlDsaVerifier, rpcFetchHash } from "../../lib/pqKey/registry";
-  import { enrolMainKey, planMainKey, pqChoiceCopy, withPrfRequest, type MainKeyPlan, type PqChoice } from "../../lib/newAccount/hybridSetup";
+  import {
+    enrolMainKey,
+    expectsHybrid,
+    planMainKey,
+    PQ_BROWSER_NOTICE,
+    pqBrowserNoticeUpFront,
+    pqChoiceCopy,
+    withPrfRequest,
+    type MainKeyPlan,
+    type PqChoice,
+  } from "../../lib/newAccount/hybridSetup";
+  import { prfCreateGoesToSecurityKeys } from "../../lib/pqKey/prf";
   import { verifyHybridSetup } from "../../lib/newAccount/verifyNewAccount";
   import { perchDeployment } from "../../lib/recovery/deployment";
 
@@ -393,6 +420,9 @@ import { NETWORK_LABEL } from "../../lib/network";
   let prfEnabledAtCreate: boolean | undefined;
   // The plan for this passkey: decided once before deploy, kept across retries.
   let mainKeyPlan: MainKeyPlan | null = null;
+  // "Continue without it" on the first screen's browser notice: this setup
+  // goes on passkey-only, with no post-quantum step after the passkey.
+  let pqDeclined = false;
   // The phone route was tried (create() over QR).
   let triedPhone = false;
   // The account's first document landed, or setup goes on passkey-only.
@@ -429,6 +459,10 @@ import { NETWORK_LABEL } from "../../lib/network";
   const $doneSection = document.getElementById("done-section")!;
   const $finalizeRetry = document.getElementById("finalize-retry") as HTMLButtonElement;
   const $pqInfoRow = document.getElementById("pq-info-row")!;
+  const $pqBrowserNotice = document.getElementById("pq-browser-notice")!;
+  const $pqBrowserCopy = document.getElementById("pq-browser-copy") as HTMLButtonElement;
+  const $pqBrowserWithout = document.getElementById("pq-browser-without") as HTMLButtonElement;
+  const $enrollIntro = document.getElementById("enroll-intro")!;
   const $pqSection = document.getElementById("pq-section")!;
   const $pqTitle = document.getElementById("pq-title")!;
   const $pqBody = document.getElementById("pq-body")!;
@@ -650,7 +684,9 @@ import { NETWORK_LABEL } from "../../lib/network";
 
   // Page 2 (account subdomain) arriving from the reservation page: auto-attempt
   // the passkey prompt (see attemptAutoPasskey for the user-activation caveat).
-  if (params.get("autopass") === "1" && contractId && !isSetupReservation) {
+  // Not where this browser can't make the post-quantum key: the first screen
+  // says so before a passkey is made.
+  if (params.get("autopass") === "1" && contractId && !isSetupReservation && !prfCreateGoesToSecurityKeys(navigator.userAgent)) {
     // One-shot: drop the flag so a refresh doesn't re-trigger the attempt.
     params.delete("autopass");
     const query = params.toString();
@@ -903,6 +939,13 @@ import { NETWORK_LABEL } from "../../lib/network";
   // choice (deploy only starts once that's resolved — see proceedToDeploy).
   async function completeRegistration(credential: PublicKeyCredential) {
     registerCredential(credential);
+    // Recovery doesn't take hybrid accounts yet (#422): don't offer it for
+    // one this setup expects to make.
+    const hybridExpected = expectsHybrid({ verifier: await pqVerifier, prfEnabledAtCreate, declined: pqDeclined });
+    $enrollNowBtn.classList.toggle("hidden", hybridExpected);
+    $enrollIntro.textContent = hybridExpected
+      ? "Your wallet is ready."
+      : "Your wallet is ready. You can choose who helps you back in if you lose this passkey now, or anytime later from Security.";
 
     $passkeySection.classList.add("hidden");
     $accountChip.classList.add("hidden");
@@ -943,6 +986,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   // tried again, or setup goes on passkey-only. Runs from a tap, so the
   // prompt has its user gesture.
   async function planThenDeploy() {
+    if (pqDeclined) mainKeyPlan ??= { kind: "passkey-only", reason: "browser" };
     if (mainKeyPlan) {
       proceedToDeploy();
       return;
@@ -1049,8 +1093,39 @@ import { NETWORK_LABEL } from "../../lib/network";
     proceedToDeploy();
   });
 
+  // Where this browser can't make the key, the first screen says so in place
+  // of the "Create with a passkey" button, before any passkey exists.
+  document.getElementById("pq-browser-title")!.textContent = PQ_BROWSER_NOTICE.title;
+  document.getElementById("pq-browser-body")!.textContent = PQ_BROWSER_NOTICE.body;
+  $pqBrowserCopy.textContent = PQ_BROWSER_NOTICE.copy;
+  $pqBrowserWithout.textContent = PQ_BROWSER_NOTICE.continueWithout;
   void pqVerifier.then((v) => {
-    if (v) $pqInfoRow.classList.remove("hidden");
+    if (pqBrowserNoticeUpFront(v)) {
+      if (passkeyPublicKey || pqDeclined) return;
+      $pqBrowserNotice.classList.remove("hidden");
+      $registerBtn.classList.add("hidden");
+    } else if (v) {
+      $pqInfoRow.classList.remove("hidden");
+    }
+  });
+
+  // The link to open in Safari or Chrome is the home page: this setup's own
+  // secret and reservation stay in this browser, so setup starts afresh there.
+  $pqBrowserCopy.addEventListener("click", async () => {
+    const link = `${window.location.protocol}//${stripSubdomain(window.location.host)}/`;
+    try {
+      await navigator.clipboard.writeText(link);
+      $pqBrowserCopy.textContent = "Link copied";
+    } catch {
+      $pqBrowserCopy.textContent = link;
+    }
+  });
+
+  $pqBrowserWithout.addEventListener("click", () => {
+    pqDeclined = true;
+    $pqBrowserNotice.classList.add("hidden");
+    $registerBtn.classList.remove("hidden");
+    $registerBtn.click();
   });
 
   $registerBtn.addEventListener("click", async () => {

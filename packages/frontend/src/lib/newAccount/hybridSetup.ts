@@ -124,8 +124,11 @@ export async function planMainKey(deps: {
  *   comes first; "continue" is the passkey-only fallback.
  * - `phone-no-prf`: the phone's passkey had none either; passkey-only.
  * - `browser`: this browser would send the passkey prompt to security keys
- *   alone (`prfCreateGoesToSecurityKeys`), so none is opened: another
- *   browser can add the key, or setup goes on passkey-only.
+ *   alone (`prfCreateGoesToSecurityKeys`), so none is opened and setup goes
+ *   on passkey-only. The first screen says so before a passkey exists
+ *   (`pqBrowserNoticeUpFront`); this is the fallback for a passkey made
+ *   before that was known. It does not send the user to another browser:
+ *   this setup's passkey and secret are in this one.
  * - `closed`: the prompt closed or failed before it said. Try again, or go
  *   on passkey-only (the key can be added later, nidohq/nido#409); there is
  *   no opt-out before a prompt has closed.
@@ -163,10 +166,12 @@ export function pqChoiceCopy(choice: PqChoice): {
       };
     case 'browser':
       return {
-        title: 'Add post-quantum protection',
-        body: "This browser can't add post-quantum protection on this Mac.",
-        note: PQ_OTHER_BROWSER,
-        secondary: PQ_CONTINUE_WITHOUT,
+        title: PQ_BROWSER_NOTICE.title,
+        body:
+          "Firefox-based browsers can't create post-quantum keys on this version of macOS yet, " +
+          'so your Nido will be protected by your passkey alone.',
+        note: '',
+        secondary: 'Continue',
       };
     case 'phone-no-prf':
       return {
@@ -181,8 +186,43 @@ export function pqChoiceCopy(choice: PqChoice): {
 /** The two ways on after a post-quantum approval closed or failed. */
 export const PQ_TRY_AGAIN = 'Try again';
 export const PQ_CONTINUE_WITHOUT = 'Continue without it';
-/** Where to go instead, in a browser that can't make the key on this Mac. */
-export const PQ_OTHER_BROWSER = 'Open this page in Safari or Chrome.';
+/** The first screen's notice in a browser that would send the post-quantum
+ *  prompt to security keys alone, before any passkey is made: copy a link to
+ *  open in Safari or Chrome (where setup starts afresh), or go on with a
+ *  passkey-only account. */
+export const PQ_BROWSER_NOTICE = {
+  title: 'Post-quantum protection needs Safari or Chrome on this Mac.',
+  body:
+    "Firefox-based browsers can't create post-quantum keys on this version of macOS yet. " +
+    'Open this page in Safari or Chrome to set up your Nido with post-quantum protection.',
+  copy: 'Copy link',
+  continueWithout: PQ_CONTINUE_WITHOUT,
+} as const;
+
+/** Whether the first screen shows `PQ_BROWSER_NOTICE`: this network makes
+ *  hybrid accounts, and this browser can't make the key. */
+export function pqBrowserNoticeUpFront(verifier: PublishedVerifier | null, userAgent = currentUserAgent()): boolean {
+  return verifier !== null && prfCreateGoesToSecurityKeys(userAgent);
+}
+
+/** Whether setup expects this passkey's account to be hybrid, as far as is
+ *  known before its PRF output is read: the network makes hybrid accounts,
+ *  this browser can make the key, the user did not go on without it, and
+ *  `create()` did not say the passkey has no PRF. Setup offers recovery only
+ *  when it does not: recovery does not take hybrid accounts yet. */
+export function expectsHybrid(args: {
+  verifier: PublishedVerifier | null;
+  prfEnabledAtCreate: boolean | undefined;
+  declined: boolean;
+  userAgent?: string;
+}): boolean {
+  return (
+    args.verifier !== null &&
+    !args.declined &&
+    args.prfEnabledAtCreate !== false &&
+    !prfCreateGoesToSecurityKeys(args.userAgent ?? currentUserAgent())
+  );
+}
 
 /** The account's first document: the factory's passkey admin, with the
  *  derived key beside it, `all[admin, pq]`. Deterministic, so a resumed setup

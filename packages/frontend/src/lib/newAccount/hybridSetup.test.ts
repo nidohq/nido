@@ -12,7 +12,9 @@ import {
   pqChoiceCopy,
   prfCreateGoesToSecurityKeys,
   PQ_CONTINUE_WITHOUT,
-  PQ_OTHER_BROWSER,
+  PQ_BROWSER_NOTICE,
+  pqBrowserNoticeUpFront,
+  expectsHybrid,
   PQ_TRY_AGAIN,
   withPrfRequest,
   type MainKeyPlan,
@@ -370,13 +372,13 @@ describe('what setup offers before deploy when no post-quantum key came back', (
     expect(pqChoiceCopy('no-prf').body).toMatch(/iOS 18\.4/);
   });
 
-  it('a browser that can only offer security keys points to Safari or Chrome, or passkey-only', () => {
+  it('a passkey made in a browser that can only offer security keys goes on passkey-only, not to another browser', () => {
     const copy = pqChoiceCopy('browser');
-    expect(copy.body).toBe("This browser can't add post-quantum protection on this Mac.");
-    expect(copy.note).toBe(PQ_OTHER_BROWSER);
-    expect(PQ_OTHER_BROWSER).toBe('Open this page in Safari or Chrome.');
+    expect(copy.title).toBe(PQ_BROWSER_NOTICE.title);
+    expect(copy.body).toMatch(/passkey alone/);
+    expect(`${copy.body} ${copy.note}`).not.toMatch(/Open this page/);
     expect(copy.primary).toBeUndefined();
-    expect(copy.secondary).toBe(PQ_CONTINUE_WITHOUT);
+    expect(copy.secondary).toBe('Continue');
   });
 
   it("after the phone's passkey had no PRF either, only going on passkey-only", () => {
@@ -384,5 +386,40 @@ describe('what setup offers before deploy when no post-quantum key came back', (
     expect(copy.primary).toBeUndefined();
     expect(copy.secondary).toBe('Continue');
     expect(copy.body).toMatch(/passkey alone/);
+  });
+});
+
+describe('the first screen, in a browser that can only offer security keys', () => {
+  it('shows the notice before any passkey exists, where the network makes hybrid accounts', () => {
+    expect(pqBrowserNoticeUpFront(VERIFIER, FIREFOX_MAC)).toBe(true);
+    expect(pqBrowserNoticeUpFront(null, FIREFOX_MAC)).toBe(false);
+    expect(pqBrowserNoticeUpFront(VERIFIER, SAFARI_MAC)).toBe(false);
+  });
+
+  it("says why, and offers 'Copy link' and 'Continue without it'", () => {
+    expect(PQ_BROWSER_NOTICE).toEqual({
+      title: 'Post-quantum protection needs Safari or Chrome on this Mac.',
+      body:
+        "Firefox-based browsers can't create post-quantum keys on this version of macOS yet. " +
+        'Open this page in Safari or Chrome to set up your Nido with post-quantum protection.',
+      copy: 'Copy link',
+      continueWithout: 'Continue without it',
+    });
+  });
+});
+
+describe("'Set up recovery right after' is offered only where the account won't be hybrid", () => {
+  const base = { verifier: VERIFIER, prfEnabledAtCreate: true as boolean | undefined, declined: false, userAgent: SAFARI_MAC };
+
+  it('is hidden for an account expected to be hybrid, including when create() said nothing about PRF', () => {
+    expect(expectsHybrid(base)).toBe(true);
+    expect(expectsHybrid({ ...base, prfEnabledAtCreate: undefined })).toBe(true);
+  });
+
+  it('is offered for a passkey-only account', () => {
+    expect(expectsHybrid({ ...base, verifier: null })).toBe(false);
+    expect(expectsHybrid({ ...base, prfEnabledAtCreate: false })).toBe(false);
+    expect(expectsHybrid({ ...base, declined: true })).toBe(false);
+    expect(expectsHybrid({ ...base, userAgent: FIREFOX_MAC })).toBe(false);
   });
 });
