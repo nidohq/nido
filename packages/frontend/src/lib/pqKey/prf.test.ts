@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runInNewContext } from 'node:vm';
-import { prfBytes, prfEvalExtension, prfResult } from './prf';
+import { browserTry, prfBlockedHere, prfBytes, prfEvalExtension, prfResult, setBrowserTry } from './prf';
 
 const out = Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 3);
 const hex = (b: Uint8Array | null) => (b ? Buffer.from(b).toString('hex') : null);
@@ -86,5 +86,35 @@ describe('prfEvalExtension', () => {
     const ext = prfEvalExtension(salt) as { prf: { eval: { first: ArrayBuffer } } };
     expect(ext.prf.eval.first).toBeInstanceOf(ArrayBuffer);
     expect(new TextDecoder().decode(ext.prf.eval.first)).toBe('nido/mldsa/main/prf/v1');
+  });
+});
+
+describe('prfBlockedHere: Firefox on a Mac, unless the person chose to try', () => {
+  const FIREFOX_MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0';
+  const SAFARI_MAC =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15';
+  const memory = () => {
+    const m = new Map<string, string>();
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+  };
+
+  it('blocks Firefox on a Mac until "Try anyway", and again after a failed try', () => {
+    const store = memory();
+    expect(prfBlockedHere(FIREFOX_MAC, store)).toBe(true);
+    setBrowserTry('on', store);
+    expect(browserTry(store)).toBe('on');
+    expect(prfBlockedHere(FIREFOX_MAC, store)).toBe(false);
+    setBrowserTry('failed', store);
+    expect(prfBlockedHere(FIREFOX_MAC, store)).toBe(true);
+  });
+
+  it('never blocks other browsers', () => {
+    expect(prfBlockedHere(SAFARI_MAC, memory())).toBe(false);
+  });
+
+  it('stays blocked where storage is missing or throws', () => {
+    expect(prfBlockedHere(FIREFOX_MAC, null)).toBe(true);
+    const throwing = { getItem: () => { throw new Error('denied'); } };
+    expect(prfBlockedHere(FIREFOX_MAC, throwing)).toBe(true);
   });
 });

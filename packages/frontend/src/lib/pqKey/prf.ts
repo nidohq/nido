@@ -68,6 +68,54 @@ export function prfCreateGoesToSecurityKeys(userAgent: string): boolean {
   return /\bFirefox\//.test(userAgent) && /Macintosh|Mac OS X/.test(userAgent) && !/Mobile/.test(userAgent);
 }
 
+/**
+ * Whether the person chose, on this device, to try post-quantum protection
+ * in a browser `prfCreateGoesToSecurityKeys` matches: macOS 26.4 and later
+ * reportedly pass PRF to the Mac's passkeys, and neither the user agent nor
+ * `getClientCapabilities()` tells the macOS version apart (Firefox reports
+ * `extension:prf` either way, since security keys have it). `on` after "Try
+ * anyway"; `failed` once a try's prompt failed or closed, so it isn't offered
+ * again here. Per browser, not per network or account.
+ */
+export type BrowserTry = 'on' | 'failed' | null;
+
+const BROWSER_TRY_KEY = 'nido:pq-browser-try';
+
+function deviceStore(): Pick<Storage, 'getItem' | 'setItem'> | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function browserTry(store: Pick<Storage, 'getItem'> | null = deviceStore()): BrowserTry {
+  try {
+    const v = store?.getItem(BROWSER_TRY_KEY);
+    return v === 'on' || v === 'failed' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setBrowserTry(state: 'on' | 'failed', store: Pick<Storage, 'setItem'> | null = deviceStore()): void {
+  try {
+    store?.setItem(BROWSER_TRY_KEY, state);
+  } catch {
+    // best effort: without storage the browser just stays blocked next time
+  }
+}
+
+/** Whether this browser must not be asked for PRF: it would send the request
+ *  to security keys alone (`prfCreateGoesToSecurityKeys`), and the person
+ *  hasn't chosen to try here, or a try failed. */
+export function prfBlockedHere(
+  userAgent: string = currentUserAgent(),
+  store: Pick<Storage, 'getItem'> | null = deviceStore(),
+): boolean {
+  return prfCreateGoesToSecurityKeys(userAgent) && browserTry(store) !== 'on';
+}
+
 /** This browser's user agent, or `''` outside one. */
 export function currentUserAgent(): string {
   return typeof navigator !== 'undefined' ? navigator.userAgent : '';

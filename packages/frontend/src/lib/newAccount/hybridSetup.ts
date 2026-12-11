@@ -40,7 +40,7 @@ import {
 } from '../pqKey/derive';
 import { withMainPqKey, type PublishedVerifier } from '../pqKey/hybrid';
 import type { MlDsaKey } from '../pqKey/key';
-import { currentUserAgent, prfCreateGoesToSecurityKeys, prfEvalExtension } from '../pqKey/prf';
+import { currentUserAgent, prfBlockedHere, prfCreateGoesToSecurityKeys, prfEvalExtension } from '../pqKey/prf';
 
 export { prfCreateGoesToSecurityKeys };
 
@@ -108,9 +108,11 @@ export async function planMainKey(deps: {
   firstRead(): Promise<Uint8Array | null>;
   /** Defaults to this browser's. */
   userAgent?: string;
+  /** Where the "Try anyway" choice is kept; defaults to this device's. */
+  store?: Pick<Storage, 'getItem'> | null;
 }): Promise<MainKeyPlan> {
   if (!deps.verifier) return { kind: 'passkey-only', reason: 'unavailable' };
-  if (prfCreateGoesToSecurityKeys(deps.userAgent ?? currentUserAgent())) return { kind: 'passkey-only', reason: 'browser' };
+  if (prfBlockedHere(deps.userAgent ?? currentUserAgent(), deps.store)) return { kind: 'passkey-only', reason: 'browser' };
   if (deps.prfEnabledAtCreate === false) return { kind: 'passkey-only', reason: 'no-prf' };
   const firstPrf = await deps.firstRead();
   if (!firstPrf) return { kind: 'passkey-only', reason: 'no-prf' };
@@ -168,7 +170,7 @@ export function pqChoiceCopy(choice: PqChoice): {
       return {
         title: PQ_BROWSER_NOTICE.title,
         body:
-          "Firefox-based browsers can't create post-quantum keys on this version of macOS yet, " +
+          "Firefox-based browsers can't create post-quantum keys on this version of macOS, " +
           'so your Nido will be protected by your passkey alone.',
         note: '',
         secondary: 'Continue',
@@ -193,16 +195,21 @@ export const PQ_CONTINUE_WITHOUT = 'Continue without it';
 export const PQ_BROWSER_NOTICE = {
   title: 'Post-quantum protection needs Safari or Chrome on this Mac.',
   body:
-    "Firefox-based browsers can't create post-quantum keys on this version of macOS yet. " +
-    'Open this page in Safari or Chrome to set up your Nido with post-quantum protection.',
+    "Firefox-based browsers can't create post-quantum keys on older versions of macOS. " +
+    "Open this page in Safari or Chrome, or try here if you're on macOS 26.4 or later.",
   copy: 'Copy link',
+  tryAnyway: 'Try anyway',
   continueWithout: PQ_CONTINUE_WITHOUT,
 } as const;
 
 /** Whether the first screen shows `PQ_BROWSER_NOTICE`: this network makes
  *  hybrid accounts, and this browser can't make the key. */
-export function pqBrowserNoticeUpFront(verifier: PublishedVerifier | null, userAgent = currentUserAgent()): boolean {
-  return verifier !== null && prfCreateGoesToSecurityKeys(userAgent);
+export function pqBrowserNoticeUpFront(
+  verifier: PublishedVerifier | null,
+  userAgent = currentUserAgent(),
+  store?: Pick<Storage, 'getItem'> | null,
+): boolean {
+  return verifier !== null && prfBlockedHere(userAgent, store);
 }
 
 /** Whether setup expects this passkey's account to be hybrid, as far as is
@@ -220,7 +227,7 @@ export function expectsHybrid(args: {
     args.verifier !== null &&
     !args.declined &&
     args.prfEnabledAtCreate !== false &&
-    !prfCreateGoesToSecurityKeys(args.userAgent ?? currentUserAgent())
+    !prfBlockedHere(args.userAgent ?? currentUserAgent())
   );
 }
 
