@@ -1182,7 +1182,7 @@ dependencies = [
  "perch-testkit",
  "serde_json",
  "soroban-sdk",
- "soroban-sdk-tools 0.1.5",
+ "soroban-sdk-tools",
  "stellar-accounts",
 ]
 
@@ -1210,7 +1210,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "soroban-sdk",
- "soroban-sdk-tools 0.1.5",
+ "soroban-sdk-tools",
  "stellar-accounts",
 ]
 
@@ -1229,7 +1229,7 @@ version = "0.1.0"
 dependencies = [
  "admin-sep",
  "soroban-sdk",
- "soroban-sdk-tools 0.1.5",
+ "soroban-sdk-tools",
 ]
 
 [[package]]
@@ -1274,7 +1274,7 @@ name = "nido-status-message"
 version = "0.1.0"
 dependencies = [
  "soroban-sdk",
- "soroban-sdk-tools 0.1.5",
+ "soroban-sdk-tools",
  "stellar-accounts",
 ]
 
@@ -1359,7 +1359,7 @@ dependencies = [
 [[package]]
 name = "perch-account"
 version = "0.6.0"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "perch-smart-account",
  "soroban-sdk",
@@ -1368,7 +1368,7 @@ dependencies = [
 [[package]]
 name = "perch-account-types"
 version = "0.1.0"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "soroban-sdk",
 ]
@@ -1376,7 +1376,7 @@ dependencies = [
 [[package]]
 name = "perch-compile"
 version = "0.1.1"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "perch-ir",
  "perch-program",
@@ -1386,7 +1386,7 @@ dependencies = [
 [[package]]
 name = "perch-doc-compiler"
 version = "0.4.0"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "hex",
  "perch-account-types",
@@ -1395,13 +1395,13 @@ dependencies = [
  "perch-registry-resolve",
  "perch-rule-eval",
  "soroban-sdk",
- "soroban-sdk-tools 0.1.4",
+ "soroban-sdk-tools",
 ]
 
 [[package]]
 name = "perch-ed25519-verifier"
 version = "10.0.3"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "soroban-sdk",
  "stellar-accounts",
@@ -1410,7 +1410,7 @@ dependencies = [
 [[package]]
 name = "perch-interpreter"
 version = "0.2.0"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "perch-program",
  "soroban-sdk",
@@ -1420,7 +1420,7 @@ dependencies = [
 [[package]]
 name = "perch-ir"
 version = "0.1.1"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "hex",
  "hifijson",
@@ -1430,7 +1430,7 @@ dependencies = [
 [[package]]
 name = "perch-program"
 version = "0.1.1"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "soroban-flux",
  "soroban-sdk",
@@ -1439,27 +1439,27 @@ dependencies = [
 [[package]]
 name = "perch-recovery"
 version = "0.2.0"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "perch-doc-compiler",
  "perch-recovery-interface",
  "soroban-sdk",
- "soroban-sdk-tools 0.1.4",
+ "soroban-sdk-tools",
 ]
 
 [[package]]
 name = "perch-recovery-interface"
 version = "0.1.0"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "soroban-sdk",
- "soroban-sdk-tools 0.1.4",
+ "soroban-sdk-tools",
 ]
 
 [[package]]
 name = "perch-registry-resolve"
 version = "0.1.1"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "perch-registry-resolve-macro",
  "soroban-sdk",
@@ -1468,7 +1468,7 @@ dependencies = [
 [[package]]
 name = "perch-registry-resolve-macro"
 version = "0.1.1"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1480,7 +1480,7 @@ dependencies = [
 [[package]]
 name = "perch-rule-eval"
 version = "0.1.0"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "hex",
  "perch-account-types",
@@ -1493,7 +1493,7 @@ dependencies = [
 [[package]]
 name = "perch-smart-account"
 version = "0.1.1"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "perch-account-types",
  "perch-doc-compiler",
@@ -1502,13 +1502,13 @@ dependencies = [
  "perch-rule-eval",
  "rule-eval",
  "soroban-sdk",
- "soroban-sdk-tools 0.1.4",
+ "soroban-sdk-tools",
 ]
 
 [[package]]
 name = "perch-spending-limit"
 version = "0.1.5"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "soroban-sdk",
  "stellar-accounts",
@@ -1517,7 +1517,7 @@ dependencies = [
 [[package]]
 name = "perch-testkit"
 version = "0.1.1"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "arbitrary",
  "base64",
@@ -1544,17 +1544,17 @@ dependencies = [
 [[package]]
 name = "perch-zk-pool"
 version = "0.2.0"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "perch-zk-primitives",
  "soroban-sdk",
- "soroban-sdk-tools 0.1.4",
+ "soroban-sdk-tools",
 ]
 
 [[package]]
 name = "perch-zk-primitives"
 version = "0.1.0"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "perch-recovery-interface",
  "soroban-poseidon",
@@ -1564,7 +1564,7 @@ dependencies = [
 [[package]]
 name = "perch-zk-prover"
 version = "0.1.0"
-source = "git+https://github.com/stellar-registry/perch?rev=8672ecc58e8bc170f25aa0c2d4687107e0572f2a#8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+source = "git+https://github.com/stellar-registry/perch?rev=9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22#9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22"
 dependencies = [
  "perch-recovery-interface",
  "perch-zk-primitives",
@@ -2220,37 +2220,12 @@ dependencies = [
 
 [[package]]
 name = "soroban-sdk-tools"
-version = "0.1.4"
-source = "git+https://github.com/bitswell-hq/BlaineHeffron__soroban-sdk-tools?rev=87748d5fc133c47515094abb9144722aaa92a292#87748d5fc133c47515094abb9144722aaa92a292"
-dependencies = [
- "soroban-sdk",
- "soroban-sdk-tools-macro 0.1.4",
-]
-
-[[package]]
-name = "soroban-sdk-tools"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a318fecd849f3183bc1ec486d07609e3e5682bbbd35c2b3e56f95228b7a993c"
 dependencies = [
  "soroban-sdk",
- "soroban-sdk-tools-macro 0.1.5",
-]
-
-[[package]]
-name = "soroban-sdk-tools-macro"
-version = "0.1.4"
-source = "git+https://github.com/bitswell-hq/BlaineHeffron__soroban-sdk-tools?rev=87748d5fc133c47515094abb9144722aaa92a292#87748d5fc133c47515094abb9144722aaa92a292"
-dependencies = [
- "darling 0.23.0",
- "heck",
- "proc-macro2",
- "quote",
- "sha2",
- "soroban-spec 28.0.0",
- "soroban-spec-rust 28.0.0",
- "stellar-xdr",
- "syn 2.0.119",
+ "soroban-sdk-tools-macro",
 ]
 
 [[package]]

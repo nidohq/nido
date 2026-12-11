@@ -5,6 +5,8 @@ import {
   addAdminKey,
   adminRules,
   draftToDoc,
+  HYBRID_ADMIN_NOTE,
+  hybridEditProblem,
   isAdminRule,
   nextAdminRuleName,
   adminBaseline,
@@ -18,6 +20,7 @@ import {
   type AdminKeyDraft,
   type SessionDocDraft,
 } from './docDraft.js';
+import { withMainPqKey } from '../pqKey/hybrid.js';
 
 // The account's document limits, as its compiler's `limits()` reports them
 // on the deployed stack (the SDK's caps.test.ts pins these values to Perch's
@@ -507,5 +510,54 @@ describe('a session grant restricted to one recipient', () => {
     expect(validateSessionDocDraft(pay({ recipient: 'nope' }), LIMITS).errors).toContain(
       'Recipient is not a valid C- or G-address.',
     );
+  });
+});
+
+describe('a post-quantum (hybrid) account: every admin rule keeps its post-quantum key', () => {
+  const plain = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY }, Networks.TESTNET);
+  const hybrid = withMainPqKey(
+    plain,
+    'admin',
+    { verifier: perch.TESTNET.mldsaVerifier!, verifierName: perch.TESTNET.mldsaVerifierName! },
+    new Uint8Array(32).fill(0xc0),
+  );
+  const backup: AdminKeyDraft = { name: 'admin-2', signer: { kind: 'delegated', address: G2 } };
+  const passkey: AdminKeyDraft = {
+    name: 'admin-2',
+    signer: { kind: 'passkey', verifier: VERIFIER, publicKeyHex: '04' + 'cd'.repeat(64) },
+  };
+
+  it('refuses another admin key, passkey or delegated, with the note', () => {
+    for (const draft of [backup, passkey]) {
+      expect(validateAdminKeyDraft(draft, hybrid, LIMITS)).toEqual({ ok: false, errors: [HYBRID_ADMIN_NOTE] });
+      expect(() => addAdminKey(hybrid, draft, Networks.TESTNET)).toThrow(HYBRID_ADMIN_NOTE);
+    }
+    expect(HYBRID_ADMIN_NOTE).toMatch(/can't be added as an admin yet/);
+  });
+
+  it('still adds an admin key to a passkey-only account', () => {
+    expect(validateAdminKeyDraft(backup, plain, LIMITS).ok).toBe(true);
+    expect(adminRules(addAdminKey(plain, backup, Networks.TESTNET).doc)).toHaveLength(2);
+  });
+
+  it('refuses any document that adds an admin rule without the post-quantum key', () => {
+    const classicalAdmin = addAdminKey(plain, backup, Networks.TESTNET).doc;
+    const added: PolicyDoc = {
+      ...hybrid,
+      signers: [...hybrid.signers, classicalAdmin.signers.find((s) => s.id === 'admin-2')!],
+      rules: [...hybrid.rules, classicalAdmin.rules.find((r) => r.name === 'admin-2')!],
+    };
+    expect(hybridEditProblem(hybrid, added)).toBe(HYBRID_ADMIN_NOTE);
+    // The founder's rule losing its post-quantum key is the same downgrade.
+    expect(hybridEditProblem(hybrid, plain)).toBe(HYBRID_ADMIN_NOTE);
+  });
+
+  it('leaves app grants and passkey-only accounts alone', () => {
+    const granted = upsertSessionRule(hybrid, draft(), Networks.TESTNET).doc;
+    expect(granted.rules.map((r) => r.name)).toEqual(['admin', 'status-session']);
+    expect(hybridEditProblem(hybrid, granted)).toBeUndefined();
+    expect(hybridEditProblem(hybrid, hybrid)).toBeUndefined();
+    expect(hybridEditProblem(plain, addAdminKey(plain, backup, Networks.TESTNET).doc)).toBeUndefined();
+    expect(hybridEditProblem(null, plain)).toBeUndefined();
   });
 });

@@ -16,6 +16,7 @@ import {
   type FlatDocLimits,
   type PolicyDoc,
 } from '@nidohq/passkey-sdk';
+import { isHybridDoc, isHybridRule } from '../pqKey/hybrid.js';
 import { isContractAddress, isStellarAddress } from './policyDraft.js';
 
 /** The account's document limits: its compiler's `limits()` (perch-js
@@ -414,6 +415,25 @@ export function recoveryEditProblem(current: PolicyDoc | null, next: PolicyDoc):
     : undefined;
 }
 
+/** Why a post-quantum (hybrid) account takes no further admin key. */
+export const HYBRID_ADMIN_NOTE =
+  "This Nido is post-quantum: every admin rule needs its post-quantum key too, so another passkey can't be added as an admin yet.";
+
+/**
+ * Why `next` can't be applied over `current` on a hybrid account
+ * (`isHybridDoc`), or undefined when it can: `next` adds a rule scoped to
+ * the account itself that the post-quantum key does not co-sign, so one
+ * classical signature would hold admin authority again. Rules for other
+ * contracts (app grants, session keys) are not admin rules and pass.
+ */
+export function hybridEditProblem(current: PolicyDoc | null, next: PolicyDoc): string | undefined {
+  if (!isHybridDoc(current)) return undefined;
+  const classical = (doc: PolicyDoc) =>
+    doc.rules.filter((r) => r.scope.type === 'self-admin' && !isHybridRule(doc, r)).map((r) => r.name);
+  const before = new Set(classical(current!));
+  return classical(next).some((name) => !before.has(name)) ? HYBRID_ADMIN_NOTE : undefined;
+}
+
 /** Whether lost-key recovery can restore `rule`: one of its signers is a
  *  credential the recovery member declares replaceable. */
 function recoveryRestores(rule: WireRule, replaceable: readonly string[]): boolean {
@@ -487,6 +507,7 @@ export interface AdminKeyDraft {
 }
 
 export function validateAdminKeyDraft(draft: AdminKeyDraft, base: PolicyDoc, limits: DocLimits): DocValidationResult {
+  if (isHybridDoc(base)) return { ok: false, errors: [HYBRID_ADMIN_NOTE] };
   const errors: string[] = [];
 
   const name = draft.name.trim();
@@ -552,7 +573,9 @@ function adminDraftToDecl(draft: AdminKeyDraft, id: string): WireSigner {
  * Add an admin key: the signer declaration plus its own policy-free
  * self-admin rule (each admin key gets its OWN rule — `all` principals are
  * N-of-N, so sharing one rule would require both keys to co-sign).
- * Precondition: `validateAdminKeyDraft(draft, base, limits).ok`.
+ * Precondition: `validateAdminKeyDraft(draft, base, limits).ok`. Throws on a
+ * hybrid account, whose admin rules each need the post-quantum key too
+ * (`hybridEditProblem`).
  */
 export function addAdminKey(
   base: PolicyDoc,
@@ -574,6 +597,8 @@ export function addAdminKey(
     principals: { type: 'all', signers: [signerId] },
   };
   const doc = rebuildDoc(base, signers, [...base.rules, rule], networkPassphrase);
+  const hybridProblem = hybridEditProblem(base, doc);
+  if (hybridProblem !== undefined) throw new Error(hybridProblem);
   // rebuildDoc may have applied the legacy owner→admin rename under us.
   return {
     doc,

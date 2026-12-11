@@ -26,7 +26,7 @@ import { buildSendOperation } from "../transfer/buildSend.js";
 import { fetchRegistryAddress } from "../policyChainFetch.js";
 import { RPC_URL, NETWORK_PASSPHRASE } from "../network.js";
 import { isClaimableName } from "../claimFlow.js";
-import { recoveryEditProblem } from "../policy/docDraft.js";
+import { hybridEditProblem, recoveryEditProblem } from "../policy/docDraft.js";
 import { fetchAppliedDocument, fetchDocLimits } from "../policy/docPolicyFetch.js";
 
 /**
@@ -103,12 +103,12 @@ export async function buildOperation(
       const doc = parsePolicyDocJson(d.docJson);
       // A request never reconfigures recovery: that is the recovery page's,
       // with whatever approval the account's profile needs.
+      // Nor does it give a post-quantum account an admin rule its
+      // post-quantum key does not co-sign.
       const applied = await fetchAppliedDocument(account);
-      const recoveryProblem = recoveryEditProblem(
-        applied.json === undefined ? null : parsePolicyDocJson(applied.json),
-        doc,
-      );
-      if (recoveryProblem !== undefined) throw new Error(recoveryProblem);
+      const current = applied.json === undefined ? null : parsePolicyDocJson(applied.json);
+      const editProblem = recoveryEditProblem(current, doc) ?? hybridEditProblem(current, doc);
+      if (editProblem !== undefined) throw new Error(editProblem);
       // The apply lands only at the revision the request was composed from.
       const tx = await buildApplyDocTx(doc, {
         account,

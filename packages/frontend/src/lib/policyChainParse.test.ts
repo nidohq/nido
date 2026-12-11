@@ -146,6 +146,7 @@ describe("signer-rule selection over configuration()", () => {
       ruleId: 14,
       ruleName: "admin",
       verifier: "CVERIFIER",
+      signers: [{ kind: "external", verifier: "CVERIFIER", key: key(1) }],
       revision: 7n,
     });
   });

@@ -434,13 +434,37 @@ management calls.
 
 ### Bound Fee Spend
 
-`FEE_LIMIT=1000000000` stroops and `FEE_RESET_PERIOD_SECONDS=86400` cap fee
-spend to 100 XLM/day globally. Without `FEE_LIMIT`, plugin fee tracking is
-disabled.
+`FEE_LIMIT=10000000000` stroops and `FEE_RESET_PERIOD_SECONDS=86400` cap fee
+spend to 1,000 XLM/day globally on testnet (`fly.toml`; `fly.mainnet.toml` sets
+mainnet's own). Without `FEE_LIMIT`, plugin fee tracking is disabled.
 
 Caddy stamps one shared `x-api-key`, so the budget is global, not per origin or
 per user. Per-client API keys and origin-locked CORS are required before
 mainnet.
+
+## Post-quantum (hybrid) calls
+
+A hybrid Nido account (nidohq/nido#409) signs every call with its passkey and
+an ML-DSA-65 key derived from it, so its auth entry carries both signatures:
+about 6.3 KB, in a transaction of about 7.5 KB against 1.7 KB for a
+passkey-only call. Nothing here limits size: Caddy sets no body limit, and the
+Channels plugin charges each call its resource fee plus the inclusion fee
+against `FEE_LIMIT`.
+
+Measured on testnet with throwaway keys (tx `784489db…`, an `execute` transfer
+under an `all[admin, pq]` rule): 10.1 M instructions declared, a 7,520-byte
+envelope, a max fee of 32,445 stroops and 26,479 charged. So the daily budget
+covers about 300,000 hybrid calls. The account's first document, which adds
+the key, cost 0.65 XLM, mostly rent.
+
+`plugins/channels/hybrid.test.ts` pins this against the plugin version the
+relayer runs (the plugin's own validation, channel build, fee calculation and
+budget, fed that call): `cd infra/relayer/plugins/channels && pnpm install
+--frozen-lockfile && pnpm test`.
+
+A second call on the same account a few seconds after the first can be
+refused with `POOL_CAPACITY`: the plugin gives one contract only part of the
+channel pool. That is retryable and not specific to hybrid calls.
 
 ## Operations
 
@@ -566,7 +590,7 @@ Before attempting this upgrade again:
   - **Trust assumption:** soundness depends on fly-proxy **overwriting** `Fly-Client-IP` on
     inbound public traffic (verify on Fly); a client-supplied header would let an attacker
     rotate it and defeat the bucket. Even trusted, per-IP keying is evadable via an IPv6 `/64`,
-    so the **global `FEE_LIMIT` (100 XLM/24h) is the true drain backstop** — this limiter raises
+    so the **global `FEE_LIMIT` (1,000 XLM/24h) is the true drain backstop** — this limiter raises
     the cost of abuse, it is not a hard per-client guarantee.
 - **Metrics:** `METRICS_ENABLED=true` runs the Prometheus server on `:8081`
   (`/debug/metrics/scrape`), scraped by Fly's managed Prometheus (`[metrics]` in `fly.toml`),
