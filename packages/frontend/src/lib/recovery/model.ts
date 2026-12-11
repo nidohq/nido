@@ -381,11 +381,24 @@ export function replacementsToWire(set: perch.ReplacementSet): WireReplacements 
   };
 }
 
-/** The verifiers in `w` other than `verifier`, the deployment's WebAuthn
- *  verifier. A guardian compares the new passkey's check code, which proves
- *  nothing when the credential names a verifier that accepts any signature. */
-export function foreignVerifiers(w: WireReplacements, verifier: string): string[] {
-  return [...new Set(w.signers.map((s) => s.verifier).filter((v) => v !== verifier))];
+/** The verifiers a recovery may declare new credentials under: the
+ *  deployment's WebAuthn verifier, and on a network with hybrid accounts its
+ *  ML-DSA verifier (#422: a hybrid account's recovery replaces both keys). */
+export interface ReplacementVerifiers {
+  webauthn: string;
+  mldsa?: string;
+}
+
+const asVerifiers = (v: string | ReplacementVerifiers): ReplacementVerifiers =>
+  typeof v === 'string' ? { webauthn: v } : v;
+
+/** The verifiers in `w` other than the deployment's (`verifiers`). A guardian
+ *  compares the new credentials' check codes, which prove nothing when a
+ *  credential names a verifier that accepts any signature. */
+export function foreignVerifiers(w: WireReplacements, verifiers: string | ReplacementVerifiers): string[] {
+  const known = asVerifiers(verifiers);
+  const allowed = new Set([known.webauthn, ...(known.mldsa ? [known.mldsa] : [])]);
+  return [...new Set(w.signers.map((s) => s.verifier).filter((v) => !allowed.has(v)))];
 }
 
 /** A bare uncompressed P-256 point (`04 || x || y`), the only key the
@@ -394,15 +407,21 @@ export function foreignVerifiers(w: WireReplacements, verifier: string): string[
  *  the key that would sign. */
 const PLAIN_PASSKEY = /^04[0-9a-f]{128}$/;
 
+/** A derived ML-DSA key's commitment: `sha256(public key)`, 32 bytes, the
+ *  only key the recover page declares under the ML-DSA verifier. */
+const PQ_COMMITMENT = /^[0-9a-f]{64}$/;
+
 /** Why a guardian must not approve an attempt link, or `undefined` when the
  *  link carries the replacement set the attempt bound on chain (`boundHash`),
- *  every new credential is checked by `verifier`, and every new key is a
- *  plain passkey public key. */
+ *  every new credential is checked by one of the deployment's `verifiers`,
+ *  and every new key is in the form Nido creates for that verifier: a plain
+ *  passkey public key, or a derived ML-DSA key's 32-byte commitment. */
 export function attemptLinkProblem(
   replacements: WireReplacements | undefined,
   boundHash: Uint8Array,
-  verifier: string,
+  verifiers: string | ReplacementVerifiers,
 ): string | undefined {
+  const known = asVerifiers(verifiers);
   if (!replacements) {
     return 'The link does not say which new passkey would take over. Ask your friend for a fresh link.';
   }
@@ -410,11 +429,18 @@ export function attemptLinkProblem(
   if (hex(declared) !== hex(boundHash)) {
     return 'This link’s replacement does not match the attempt on chain.';
   }
-  if (foreignVerifiers(replacements, verifier).length) {
+  if (foreignVerifiers(replacements, known).length) {
     return 'This link’s new passkey is checked by an unknown contract, not Nido’s passkey verifier.';
   }
-  if (replacements.signers.some((s) => !PLAIN_PASSKEY.test(s.key))) {
+  const malformed = (s: WireReplacements['signers'][number]) =>
+    s.verifier === known.mldsa ? !PQ_COMMITMENT.test(s.key) : !PLAIN_PASSKEY.test(s.key);
+  if (replacements.signers.some(malformed)) {
     return 'This link’s new passkey key is not in the form Nido creates.';
+  }
+  // A post-quantum key alone is never a recovery Nido makes: it always comes
+  // with the new passkey it was derived from.
+  if (known.mldsa && replacements.signers.every((s) => s.verifier === known.mldsa)) {
+    return 'This link replaces only a post-quantum key, without a new passkey.';
   }
   return undefined;
 }

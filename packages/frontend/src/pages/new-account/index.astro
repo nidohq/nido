@@ -336,7 +336,6 @@ import { NETWORK_LABEL } from "../../lib/network";
   import { publishedMlDsaVerifier, rpcFetchHash } from "../../lib/pqKey/registry";
   import {
     enrolMainKey,
-    expectsHybrid,
     planMainKey,
     PQ_BROWSER_NOTICE,
     pqBrowserNoticeUpFront,
@@ -944,13 +943,8 @@ import { NETWORK_LABEL } from "../../lib/network";
   // choice (deploy only starts once that's resolved — see proceedToDeploy).
   async function completeRegistration(credential: PublicKeyCredential) {
     registerCredential(credential);
-    // Recovery doesn't take hybrid accounts yet (#422): don't offer it for
-    // one this setup expects to make.
-    const hybridExpected = expectsHybrid({ verifier: await pqVerifier, prfEnabledAtCreate, declined: pqDeclined });
-    $enrollNowBtn.classList.toggle("hidden", hybridExpected);
-    $enrollIntro.textContent = hybridExpected
-      ? "Your wallet is ready."
-      : "Your wallet is ready. You can choose who helps you back in if you lose this passkey now, or anytime later from Security.";
+    $enrollIntro.textContent =
+      "Your wallet is ready. You can choose who helps you back in if you lose this passkey now, or anytime later from Security.";
 
     $passkeySection.classList.add("hidden");
     $accountChip.classList.add("hidden");

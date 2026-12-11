@@ -209,7 +209,10 @@ async function describe(request: GuardianRequest, doc: PolicyDoc, controller: st
     if (sub.action !== 'lost-key' && sub.action !== 'compromise') {
       return refuse('This link does not name a recovery attempt.');
     }
-    const problem = attemptLinkProblem(request.replacements, sub.replacementsHash, requireDeployment().webauthnVerifier);
+    const problem = attemptLinkProblem(request.replacements, sub.replacementsHash, {
+      webauthn: requireDeployment().webauthnVerifier,
+      mldsa: requireDeployment().mldsaVerifier,
+    });
     if (problem) return refuse(problem);
     const who = request.replacements!.signers
       .map((r) => `<p style="margin:0;">New passkey for <strong>${esc(r.signerId)}</strong> has check code <code class="mono">${esc(passkeyCheckCode(r.key))}</code>. Ask your friend to read you the check code their recovery page shows; approve only if every character matches.</p>`)
