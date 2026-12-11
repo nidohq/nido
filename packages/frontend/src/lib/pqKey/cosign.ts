@@ -29,10 +29,11 @@ import {
 } from './derive';
 import { hasOtherExternalSigner, mlDsaVerifiersOf, ruleCosigners } from './hybrid';
 import { signSigData } from './key';
-import { currentUserAgent, prfCreateGoesToSecurityKeys } from './prf';
+import { currentUserAgent, prfBlockedHere } from './prf';
 
 /** Thrown before any prompt where this browser would send the PRF read to
- *  security keys alone (`prfCreateGoesToSecurityKeys`). */
+ *  security keys alone and the person hasn't chosen to try here
+ *  (`prfBlockedHere`). */
 export class BrowserCantSign extends Error {
   constructor() {
     super("This browser can't sign for this Nido. Open it in Safari or Chrome.");
@@ -87,7 +88,7 @@ export async function mainKeyCosigner(
   if (others > 0) {
     throw new Error("This rule needs a signer this device doesn't hold besides its passkey and post-quantum key.");
   }
-  if (prfCreateGoesToSecurityKeys(deps.userAgent ?? currentUserAgent())) throw new BrowserCantSign();
+  if (prfBlockedHere(deps.userAgent ?? currentUserAgent())) throw new BrowserCantSign();
   const store = deps.store ?? localStorage;
   const record = loadMainKeyRecord(account, store);
   const derivation = derivationFor(record, pq.commitment);

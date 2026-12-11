@@ -135,6 +135,21 @@ describe('planMainKey', () => {
     expect(firstRead).not.toHaveBeenCalled();
   });
 
+  it('reads the PRF output in Firefox on a Mac after "Try anyway", and not after a failed try', async () => {
+    const tried = { getItem: () => 'on' };
+    const firstRead = vi.fn(async () => prf);
+    const plan = await planMainKey({ verifier: VERIFIER, prfEnabledAtCreate: true, firstRead, userAgent: FIREFOX_MAC, store: tried });
+    expect(plan.kind).toBe('hybrid');
+    expect(firstRead).toHaveBeenCalledOnce();
+
+    const failed = { getItem: () => 'failed' };
+    const again = vi.fn(async () => prf);
+    expect(
+      await planMainKey({ verifier: VERIFIER, prfEnabledAtCreate: true, firstRead: again, userAgent: FIREFOX_MAC, store: failed }),
+    ).toEqual({ kind: 'passkey-only', reason: 'browser' });
+    expect(again).not.toHaveBeenCalled();
+  });
+
   it('reads as before in Safari on a Mac', async () => {
     const firstRead = vi.fn(async () => prf);
     const plan = await planMainKey({ verifier: VERIFIER, prfEnabledAtCreate: true, firstRead, userAgent: SAFARI_MAC });
@@ -392,17 +407,20 @@ describe('what setup offers before deploy when no post-quantum key came back', (
 describe('the first screen, in a browser that can only offer security keys', () => {
   it('shows the notice before any passkey exists, where the network makes hybrid accounts', () => {
     expect(pqBrowserNoticeUpFront(VERIFIER, FIREFOX_MAC)).toBe(true);
+    expect(pqBrowserNoticeUpFront(VERIFIER, FIREFOX_MAC, { getItem: () => 'on' })).toBe(false);
+    expect(pqBrowserNoticeUpFront(VERIFIER, FIREFOX_MAC, { getItem: () => 'failed' })).toBe(true);
     expect(pqBrowserNoticeUpFront(null, FIREFOX_MAC)).toBe(false);
     expect(pqBrowserNoticeUpFront(VERIFIER, SAFARI_MAC)).toBe(false);
   });
 
-  it("says why, and offers 'Copy link' and 'Continue without it'", () => {
+  it("says why, and offers 'Copy link', 'Try anyway' and 'Continue without it'", () => {
     expect(PQ_BROWSER_NOTICE).toEqual({
       title: 'Post-quantum protection needs Safari or Chrome on this Mac.',
       body:
-        "Firefox-based browsers can't create post-quantum keys on this version of macOS yet. " +
-        'Open this page in Safari or Chrome to set up your Nido with post-quantum protection.',
+        "Firefox-based browsers can't create post-quantum keys on older versions of macOS. " +
+        "Open this page in Safari or Chrome, or try here if you're on macOS 26.4 or later.",
       copy: 'Copy link',
+      tryAnyway: 'Try anyway',
       continueWithout: 'Continue without it',
     });
   });
