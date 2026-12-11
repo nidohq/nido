@@ -8,6 +8,7 @@ import Toast from '../../components/Toast.astro';
 import PasskeySheet from '../../components/PasskeySheet.astro';
 import Icon from '../../components/Icon.astro';
 import Nest from '../../components/Nest.astro';
+import RecoveryWarning from '../../components/RecoveryWarning.astro';
 ---
 <NidoLayout title="Security">
   <div class="col-scroll scroll-hide screen-in">
@@ -25,14 +26,8 @@ import Nest from '../../components/Nest.astro';
         The people and devices that can help you get back in.
       </p>
 
-      <!-- Recovery in progress: driven by the controller's activity gate. -->
-      <div id="recovery-attempt-banner" class="alert danger" role="alert" hidden style="margin-top:10px;">
-        <Icon name="clock" size={18} class="alert-ico" />
-        <div style="flex:1;">
-          <div id="recovery-attempt-text">A recovery is under way on this Nido.</div>
-          <a href="/security/recovery/" style="font-weight:700;">See who can cancel it</a>
-        </div>
-      </div>
+      <!-- A recovery approved or being asked for (lib/recovery/warning.ts). -->
+      <RecoveryWarning style="margin-top:10px;" />
 
       <div class="card-grid" id="security-grid">
         <!-- ============ Trusted friends (recovery) ============ -->
@@ -335,13 +330,12 @@ import Nest from '../../components/Nest.astro';
       delegationList.innerHTML = `<p class="mut" style="font-size:13px;">Couldn't load: ${msg}</p>`;
     }
 
-    // Recovery summary + in-progress banner. Best-effort: a failure here must
-    // never break the rest of the Security page.
+    // Recovery summary. Best-effort: a failure here must never break the rest
+    // of the Security page.
     void renderRecoverySummary(account);
   }
 
-  /** The recovery card's one-line summary, and the banner while an attempt
-   *  is authorized. */
+  /** The recovery card's one-line summary. */
   async function renderRecoverySummary(acc: string): Promise<void> {
     const summaryEl = document.getElementById('recovery-summary')!;
     if (!perchDeployment()) {
@@ -355,13 +349,6 @@ import Nest from '../../components/Nest.astro';
         return;
       }
       summaryEl.textContent = `${PROFILE_TEXT[state.summary.profile].title}. ${MODE_TEXT[state.summary.mode]}.`;
-      if (state.gate?.authorized_attempt != null) {
-        const banner = document.getElementById('recovery-attempt-banner')!;
-        document.getElementById('recovery-attempt-text')!.textContent = state.gate.frozen
-          ? 'A recovery was approved. This Nido is frozen until it finishes or is cancelled.'
-          : 'A recovery was approved and is waiting out its delay.';
-        banner.hidden = false;
-      }
     } catch {
       summaryEl.textContent = "Couldn't read recovery right now";
     }

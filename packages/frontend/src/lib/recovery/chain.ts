@@ -23,6 +23,7 @@ import { applyDocWithPasskey, getSubmitter, signAndSubmit } from '../primaryPass
 import { submitGuardianOp, submitPermissionlessOp } from '../recoverySubmit.js';
 import { requireDeployment } from './deployment.js';
 import { summarizeRecovery, type RecoverySummary } from './model.js';
+import { mayBeCollecting, recoveryWarning, type AttemptAt, type RecoveryWarning } from './warning.js';
 
 /** The guardian rule name a guardian's document scopes to the controller. */
 export const GUARDIAN_RULE = 'guardian';
@@ -53,8 +54,7 @@ export interface RecoveryState {
 
 /** What the account's applied document says about recovery, and whether an
  *  attempt is authorized right now at the account's own controller. */
-export async function readRecoveryState(account: string): Promise<RecoveryState> {
-  const client = recoveryClient();
+export async function readRecoveryState(account: string, client = recoveryClient()): Promise<RecoveryState> {
   const { revision, canonical } = await client.document(account);
   const wiring = await client.wiring(account);
   const doc = canonical ? parsePolicyDocJson(canonical) : undefined;
@@ -63,6 +63,42 @@ export async function readRecoveryState(account: string): Promise<RecoveryState>
     ? await Promise.all([client.activityGate(account), client.epoch(account)])
     : [undefined, 0n];
   return { doc, revision, summary, wiring, gate, epoch };
+}
+
+/** How many of the newest attempt ids the warning looks at for one still
+ *  collecting. Anyone can open attempts, so this bounds the reads a page
+ *  makes; an authorized attempt is found through the gate, never a scan. */
+export const COLLECTING_SCAN = 4;
+
+/** The recovery warning for `account`'s owner, or `undefined` when there is
+ *  nothing to say (recovery off, or no live attempt). */
+export async function readRecoveryWarning(account: string): Promise<RecoveryWarning | undefined> {
+  const client = recoveryClient();
+  const state = await readRecoveryState(account, client);
+  if (!state.summary) return undefined;
+  const ledger = await latestLedger();
+  const authorizedId = state.gate?.authorized_attempt;
+  if (authorizedId != null) {
+    const id = BigInt(authorizedId);
+    const attempt = await client.attempt(account, id);
+    return recoveryWarning({
+      summary: state.summary,
+      gate: state.gate,
+      authorized: attempt && { id, attempt },
+      collecting: [],
+      ledger,
+    });
+  }
+  const collecting: AttemptAt[] = [];
+  const next = await client.nextAttemptId(account);
+  const oldest = next > BigInt(COLLECTING_SCAN) ? next - BigInt(COLLECTING_SCAN) : 0n;
+  for (let id = next - 1n; id >= oldest; id--) {
+    const attempt = await client.attempt(account, id);
+    if (attempt && mayBeCollecting(attempt, state.epoch, ledger) && (await client.attemptLive(account, id))) {
+      collecting.push({ id, attempt });
+    }
+  }
+  return recoveryWarning({ summary: state.summary, gate: state.gate, authorized: undefined, collecting, ledger });
 }
 
 /** The account's applied document, or, before its first `apply_doc`, the
