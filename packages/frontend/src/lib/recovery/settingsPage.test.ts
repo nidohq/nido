@@ -75,7 +75,8 @@ vi.mock('../recoveryBackupPrompt.js', () => ({ markBackupSetUp: vi.fn() }));
 
 import { applyDoc, submitOpen } from './chain.js';
 import { collectCondition } from './ui.js';
-import { HYBRID_RECOVERY_NOTE, mountRecoverySettings } from './settingsPage';
+import { mountRecoverySettings } from './settingsPage';
+import { adminSignerIds } from './model';
 import { summarizeRecovery } from './model';
 import { withMainPqKey } from '../pqKey/hybrid';
 
@@ -235,16 +236,21 @@ describe('settings page: a post-quantum (hybrid) account', () => {
     };
   };
 
-  it('cannot enrol recovery yet: the page says so and offers no setup', async () => {
-    unenrolled(
-      withMainPqKey(passkeyOnly(), 'admin', { verifier: contract(40), verifierName: 'perch-mldsa-verifier@0.2.0' }, new Uint8Array(32).fill(1)),
-    );
+  const hybrid = () =>
+    withMainPqKey(passkeyOnly(), 'admin', { verifier: contract(40), verifierName: 'perch-mldsa-verifier@0.2.0' }, new Uint8Array(32).fill(1));
+
+  it('offers recovery setup (#422), with no "not available" note', async () => {
+    unenrolled(hybrid());
     const root = await mount();
-    expect(root.querySelector('[data-hybrid-recovery]')?.textContent).toBe(HYBRID_RECOVERY_NOTE);
-    expect(root.textContent).toMatch(/Recovery for post-quantum Nidos is not available yet/);
-    expect(root.textContent).not.toMatch(/Set up recovery|Turn on recovery/);
-    expect(root.querySelector('button.btn.primary')).toBeNull();
-    expect(applyDoc).not.toHaveBeenCalled();
+    expect(root.querySelector('[data-hybrid-recovery]')).toBeNull();
+    expect(root.textContent).not.toMatch(/not available yet/);
+    expect(root.textContent).toMatch(/Turn on recovery/);
+  });
+
+  it('enrols both the passkey and its post-quantum key as replaceable', () => {
+    // The settings page declares `replaceable: adminSignerIds(base)`: on a
+    // hybrid account that is both slots of the `all[admin, pq]` admin rule.
+    expect(adminSignerIds(hybrid()).sort()).toEqual(['admin', 'pq']);
   });
 
   it('still offers recovery setup to a passkey-only account', async () => {
