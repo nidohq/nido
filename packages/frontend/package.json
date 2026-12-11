@@ -20,6 +20,7 @@
     "@noble/curves": "^2.2.0",
     "@noble/hashes": "^2.2.0",
     "@noble/post-quantum": "0.6.1",
+    "@scure/bip39": "2.2.0",
     "@stellar-registry/perch-interpreter": "^0.2.0",
     "@stellar-registry/perch-zk": "0.2.0",
     "@stellar/stellar-sdk": "^17.0.1",

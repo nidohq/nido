@@ -62,23 +62,28 @@ function pngSize(network: string, src: string): string {
   return `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`;
 }
 
-/** Bytes of script a page loads: its module scripts and every chunk they
- *  import, transitively. */
-function scriptBytes(network: string, path: string): number {
+/** The scripts a page (its directory, or an `.html` file) loads up front: its
+ *  module scripts and every chunk they import statically, transitively. A
+ *  dynamic `import("./x.js")` is not followed. */
+function staticScripts(network: string, path: string): string[] {
   const dir = outDirs.get(network)!;
-  const html = readFileSync(join(dir, path, "index.html"), "utf8");
+  const html = readFileSync(join(dir, path.endsWith(".html") ? path : join(path, "index.html")), "utf8");
   const queue = [...html.matchAll(/<script[^>]*\ssrc="(\/_astro\/[^"]+\.js)"/g)].map((m) => m[1]!);
   const seen = new Set<string>();
-  let bytes = 0;
   while (queue.length > 0) {
     const file = queue.shift()!;
     if (seen.has(file) || !existsSync(join(dir, file))) continue;
     seen.add(file);
     const src = readFileSync(join(dir, file), "utf8");
-    bytes += src.length;
     for (const m of src.matchAll(/(?:from|import)\s*"\.\/([^"]+\.js)"/g)) queue.push(`/_astro/${m[1]}`);
   }
-  return bytes;
+  return [...seen];
+}
+
+/** Bytes of script a page loads up front ({@link staticScripts}). */
+function scriptBytes(network: string, path: string): number {
+  const dir = outDirs.get(network)!;
+  return staticScripts(network, path).reduce((n, file) => n + readFileSync(join(dir, file), "utf8").length, 0);
 }
 
 const chips = (doc: Document) => Array.from(doc.querySelectorAll(".chip"), (c) => c.textContent!.trim());
@@ -155,5 +160,44 @@ describe.each(NETWORKS)("a $network build", ({ network, label, other, appName })
 
   it(network === "testnet" ? "calls the landing page a demo with no real funds" : "never calls itself a demo with no real funds", () => {
     expect(page(network, "").body.textContent!.includes("no real funds")).toBe(network === "testnet");
+  });
+});
+
+// The post-quantum key's preview test verifier (lib/pqKey/testStack.ts):
+// absent from a mainnet build, and in a testnet build a chunk of its own that
+// only the Security page can import, on demand, on a preview host once the
+// person opts in. test.nido.fyi serves this same testnet build; the host
+// check keeps it from loading there (testStack.test.ts).
+describe("the test-stack config", () => {
+  const testStack = JSON.parse(readFileSync(join(FRONTEND, "src/lib/pqKey/perch-test-stack.testnet.json"), "utf8"));
+
+  /** Every emitted file of a build that names the test stack's ML-DSA
+   *  verifier or its registry. */
+  function naming(network: string): string[] {
+    const dir = outDirs.get(network)!;
+    return readdirSync(dir, { recursive: true, encoding: "utf8" })
+      .filter((f) => /\.(js|html|json)$/.test(f))
+      .filter((f) => {
+        const text = readFileSync(join(dir, f), "utf8");
+        return text.includes(testStack.mldsaVerifier) || text.includes(testStack.verifiersRegistry);
+      });
+  }
+
+  it("is not in a mainnet build, whose Security page keeps the key card hidden", () => {
+    expect(naming("mainnet")).toEqual([]);
+    expect(page("mainnet", "security").querySelector("#pq-cell")?.hasAttribute("hidden")).toBe(true);
+  });
+
+  it("is never loaded up front by a testnet build's pages, and only the Security page can import it", () => {
+    const files = naming("testnet");
+    expect(files).toHaveLength(1);
+    const chunk = files[0]!.replace(/^.*\//, "");
+    expect(files[0]).toMatch(/^_astro\/.+\.js$/);
+    for (const html of installablePages("testnet")) {
+      const scripts = staticScripts("testnet", html);
+      expect([html, scripts.some((s) => s.endsWith(`/${chunk}`))]).toEqual([html, false]);
+      const mentions = scripts.some((s) => readFileSync(join(outDirs.get("testnet")!, s), "utf8").includes(chunk));
+      expect([html, mentions]).toEqual([html, html === "security/index.html"]);
+    }
   });
 });

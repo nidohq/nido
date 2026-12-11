@@ -33,26 +33,40 @@ export function prfBytes(value: unknown): Uint8Array | null {
 
 /** What a ceremony's `getClientExtensionResults()` says about PRF: whether
  *  the authenticator reported support (`enabled`, at `create()` only;
- *  `undefined` when it said nothing), and the first output, normalised.
- *  Never throws. */
-export function prfResult(extensionResults: unknown): { enabled: boolean | undefined; first: Uint8Array | null } {
+ *  `undefined` when it said nothing), and the first and second outputs,
+ *  normalised. Never throws. */
+export function prfResult(extensionResults: unknown): {
+  enabled: boolean | undefined;
+  first: Uint8Array | null;
+  second: Uint8Array | null;
+} {
   try {
-    const prf = (extensionResults as { prf?: { enabled?: unknown; results?: { first?: unknown } } } | null)?.prf;
+    const prf = (
+      extensionResults as { prf?: { enabled?: unknown; results?: { first?: unknown; second?: unknown } } } | null
+    )?.prf;
     return {
       enabled: typeof prf?.enabled === 'boolean' ? prf.enabled : undefined,
       first: prfBytes(prf?.results?.first),
+      second: prfBytes(prf?.results?.second),
     };
   } catch {
-    return { enabled: undefined, first: null };
+    return { enabled: undefined, first: null, second: null };
   }
 }
 
-/** The `prf` extension input that evaluates `salt`, for `create()` or
+function saltBuffer(salt: Uint8Array): ArrayBuffer {
+  const out = new ArrayBuffer(salt.byteLength);
+  new Uint8Array(out).set(salt);
+  return out;
+}
+
+/** The `prf` extension input that evaluates `salt`, and `second` too when
+ *  given (one ceremony evaluates at most two salts), for `create()` or
  *  `get()`. */
-export function prfEvalExtension(salt: Uint8Array): AuthenticationExtensionsClientInputs {
-  const first = new ArrayBuffer(salt.byteLength);
-  new Uint8Array(first).set(salt);
-  return { prf: { eval: { first } } } as AuthenticationExtensionsClientInputs;
+export function prfEvalExtension(salt: Uint8Array, second?: Uint8Array): AuthenticationExtensionsClientInputs {
+  return {
+    prf: { eval: { first: saltBuffer(salt), ...(second ? { second: saltBuffer(second) } : {}) } },
+  } as AuthenticationExtensionsClientInputs;
 }
 
 /**

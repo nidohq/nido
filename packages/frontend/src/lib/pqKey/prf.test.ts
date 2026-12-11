@@ -68,14 +68,22 @@ describe('prfBytes: the shapes a PRF result arrives in', () => {
 
 describe('prfResult: a ceremony\'s extension results', () => {
   it('reads support at create() and the first output', () => {
-    expect(prfResult({ prf: { enabled: true } })).toEqual({ enabled: true, first: null });
-    expect(prfResult({ prf: { enabled: false } })).toEqual({ enabled: false, first: null });
+    expect(prfResult({ prf: { enabled: true } })).toEqual({ enabled: true, first: null, second: null });
+    expect(prfResult({ prf: { enabled: false } })).toEqual({ enabled: false, first: null, second: null });
     expect(hex(prfResult({ prf: { results: { first: Array.from(out) } } }).first)).toBe(hex(out));
+  });
+
+  it('reads the second output apart from the first', () => {
+    const other = out.map((b) => b ^ 0xff);
+    const got = prfResult({ prf: { results: { first: out.slice().buffer, second: Array.from(other) } } });
+    expect(hex(got.first)).toBe(hex(out));
+    expect(hex(got.second)).toBe(hex(other));
+    expect(prfResult({ prf: { results: { first: out.slice().buffer } } }).second).toBeNull();
   });
 
   it('says nothing when the browser said nothing', () => {
     for (const v of [undefined, null, {}, { prf: {} }, { prf: { enabled: 'yes' } }]) {
-      expect(prfResult(v)).toEqual({ enabled: undefined, first: null });
+      expect(prfResult(v)).toEqual({ enabled: undefined, first: null, second: null });
     }
   });
 });
@@ -86,5 +94,16 @@ describe('prfEvalExtension', () => {
     const ext = prfEvalExtension(salt) as { prf: { eval: { first: ArrayBuffer } } };
     expect(ext.prf.eval.first).toBeInstanceOf(ArrayBuffer);
     expect(new TextDecoder().decode(ext.prf.eval.first)).toBe('nido/mldsa/main/prf/v1');
+    expect('second' in ext.prf.eval).toBe(false);
+  });
+
+  it('evaluates a second salt alongside the first', () => {
+    const enc = new TextEncoder();
+    const ext = prfEvalExtension(enc.encode('one'), enc.encode('two')) as {
+      prf: { eval: { first: ArrayBuffer; second: ArrayBuffer } };
+    };
+    expect(new TextDecoder().decode(ext.prf.eval.first)).toBe('one');
+    expect(ext.prf.eval.second).toBeInstanceOf(ArrayBuffer);
+    expect(new TextDecoder().decode(ext.prf.eval.second)).toBe('two');
   });
 });
