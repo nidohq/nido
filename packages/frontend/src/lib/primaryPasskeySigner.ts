@@ -26,7 +26,8 @@ import {
 } from '@nidohq/passkey-sdk';
 import { resolveSignerRule } from './policyChainFetch.js';
 import { NO_DEVICE_PASSKEY } from './devicePasskey.js';
-import { prfBytes } from './webauthnPrf';
+import { mainKeyCosigner, otherDeviceHint } from './pqKey/cosign';
+import { prfEvalExtension, prfResult } from './pqKey/prf';
 import {
   relayerEnabled,
   signatureExpirationOffset,
@@ -167,14 +168,9 @@ async function prepareInvocation(
   };
 }
 
-/** A WebAuthn assertion over `challenge` by the stored credential. */
-async function passkeyAssertion(challenge: Uint8Array, credentialId: unknown): Promise<PasskeySignature> {
-  return (await passkeyCeremony(challenge, credentialId)).signature;
-}
-
-/** Ask a passkey ceremony for the WebAuthn PRF secret of `salt` too, and hand
- *  it (or `null` where the authenticator gives none) to `use` before anything
- *  is submitted. `use` may throw to stop the operation there. */
+/** Ask a passkey ceremony for the WebAuthn PRF output of `salt` too, and
+ *  hand it (or `null` where the authenticator gives none) to `use` before
+ *  anything is submitted. `use` may throw to stop the operation there. */
 export interface PrfRequest {
   salt: Uint8Array;
   use(output: Uint8Array | null): void | Promise<void>;
@@ -186,14 +182,45 @@ function arrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return out;
 }
 
-/** One passkey ceremony over `challenge`: its assertion, and the PRF secret
- *  for `prfSalt` when one is asked for and the authenticator gives a usable
- *  one (`prfBytes`); `null` otherwise. */
+/** The PRF salts one ceremony evaluates, and where each output goes. A
+ *  hybrid rule's derived key needs its derivation salt (`derivationSalt`);
+ *  a caller's `request` (a post-quantum key's sealed copy) rides along as the
+ *  second salt, since one ceremony evaluates up to two. Without a derived
+ *  key, `request` is the first. */
+function ceremonyPrf(
+  derivationSalt: Uint8Array | undefined,
+  request: PrfRequest | undefined,
+): { salts?: { first: Uint8Array; second?: Uint8Array }; derived(o: CeremonyPrfOutput): Uint8Array | null; requested(o: CeremonyPrfOutput): Uint8Array | null } {
+  if (derivationSalt) {
+    return {
+      salts: { first: derivationSalt, ...(request ? { second: request.salt } : {}) },
+      derived: (o) => o.first,
+      requested: (o) => o.second,
+    };
+  }
+  return {
+    ...(request ? { salts: { first: request.salt } } : {}),
+    derived: () => null,
+    requested: (o) => o.first,
+  };
+}
+
+interface CeremonyPrfOutput {
+  first: Uint8Array | null;
+  second: Uint8Array | null;
+}
+
+/** One passkey ceremony over `challenge` by the stored credential, with
+ *  `userVerification: "required"`: its assertion, and the PRF outputs for
+ *  `prf`'s salts when asked for and the authenticator gives usable ones
+ *  (`pqKey/prf.ts`); `null` otherwise. `hints` (WebAuthn Level 3) lets the
+ *  browser offer a phone over QR first. */
 async function passkeyCeremony(
   challenge: Uint8Array,
   credentialId: unknown,
-  prfSalt?: Uint8Array,
-): Promise<{ signature: PasskeySignature; prfOutput: Uint8Array | null }> {
+  prf?: { first: Uint8Array; second?: Uint8Array },
+  hints?: string[],
+): Promise<{ signature: PasskeySignature; prf: CeremonyPrfOutput }> {
   const assertion = (await navigator.credentials.get({
     publicKey: {
       challenge: arrayBuffer(challenge),
@@ -201,32 +228,29 @@ async function passkeyCeremony(
       allowCredentials: [{ id: credentialId as Uint8Array<ArrayBuffer>, type: 'public-key' }],
       userVerification: 'required',
       timeout: 60000,
-      ...(prfSalt
-        ? { extensions: { prf: { eval: { first: arrayBuffer(prfSalt) } } } as AuthenticationExtensionsClientInputs }
-        : {}),
-    },
+      ...(prf ? { extensions: prfEvalExtension(prf.first, prf.second) } : {}),
+      ...(hints ? { hints } : {}),
+    } as PublicKeyCredentialRequestOptions,
   })) as PublicKeyCredential | null;
   if (!assertion) throw new Error('Passkey signing was cancelled.');
   const response = assertion.response as AuthenticatorAssertionResponse;
-  const prf = (assertion.getClientExtensionResults() as { prf?: { results?: { first?: unknown } } }).prf;
   return {
     signature: parseAssertionResponse({
       authenticatorData: response.authenticatorData,
       clientDataJSON: response.clientDataJSON,
       signature: response.signature,
     }),
-    prfOutput: prfSalt ? prfBytes(prf?.results?.first) : null,
+    prf: prf ? prfResult(assertion.getClientExtensionResults()) : { first: null, second: null },
   };
 }
 
-/** The PRF secret for `salt` from one passkey ceremony over a random
- *  challenge that signs nothing: what unlocks a key sealed with it. `null`
- *  where the authenticator gives none. */
+/** The PRF output for `salt` from one passkey ceremony over a random
+ *  challenge that signs nothing. `null` where the authenticator gives none. */
 export async function passkeyPrfSecret(account: string, salt: Uint8Array): Promise<Uint8Array | null> {
   const cred = loadCredential(account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
   const challenge = crypto.getRandomValues(new Uint8Array(32));
-  return (await passkeyCeremony(challenge, cred.credentialId, salt)).prfOutput;
+  return (await passkeyCeremony(challenge, cred.credentialId, { first: salt })).prf.first;
 }
 
 /** Submit a prepared invocation whose `AuthPayload` is injected, and wait
@@ -304,6 +328,8 @@ export async function signAndSubmit(args: {
   const resolved = await resolveSignerRule(args.account, cred.publicKey, args.ruleName);
   if (!resolved) throw new Error(NOT_REGISTERED);
   const verifierAddress = args.verifierAddress ?? resolved.verifier;
+  // A hybrid rule also needs the passkey's derived ML-DSA key (pqKey/cosign.ts).
+  const cosigner = await mainKeyCosigner(args.account, resolved.signers, cred.publicKey);
 
   args.onProgress?.({ phase: "build" });
   const prepared = await prepareInvocation(args.operation);
@@ -328,18 +354,37 @@ export async function signAndSubmit(args: {
   const authHashHex = buf2hex(challengeBytes);
 
   args.onProgress?.({ phase: "sign" });
-  const { signature: parsed, prfOutput } = await passkeyCeremony(challengeBytes, cred.credentialId, args.prf?.salt);
-  await args.prf?.use(prfOutput);
-  // stellar-sdk 17 transactions are immutable: submit the signed copy.
-  const assembledTx = injectPasskeySignature(
-    prepared.assembledTx,
-    parsed,
-    verifierAddress,
-    hex2buf(cred.publicKey),
-    prepared.lastLedger,
-    prepared.expirationOffset,
-    contextRuleIds,
+  const prfPlan = ceremonyPrf(cosigner?.derivation.prfSalt, args.prf);
+  const { signature: parsed, prf } = await passkeyCeremony(
+    challengeBytes,
+    cred.credentialId,
+    prfPlan.salts,
+    otherDeviceHint(args.account),
   );
+  await args.prf?.use(prfPlan.requested(prf));
+  // stellar-sdk 17 transactions are immutable: submit the signed copy.
+  const assembledTx = cosigner
+    ? injectAuthPayloadXdr(
+        prepared.assembledTx,
+        perch.buildAuthPayload({ account: args.account, revision: resolved.revision, ruleIds: contextRuleIds }, [
+          {
+            signer: { kind: 'external', verifier: verifierAddress, key: hex2buf(cred.publicKey) },
+            signature: webAuthnSigDataBytes(parsed),
+          },
+          cosigner.sign(args.account, prfPlan.derived(prf), new Uint8Array(challengeBytes)),
+        ]),
+        prepared.lastLedger,
+        prepared.expirationOffset,
+      )
+    : injectPasskeySignature(
+        prepared.assembledTx,
+        parsed,
+        verifierAddress,
+        hex2buf(cred.publicKey),
+        prepared.lastLedger,
+        prepared.expirationOffset,
+        contextRuleIds,
+      );
 
   const sent = await submitPrepared({ ...prepared, assembledTx }, args.onProgress);
   return { ...sent, authHashHex };
@@ -364,7 +409,8 @@ export async function applyDocWithPasskey(args: {
   baseRevision: bigint;
   approvalValidUntil?: number;
   onProgress?: Progress;
-  /** Also ask the signing ceremony for a PRF secret. */
+  /** Also ask the signing ceremony for a PRF output (alongside a hybrid
+   *  rule's own, as the ceremony's second salt). */
   prf?: PrfRequest;
 }): Promise<{ hash: string; revision: bigint }> {
   const cred = loadCredential(args.account);
@@ -378,6 +424,8 @@ export async function applyDocWithPasskey(args: {
   });
   const signer = await resolveSignerRule(args.account, cred.publicKey);
   if (!signer) throw new Error(NOT_REGISTERED);
+  // A hybrid admin rule also needs the passkey's derived ML-DSA key.
+  const cosigner = await mainKeyCosigner(args.account, signer.signers, cred.publicKey);
 
   let hash = '';
   const transport: perch.ApplyDocTransport = {
@@ -427,17 +475,21 @@ export async function applyDocWithPasskey(args: {
       async sign(request) {
         args.onProgress?.({ phase: "sign" });
         // In the account's own digest dialect, not perch-js's `request.digest`.
-        const { signature: parsed, prfOutput } = await passkeyCeremony(
-          perch.signRequestDigest(reader, request),
+        const digest = new Uint8Array(perch.signRequestDigest(reader, request));
+        const prfPlan = ceremonyPrf(cosigner?.derivation.prfSalt, args.prf);
+        const { signature: parsed, prf } = await passkeyCeremony(
+          digest,
           cred.credentialId,
-          args.prf?.salt,
+          prfPlan.salts,
+          otherDeviceHint(args.account),
         );
-        await args.prf?.use(prfOutput);
+        await args.prf?.use(prfPlan.requested(prf));
         return [
           {
             signer: { kind: 'external', verifier: signer.verifier, key: hex2buf(cred.publicKey) },
             signature: webAuthnSigDataBytes(parsed),
           },
+          ...(cosigner ? [cosigner.sign(args.account, prfPlan.derived(prf), digest)] : []),
         ];
       },
     },

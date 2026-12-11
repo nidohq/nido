@@ -30,6 +30,9 @@ import { NETWORK_LABEL } from "../../lib/network";
     </div>
 
     <div id="error-box" role="alert" class="alert danger" style="display:none; margin-bottom:18px;"></div>
+    <!-- Why the post-quantum key was not added. Setup goes on passkey-only, so
+         this stays through funding and the done screen (clearError leaves it). -->
+    <div id="pq-skipped-note" role="status" class="alert warn" style="display:none; margin-bottom:18px;"></div>
     <SignInListNotice style="margin-bottom:18px;" handoff={false} />
 
     <!-- ===================== STEP 1 · LOCK IT TO YOU ===================== -->
@@ -73,6 +76,32 @@ import { NETWORK_LABEL } from "../../lib/network";
             <div class="mut" style="font-size:13px; line-height:1.45;">Add a trusted friend later so you can always get back in.</div>
           </div>
         </div>
+        <!-- Shown where this network publishes the ML-DSA verifier
+             (lib/pqKey/registry.ts). -->
+        <div id="pq-info-row" class="lock-info-row hidden">
+          <div style="width:38px; height:38px; border-radius:11px; background:var(--chip); display:grid; place-items:center; flex:0 0 auto;">
+            <Icon name="sparkle" size={19} color="var(--ink-soft)" />
+          </div>
+          <div>
+            <div style="font-weight:700; font-size:14.5px;">Ready for quantum computers</div>
+            <div class="mut" style="font-size:13px; line-height:1.45;">Your passkey also makes a post-quantum key, and every approval needs both.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- In a browser that would send the post-quantum prompt to security keys
+           alone (Firefox-based browsers on a Mac), said before any passkey is
+           made: the setup can start afresh in Safari or Chrome
+           (lib/newAccount/hybridSetup.ts PQ_BROWSER_NOTICE). -->
+      <div id="pq-browser-notice" role="status" class="alert warn hidden" style="margin-top:26px;">
+        <div style="flex:1; min-width:0;">
+          <div id="pq-browser-title" style="font-weight:700; font-size:14.5px;"></div>
+          <div id="pq-browser-body" class="mut" style="font-size:13px; line-height:1.45; margin-top:4px;"></div>
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:14px;">
+            <button id="pq-browser-copy" type="button" class="btn soft sm"></button>
+            <button id="pq-browser-without" type="button" class="link" style="font-size:13.5px; background:none; border:none; cursor:pointer;"></button>
+          </div>
+        </div>
       </div>
 
       <button id="register-btn" class="btn acc" style="margin-top:28px;">
@@ -94,7 +123,7 @@ import { NETWORK_LABEL } from "../../lib/network";
         <h1 class="disp" style="font-weight:800; font-size:28px; line-height:1.06; text-align:center;">
           You're almost in
         </h1>
-        <p class="mut" style="font-size:14.5px; line-height:1.55; margin-top:10px; text-align:center; max-width:330px; margin-inline:auto;">
+        <p id="enroll-intro" class="mut" style="font-size:14.5px; line-height:1.55; margin-top:10px; text-align:center; max-width:330px; margin-inline:auto;">
           Your wallet is ready. You can choose who helps you back in if you lose this passkey now, or anytime later from Security.
         </p>
 
@@ -106,6 +135,28 @@ import { NETWORK_LABEL } from "../../lib/network";
             Set up recovery right after
           </button>
         </div>
+      </div>
+    </section>
+
+    <!-- ============ POST-QUANTUM KEY · no PRF, or the prompt closed ============ -->
+    <!-- Shown before deploy when this passkey gave no post-quantum key: a phone
+         over QR usually can (lib/newAccount/hybridSetup.ts). -->
+    <section id="pq-section" class="hidden">
+      <div style="display:grid; place-items:center; margin:10px 0 22px;">
+        <Nest size={104} />
+      </div>
+      <h1 id="pq-title" class="disp" style="font-weight:800; font-size:28px; line-height:1.06; text-align:center;">
+        Add post-quantum protection
+      </h1>
+      <p id="pq-body" class="mut" style="font-size:14.5px; line-height:1.55; margin-top:10px; text-align:center; max-width:330px; margin-inline:auto;"></p>
+      <p id="pq-note" class="mut" style="font-size:13px; line-height:1.5; margin-top:10px; text-align:center; max-width:330px; margin-inline:auto;"></p>
+      <div style="display:flex; flex-direction:column; gap:12px; margin-top:26px;">
+        <button id="pq-primary" type="button" class="btn acc">
+          <span id="pq-primary-label">Use my phone</span>
+        </button>
+        <button id="pq-without" type="button" class="link" style="align-self:center; margin-top:2px; font-size:13.5px; background:none; border:none; cursor:pointer;">
+          Continue without it
+        </button>
       </div>
     </section>
 
@@ -135,6 +186,11 @@ import { NETWORK_LABEL } from "../../lib/network";
             <span class="check-mark"></span>
             <span class="check-text">Confirming on-chain</span>
           </div>
+          <!-- Only for a hybrid account: its first document adds the key. -->
+          <div class="setup-card hidden" id="check-pq">
+            <span class="check-mark"></span>
+            <span class="check-text">Adding post-quantum protection</span>
+          </div>
           <div class="setup-card" id="check-4">
             <span class="check-mark"></span>
             <span class="check-text">Finalizing your wallet</span>
@@ -148,6 +204,17 @@ import { NETWORK_LABEL } from "../../lib/network";
         <button id="finalize-retry" type="button" class="btn acc hidden" style="margin-top:22px; width:100%; max-width:340px;">
           <span>Try again</span>
         </button>
+        <!-- Shown when the post-quantum approval closed or failed: try again,
+             or go on passkey-only (the key can be added later). -->
+        <div id="pq-retry" class="hidden" style="margin-top:22px; width:100%; max-width:340px; flex-direction:column; gap:12px;">
+          <p id="pq-retry-text" role="alert" class="mut" style="margin:0; font-size:13.5px; line-height:1.45; text-align:center;"></p>
+          <button id="pq-retry-btn" type="button" class="btn acc">
+            <span>Try again</span>
+          </button>
+          <button id="pq-retry-without" type="button" class="link" style="align-self:center; font-size:13.5px; background:none; border:none; cursor:pointer;">
+            Continue without it
+          </button>
+        </div>
       </div>
     </section>
 
@@ -202,6 +269,10 @@ import { NETWORK_LABEL } from "../../lib/network";
      "two cards" bug. Apply the flex layout only while the section is shown. */
   #deploy-section:not(.hidden) { display: flex; flex-direction: column; }
   #preparing-section:not(.hidden) { display: flex; flex-direction: column; }
+  #pq-retry:not(.hidden) { display: flex; }
+  #pq-info-row:not(.hidden) { display: flex; gap: 13px; align-items: flex-start; }
+  #pq-browser-notice.hidden, #register-btn.hidden, #enroll-now.hidden { display: none; }
+  .setup-card.hidden { display: none; }
   /* On a reservation failure the flow stops here, so halt the spinner. */
   #preparing-section.is-error .nest-ring { animation-play-state: paused; }
 
@@ -259,7 +330,24 @@ import { NETWORK_LABEL } from "../../lib/network";
   import { extractFuncAndAuth, submitSorobanTransaction, waitForConfirmation } from "../../lib/relayerClient";
   import { bridgeSyncNeeded, requestBridgeSync, type BridgeSyncResult } from "../../lib/nidoSharedStorage";
   import { handoffUrl } from "../../lib/signInListHandoff";
-  import { signAndSubmit } from "../../lib/primaryPasskeySigner";
+  import { applyDocWithPasskey, passkeyPrfSecret } from "../../lib/primaryPasskeySigner";
+  import { DERIVATION_V1, loadMainKeyRecord, NoPrf, PrfMismatch } from "../../lib/pqKey/derive";
+  import { prfResult } from "../../lib/pqKey/prf";
+  import { publishedMlDsaVerifier, rpcFetchHash } from "../../lib/pqKey/registry";
+  import {
+    enrolMainKey,
+    expectsHybrid,
+    planMainKey,
+    PQ_BROWSER_NOTICE,
+    pqBrowserNoticeUpFront,
+    pqChoiceCopy,
+    withPrfRequest,
+    type MainKeyPlan,
+    type PqChoice,
+  } from "../../lib/newAccount/hybridSetup";
+  import { prfCreateGoesToSecurityKeys } from "../../lib/pqKey/prf";
+  import { verifyHybridSetup } from "../../lib/newAccount/verifyNewAccount";
+  import { perchDeployment } from "../../lib/recovery/deployment";
 
   // --- State ---
 
@@ -320,6 +408,27 @@ import { NETWORK_LABEL } from "../../lib/network";
   // /security/recovery/ (its first apply_doc carries the recovery member).
   let setUpRecoveryAfter = false;
 
+  // --- Post-quantum key (lib/newAccount/hybridSetup.ts) ---
+  //
+  // Where this network publishes the ML-DSA verifier, a passkey with PRF gets
+  // a hybrid account: its first document puts the key derived from the
+  // passkey beside it, `all[admin, pq]`. Read once, before any prompt.
+  const pqVerifier =
+    contractId && !isSetupReservation
+      ? publishedMlDsaVerifier(NETWORK_PASSPHRASE, perchDeployment(), rpcFetchHash)
+      : Promise.resolve(null);
+  // What create() said about PRF (`prf.enabled`; undefined when it said nothing).
+  let prfEnabledAtCreate: boolean | undefined;
+  // The plan for this passkey: decided once before deploy, kept across retries.
+  let mainKeyPlan: MainKeyPlan | null = null;
+  // "Continue without it" on the first screen's browser notice: this setup
+  // goes on passkey-only, with no post-quantum step after the passkey.
+  let pqDeclined = false;
+  // The phone route was tried (create() over QR).
+  let triedPhone = false;
+  // The account's first document landed, or setup goes on passkey-only.
+  let pqSettled = false;
+
   // --- Finalizing (funding) ---
   //
   // The top-up the finalize step has asked for, kept across its retries, and
@@ -350,6 +459,24 @@ import { NETWORK_LABEL } from "../../lib/network";
   const $deployNestStatic = document.getElementById("deploy-nest-static")!;
   const $doneSection = document.getElementById("done-section")!;
   const $finalizeRetry = document.getElementById("finalize-retry") as HTMLButtonElement;
+  const $pqInfoRow = document.getElementById("pq-info-row")!;
+  const $pqBrowserNotice = document.getElementById("pq-browser-notice")!;
+  const $pqBrowserCopy = document.getElementById("pq-browser-copy") as HTMLButtonElement;
+  const $pqBrowserWithout = document.getElementById("pq-browser-without") as HTMLButtonElement;
+  const $enrollIntro = document.getElementById("enroll-intro")!;
+  const $pqSection = document.getElementById("pq-section")!;
+  const $pqTitle = document.getElementById("pq-title")!;
+  const $pqBody = document.getElementById("pq-body")!;
+  const $pqNote = document.getElementById("pq-note")!;
+  const $pqPrimary = document.getElementById("pq-primary") as HTMLButtonElement;
+  const $pqPrimaryLabel = document.getElementById("pq-primary-label")!;
+  const $pqWithout = document.getElementById("pq-without") as HTMLButtonElement;
+  const $checkPq = document.getElementById("check-pq")!;
+  const $pqRetry = document.getElementById("pq-retry")!;
+  const $pqRetryBtn = document.getElementById("pq-retry-btn") as HTMLButtonElement;
+  const $pqRetryWithout = document.getElementById("pq-retry-without") as HTMLButtonElement;
+  const $pqRetryText = document.getElementById("pq-retry-text")!;
+  const $pqSkippedNote = document.getElementById("pq-skipped-note")!;
   const $step1 = document.getElementById("step-1")!;
   const $step2 = document.getElementById("step-2")!;
 
@@ -386,6 +513,22 @@ import { NETWORK_LABEL } from "../../lib/network";
     } else {
       mark.innerHTML = `<span style="width:28px;height:28px;border-radius:8px;border:2px solid var(--line);display:block;"></span>`;
     }
+  }
+
+  // The post-quantum card sits between "Confirming on-chain" and
+  // "Finalizing your wallet", outside the numbered steps.
+  function renderPqCheck(state: "pending" | "active" | "done") {
+    $checkPq.classList.remove("hidden");
+    const mark = $checkPq.querySelector(".check-mark") as HTMLElement;
+    $checkPq.classList.toggle("is-active", state === "active");
+    $checkPq.classList.toggle("is-done", state === "done");
+    mark.innerHTML =
+      state === "done"
+        ? `<span style="width:28px;height:28px;border-radius:8px;background:var(--good);display:grid;place-items:center;">` +
+          `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></span>`
+        : state === "active"
+          ? `<svg class="spin" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8"/><path d="M20 4v4h-4"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 16"/><path d="M4 20v-4h4"/></svg>`
+          : `<span style="width:28px;height:28px;border-radius:8px;border:2px solid var(--line);display:block;"></span>`;
   }
 
   function setCheckProgress(done: number, activeIdx: number) {
@@ -542,7 +685,9 @@ import { NETWORK_LABEL } from "../../lib/network";
 
   // Page 2 (account subdomain) arriving from the reservation page: auto-attempt
   // the passkey prompt (see attemptAutoPasskey for the user-activation caveat).
-  if (params.get("autopass") === "1" && contractId && !isSetupReservation) {
+  // Not where this browser can't make the post-quantum key: the first screen
+  // says so before a passkey is made.
+  if (params.get("autopass") === "1" && contractId && !isSetupReservation && !prfCreateGoesToSecurityKeys(navigator.userAgent)) {
     // One-shot: drop the flag so a refresh doesn't re-trigger the attempt.
     params.delete("autopass");
     const query = params.toString();
@@ -761,10 +906,15 @@ import { NETWORK_LABEL } from "../../lib/network";
 
   // --- Step 1 · Lock it to you (register passkey) ---
 
-  function buildPasskeyCreateOptions(): CredentialCreationOptions {
+  // Every new passkey is asked for its PRF output with `eval`: Windows hides
+  // PRF support otherwise, and 1Password gives PRF only to passkeys created
+  // with it. What create() returns is never used as a key (rule 2,
+  // lib/newAccount/hybridSetup.ts). `phone` steers the browser to a phone
+  // over QR.
+  function buildPasskeyCreateOptions(opts: { phone?: boolean } = {}): CredentialCreationOptions {
     const userId = new Uint8Array(16);
     crypto.getRandomValues(userId);
-    return {
+    return withPrfRequest({
       publicKey: {
         challenge: crypto.getRandomValues(new Uint8Array(32)),
         rp: { name: `Soroban ${contractId}`, id: rpId },
@@ -774,20 +924,33 @@ import { NETWORK_LABEL } from "../../lib/network";
         attestation: "none",
         timeout: 60000,
       },
-    };
+    }, opts);
+  }
+
+  // Persist a freshly-created passkey for this address, and what it said
+  // about PRF. A passkey made to replace one without PRF (the phone route)
+  // takes its place: nothing was deployed with the first yet.
+  function registerCredential(credential: PublicKeyCredential) {
+    const reg = parseRegistration(credential as any);
+    passkeyPublicKey = reg.publicKey;
+    credentialIdBytes = reg.credentialId;
+    prfEnabledAtCreate = prfResult(credential.getClientExtensionResults?.()).enabled;
+    mainKeyPlan = null;
+
+    sdkSaveCredential(contractId!, credentialIdBytes, passkeyPublicKey);
   }
 
   // Persist the freshly-created passkey, then show the recovery-enrollment
   // choice (deploy only starts once that's resolved — see proceedToDeploy).
   async function completeRegistration(credential: PublicKeyCredential) {
-    const reg = parseRegistration(credential as any);
-    passkeyPublicKey = reg.publicKey;
-    credentialIdBytes = reg.credentialId;
-
-    sdkSaveCredential(contractId!, credentialIdBytes, passkeyPublicKey);
-
-    void buf2base64url(credentialIdBytes);
-    void buf2hex(passkeyPublicKey);
+    registerCredential(credential);
+    // Recovery doesn't take hybrid accounts yet (#422): don't offer it for
+    // one this setup expects to make.
+    const hybridExpected = expectsHybrid({ verifier: await pqVerifier, prfEnabledAtCreate, declined: pqDeclined });
+    $enrollNowBtn.classList.toggle("hidden", hybridExpected);
+    $enrollIntro.textContent = hybridExpected
+      ? "Your wallet is ready."
+      : "Your wallet is ready. You can choose who helps you back in if you lose this passkey now, or anytime later from Security.";
 
     $passkeySection.classList.add("hidden");
     $accountChip.classList.add("hidden");
@@ -800,6 +963,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   // choices deploy identically; only the hand-off differs.
   function proceedToDeploy() {
     $recoveryEnrollSection.classList.add("hidden");
+    $pqSection.classList.add("hidden");
     $step1.classList.remove("on");
     $step1.classList.add("done");
     $step2.classList.add("on");
@@ -810,13 +974,163 @@ import { NETWORK_LABEL } from "../../lib/network";
   $enrollContinueBtn.addEventListener("click", () => {
     clearError();
     setUpRecoveryAfter = false;
-    proceedToDeploy();
+    void planThenDeploy();
   });
 
   $enrollNowBtn.addEventListener("click", () => {
     clearError();
     setUpRecoveryAfter = true;
+    void planThenDeploy();
+  });
+
+  // --- Post-quantum key: decide, before deploy ---
+
+  // Decide this passkey's account (planMainKey): where the network has the
+  // ML-DSA verifier, one passkey prompt reads the PRF output the key is
+  // derived from. Without one, offer a phone first; a closed prompt can be
+  // tried again, or setup goes on passkey-only. Runs from a tap, so the
+  // prompt has its user gesture.
+  async function planThenDeploy() {
+    if (pqDeclined) mainKeyPlan ??= { kind: "passkey-only", reason: "browser" };
+    if (mainKeyPlan) {
+      proceedToDeploy();
+      return;
+    }
+    $enrollContinueBtn.disabled = $enrollNowBtn.disabled = $pqPrimary.disabled = true;
+    try {
+      mainKeyPlan = await planMainKey({
+        verifier: await pqVerifier,
+        prfEnabledAtCreate,
+        firstRead: () =>
+          withPasskeySheet(() => passkeyPrfSecret(contractId!, DERIVATION_V1.prfSalt), {
+            title: "Add post-quantum protection",
+            sub: "Confirm with your passkey to make your Nido's post-quantum key.",
+          }),
+      });
+    } catch {
+      showPqChoice("closed");
+      return;
+    } finally {
+      $enrollContinueBtn.disabled = $enrollNowBtn.disabled = $pqPrimary.disabled = false;
+    }
+    if (mainKeyPlan.kind === "passkey-only" && mainKeyPlan.reason === "browser") {
+      // No prompt was opened: this browser would only offer security keys.
+      // Another browser can add the key; "continue" settles on passkey-only.
+      mainKeyPlan = null;
+      showPqChoice("browser");
+      return;
+    }
+    if (mainKeyPlan.kind === "passkey-only" && mainKeyPlan.reason === "no-prf") {
+      // Offer a phone first (or, after one, say it couldn't either); the
+      // screen's "continue" settles on passkey-only.
+      mainKeyPlan = null;
+      showPqChoice(triedPhone ? "phone-no-prf" : "no-prf");
+      return;
+    }
     proceedToDeploy();
+  }
+
+  // The screen offered when this passkey gave no post-quantum key
+  // (pqChoiceCopy says what each one offers).
+  let pqChoice: PqChoice = "no-prf";
+
+  function showPqChoice(choice: PqChoice) {
+    pqChoice = choice;
+    const copy = pqChoiceCopy(choice);
+    $recoveryEnrollSection.classList.add("hidden");
+    $passkeySection.classList.add("hidden");
+    $accountChip.classList.add("hidden");
+    $pqSection.classList.remove("hidden");
+    $pqTitle.textContent = copy.title;
+    $pqBody.textContent = copy.body;
+    $pqNote.textContent = copy.note;
+    $pqPrimary.classList.toggle("hidden", copy.primary === undefined);
+    $pqPrimaryLabel.textContent = copy.primary ?? "";
+    $pqWithout.classList.toggle("hidden", copy.secondary === undefined);
+    $pqWithout.textContent = copy.secondary ?? "";
+  }
+
+  // A new passkey on a phone over QR, in place of the one without PRF. The
+  // first one stays in its provider: tell the provider it is unknown here
+  // (WebAuthn's signal API, where the browser has it).
+  async function usePhone() {
+    clearError();
+    const previous = credentialIdBytes;
+    try {
+      $pqPrimary.disabled = true;
+      const credential = (await withPasskeySheet(
+        () => navigator.credentials.create(buildPasskeyCreateOptions({ phone: true })),
+        { title: "Use your phone", sub: "Scan the code with your phone to make your passkey there." },
+      )) as PublicKeyCredential;
+      registerCredential(credential);
+      triedPhone = true;
+      if (previous) forgetCredential(previous);
+    } catch (err: any) {
+      showError(`Couldn't make a passkey on your phone: ${err?.message ?? err}`);
+      return;
+    } finally {
+      $pqPrimary.disabled = false;
+    }
+    await planThenDeploy();
+  }
+
+  function forgetCredential(credentialId: Uint8Array) {
+    try {
+      const signal = (PublicKeyCredential as any).signalUnknownCredential;
+      if (typeof signal === "function") {
+        void signal.call(PublicKeyCredential, { rpId, credentialId: buf2base64url(credentialId) }).catch(() => {});
+      }
+    } catch {
+      // best effort
+    }
+  }
+
+  $pqPrimary.addEventListener("click", () => {
+    if (pqChoice === "closed") void planThenDeploy();
+    else void usePhone();
+  });
+
+  // Passkey-only: after this passkey (and the phone's, if tried) gave no PRF
+  // output, or after a closed prompt. The key can be added later (#409).
+  $pqWithout.addEventListener("click", () => {
+    clearError();
+    mainKeyPlan = { kind: "passkey-only", reason: "no-prf" };
+    proceedToDeploy();
+  });
+
+  // Where this browser can't make the key, the first screen says so in place
+  // of the "Create with a passkey" button, before any passkey exists.
+  document.getElementById("pq-browser-title")!.textContent = PQ_BROWSER_NOTICE.title;
+  document.getElementById("pq-browser-body")!.textContent = PQ_BROWSER_NOTICE.body;
+  $pqBrowserCopy.textContent = PQ_BROWSER_NOTICE.copy;
+  $pqBrowserWithout.textContent = PQ_BROWSER_NOTICE.continueWithout;
+  void pqVerifier.then((v) => {
+    if (pqBrowserNoticeUpFront(v)) {
+      if (passkeyPublicKey || pqDeclined) return;
+      $pqBrowserNotice.classList.remove("hidden");
+      $registerBtn.classList.add("hidden");
+    } else if (v) {
+      $pqInfoRow.classList.remove("hidden");
+    }
+  });
+
+  // The link to open in Safari or Chrome is the home page: this setup's own
+  // secret and reservation stay in this browser, so setup starts afresh there.
+  $pqBrowserCopy.addEventListener("click", async () => {
+    const link = `${window.location.protocol}//${stripSubdomain(window.location.host)}/`;
+    try {
+      await navigator.clipboard.writeText(link);
+      $pqBrowserCopy.textContent = "Link copied";
+    } catch {
+      $pqBrowserCopy.textContent = link;
+    }
+  });
+
+  $pqBrowserWithout.addEventListener("click", () => {
+    pqDeclined = true;
+    $pqBrowserNotice.classList.add("hidden");
+    $registerBtn.classList.remove("hidden");
+    $registerBtn.click();
   });
 
   $registerBtn.addEventListener("click", async () => {
@@ -1001,7 +1315,7 @@ import { NETWORK_LABEL } from "../../lib/network";
       // it created. Read the account back from RPC and go on only if it is
       // exactly the account create_account makes for this passkey; activating
       // it, sending users to it, and funding it all wait on this.
-      await verifyNewNidoAccount(contractId!, passkeyPublicKey, { attempts: 10 });
+      await verifyNewOrHybrid();
 
       // The account exists with this passkey: the setup secret has nothing
       // left to do, so drop every copy of it.
@@ -1015,6 +1329,9 @@ import { NETWORK_LABEL } from "../../lib/network";
       // If it hasn't landed when setup is done, the way to the wallet goes
       // through the apex, which lists it (see finalizeWallet).
       signInListHandoff = requestBridgeSync();
+
+      // A hybrid plan: the account's first document adds the derived key.
+      await addMainKey();
 
       // Checked — 3 done, 4 · "Finalizing your wallet" begins. Funds the new
       // account directly from the relayer's `fund` treasury; must follow the
@@ -1037,6 +1354,123 @@ import { NETWORK_LABEL } from "../../lib/network";
       $step2.classList.remove("on");
       $registerBtn.disabled = false;
     }
+  }
+
+  // The account as create_account makes it for this passkey; or, resuming a
+  // setup whose post-quantum document already landed, exactly that document
+  // (checkHybridSetup), recognised from this device's key record.
+  async function verifyNewOrHybrid() {
+    try {
+      await verifyNewNidoAccount(contractId!, passkeyPublicKey!, { attempts: 10, onlyFresh: true });
+    } catch (err) {
+      const record = err instanceof perch.NewAccountRefused && err.problem === "configured" ? loadMainKeyRecord(contractId!) : null;
+      if (!record) throw err;
+      await verifyHybridSetup(contractId!, passkeyPublicKey!, record);
+      pqSettled = true;
+    }
+  }
+
+  // Add the planned post-quantum key: one passkey prompt approves the
+  // account's first document and reads the PRF output a second time, which
+  // must match the first read (enrolMainKey). A different or missing output
+  // leaves the account passkey-only; after a closed prompt or a failed
+  // submit the user tries again or goes on without the key.
+  async function addMainKey(): Promise<void> {
+    if (pqSettled) return;
+    // Resumed after the account was created (the page was reloaded before its
+    // first document landed): decide now. The passkey is the account's, so a
+    // passkey without PRF can only fall back to passkey-only; a closed
+    // prompt is tried again, from a tap where the browser needs one.
+    while (!mainKeyPlan) {
+      try {
+        mainKeyPlan = await planMainKey({
+          verifier: await pqVerifier,
+          prfEnabledAtCreate,
+          firstRead: () => passkeyPrfSecret(contractId!, DERIVATION_V1.prfSalt),
+        });
+      } catch {
+        if (!(await pqTryAgain("The passkey prompt closed before your Nido's post-quantum key was made."))) {
+          mainKeyPlan = { kind: "passkey-only", reason: "no-prf" };
+        }
+      }
+    }
+    if (mainKeyPlan.kind !== "hybrid") {
+      pqSettled = true;
+      return;
+    }
+    const plan = mainKeyPlan;
+    setCheckProgress(4, -1);
+    for (;;) {
+      renderPqCheck("active");
+      $pqRetry.classList.add("hidden");
+      try {
+        await enrolMainKey({
+          account: contractId!,
+          network: NETWORK_PASSPHRASE,
+          webauthnVerifier: perchDeployment()!.webauthnVerifier,
+          passkeyHex: buf2hex(passkeyPublicKey!),
+          plan,
+          landed: (record) =>
+            verifyHybridSetup(contractId!, passkeyPublicKey!, record).then(
+              () => true,
+              (err) => {
+                if (err instanceof perch.NewAccountRefused) return false;
+                throw err;
+              },
+            ),
+          apply: (doc, prf) => applyDocWithPasskey({ account: contractId!, doc, baseRevision: 0n, prf }),
+        });
+        pqSettled = true;
+        renderPqCheck("done");
+        return;
+      } catch (err: any) {
+        if (err instanceof PrfMismatch || err instanceof NoPrf) {
+          mainKeyPlan = { kind: "passkey-only", reason: "no-prf" };
+          pqSettled = true;
+          $checkPq.classList.add("hidden");
+          $pqSkippedNote.textContent = err.message;
+          $pqSkippedNote.style.display = "block";
+          return;
+        }
+        renderPqCheck("pending");
+        const again = await pqTryAgain(
+          err?.name === "NotAllowedError"
+            ? "The passkey prompt closed before your post-quantum key was added."
+            : `Couldn't add your post-quantum key: ${err?.message ?? err}`,
+        );
+        if (!again) {
+          mainKeyPlan = { kind: "passkey-only", reason: "no-prf" };
+          pqSettled = true;
+          $checkPq.classList.add("hidden");
+          return;
+        }
+      }
+    }
+  }
+
+  // Say why, under the checklist where the buttons are, and wait for the
+  // user: true for "Try again" (a tap, so the next prompt has its user
+  // gesture), false for "Continue without it".
+  function pqTryAgain(why: string): Promise<boolean> {
+    $pqRetryText.textContent = why;
+    $pqRetry.classList.remove("hidden");
+    $pqRetry.scrollIntoView({ block: "nearest" });
+    $deployNestSpinning.style.display = "none";
+    $deployNestStatic.style.display = "block";
+    return new Promise((resolve) => {
+      const done = (again: boolean) => {
+        $pqRetryBtn.removeEventListener("click", retry);
+        $pqRetryWithout.removeEventListener("click", without);
+        $pqRetry.classList.add("hidden");
+        $deployNestSpinning.style.display = "";
+        $deployNestStatic.style.display = "none";
+        resolve(again);
+      };
+      const retry = () => done(true);
+      const without = () => done(false);
+      $pqRetryBtn.addEventListener("click", retry);
+      $pqRetryWithout.addEventListener("click", without);
+    });
   }
 
   // 4 · "Finalizing your wallet", then the hand-off. A failure leaves the

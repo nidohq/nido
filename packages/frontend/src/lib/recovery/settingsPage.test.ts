@@ -75,8 +75,9 @@ vi.mock('../recoveryBackupPrompt.js', () => ({ markBackupSetUp: vi.fn() }));
 
 import { applyDoc, submitOpen } from './chain.js';
 import { collectCondition } from './ui.js';
-import { mountRecoverySettings } from './settingsPage';
+import { HYBRID_RECOVERY_NOTE, mountRecoverySettings } from './settingsPage';
 import { summarizeRecovery } from './model';
+import { withMainPqKey } from '../pqKey/hybrid';
 
 const GUARDIANS = [contract(20), contract(21), contract(22)];
 
@@ -213,5 +214,43 @@ describe('settings page: moving recovery to the current controller', () => {
     button(root, /Save recovery settings/).click();
     await vi.waitFor(() => expect(root.textContent).toMatch(/Create a new recovery kit to save these settings/));
     expect(applyDoc).not.toHaveBeenCalled();
+  });
+});
+
+describe('settings page: a post-quantum (hybrid) account', () => {
+  const passkeyOnly = () =>
+    buildPolicyDoc({
+      network: NETWORK,
+      signers: [{ id: 'admin', kind: 'passkey', verifier: deployment.webauthnVerifier, publicKey: KEY }],
+      permissions: [{ name: 'admin', on: 'self-admin', by: ['admin'] }],
+    });
+  const unenrolled = (doc: PolicyDoc) => {
+    page.state = {
+      doc,
+      revision: 1n,
+      summary: undefined,
+      wiring: { controller: deployment.recoveryController, adopted: false },
+      gate: undefined,
+      epoch: 0n,
+    };
+  };
+
+  it('cannot enrol recovery yet: the page says so and offers no setup', async () => {
+    unenrolled(
+      withMainPqKey(passkeyOnly(), 'admin', { verifier: contract(40), verifierName: 'perch-mldsa-verifier@0.2.0' }, new Uint8Array(32).fill(1)),
+    );
+    const root = await mount();
+    expect(root.querySelector('[data-hybrid-recovery]')?.textContent).toBe(HYBRID_RECOVERY_NOTE);
+    expect(root.textContent).toMatch(/Recovery for post-quantum Nidos is not available yet/);
+    expect(root.textContent).not.toMatch(/Set up recovery|Turn on recovery/);
+    expect(root.querySelector('button.btn.primary')).toBeNull();
+    expect(applyDoc).not.toHaveBeenCalled();
+  });
+
+  it('still offers recovery setup to a passkey-only account', async () => {
+    unenrolled(passkeyOnly());
+    const root = await mount();
+    expect(root.querySelector('[data-hybrid-recovery]')).toBeNull();
+    expect(root.textContent).toMatch(/Turn on recovery/);
   });
 });

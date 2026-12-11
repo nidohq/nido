@@ -34,7 +34,7 @@ primary_region = "iad"
   RATE_LIMIT_BURST_SIZE = "60"
   # Hard ceiling on fund-account fee spend. Without FEE_LIMIT the plugin's fee
   # tracking is DISABLED entirely. Caddy stamps one shared x-api-key on every
-  # request, so this is a single global budget (100 XLM/day), not per-user —
+  # request, so this is a single global budget (1,000 XLM/day), not per-user —
   # it bounds a drain to a recoverable daily cost instead of the whole fund.
   # Per-client fairness needs per-client keys forwarded through Caddy first.
   FEE_LIMIT = "10000000000"
