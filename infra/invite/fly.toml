@@ -6,8 +6,10 @@
 # Store is Fly Postgres (src/postgresStore.ts), not the in-memory one local
 # dev uses — DATABASE_URL isn't set here because `fly postgres attach` injects
 # it as a secret when the Postgres app is attached (see README "Deploy").
-# API_KEY is a secret too (`fly secrets set API_KEY=...`), same as the
-# relayer's own — never put it in this [env] block.
+# API_KEY (public, shipped in the frontend) and ADMIN_API_KEY (creating and
+# listing codes; never in the frontend) are secrets too (`fly secrets set
+# ...`), same as the relayer's own — never put them in this [env] block.
+# See README "Auth".
 app = "nido-invite"
 primary_region = "iad"
 
