@@ -85,19 +85,14 @@ export const TESTNET: PerchDeployment = {
  *  submodule's pin) and Nido's factory, as its record (`factory.mainnet.json`,
  *  written by `scripts/deploy-factory.sh`) names it.
  *
- *  DRAFT (perch#203): the current stack (perch-account 0.6.0, perch/verifiers,
- *  the ML-DSA verifier) as stellar-registry/perch#201 will deploy it. Mainnet
- *  runs testnet's exact bytes, and every address is content-addressed, so
- *  each one is deployer(registry, sha256) on mainnet: the stack under
- *  `perch/constructorless` (`CC236AK2…`, unchanged), the verifiers under
- *  mainnet `perch/verifiers` (`CCDCKRUV…`). Derived with Perch's
- *  `scripts/derive-id.py`; the same derivation reproduces every TESTNET
- *  address. `factory` is still the old one until `just deploy-factory` runs
- *  on mainnet after #201. Check it all against Perch's mainnet manifest when
- *  this repins. */
+ *  The current stack (perch-account 0.6.0, perch/verifiers, the ML-DSA
+ *  verifier) as stellar-registry/perch#223 and #224 deployed it: the stack
+ *  under `perch/constructorless` (`CC236AK2…`), the verifiers under mainnet
+ *  `perch/verifiers` (`CCDCKRUV…`). `factory` is the one
+ *  `just deploy-factory theahaco mainnet` deployed on 2026-12-14. */
 export const MAINNET: PerchDeployment = {
   network: 'Public Global Stellar Network ; September 2015',
-  factory: 'CBHERM3IKL2QLLJWNPBTATIHVFNT3FLFZKPFG4L2X7CHUPRLJHGC3FAC',
+  factory: 'CA4EB7Z2QFF37KPOSERA5JKOQUG7EOO7HNEVSEUAS7XLERUUSN6AL22A',
   webauthnVerifier: 'CAJYT3CE5LZ65BXR4E5EHVLXX3BAYKS6XJL5AQU25FOBRDXXBLS6TTP7',
   webauthnVerifierName: 'perch-webauthn-verifier@0.1.3',
   mldsaVerifier: 'CC6SP5ILCHK27IBDSNRL5Q5GYYHJU3UYWHBFQX4YOGCE6QWPDAG3BYCG',
