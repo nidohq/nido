@@ -25,10 +25,10 @@
  */
 
 import { Buffer } from 'buffer';
-import { Client as AccountClient } from '@nidohq/perch-account';
 import { decodeConfiguration, type AccountConfiguration } from '@stellar-registry/perch';
 import { Address, rpc, xdr } from '@stellar/stellar-sdk';
 import type { AccountArgs } from './account.js';
+import { accountClient } from './accountClient.js';
 import type { PerchDeployment } from './deployment.js';
 
 /** What the user's own `create_account` would have produced. */
@@ -97,7 +97,7 @@ export async function readAccountCode(args: AccountArgs): Promise<AccountCode | 
 
 /** The account's `configuration()` view, decoded as perch-js decodes it. */
 export async function readNewAccountConfiguration(args: AccountArgs): Promise<AccountConfiguration> {
-  const client = new AccountClient({
+  const client = accountClient({
     contractId: args.account,
     networkPassphrase: args.networkPassphrase,
     rpcUrl: args.rpcUrl,

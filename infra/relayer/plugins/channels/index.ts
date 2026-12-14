@@ -10,7 +10,7 @@
  * `@openzeppelin/relayer-plugin-channels`, gated on the `apiKeyHeader` config and
  * `feeLimit`/`feeResetPeriodMs`), which caps total fees submitted per API key per
  * reset period. That is a spend limit, not a per-IP request counter. The deployment's
- * global `FEE_LIMIT` (100 XLM/24h, `infra/relayer/fly.toml`) is the true drain
+ * global `FEE_LIMIT` (per 24h; set in `infra/relayer/fly.toml`) is the true drain
  * backstop, and a per-IP token bucket in front of the relayer (`infra/relayer/Caddyfile`,
  * zone `relay_per_ip`) raises the cost of request flooding. None of these is a security
  * boundary.

@@ -9,6 +9,7 @@
     "@openzeppelin/relayer-sdk": "1.10.0"
   },
   "devDependencies": {
+    "smol-toml": "^1.9.1",
     "vitest": "^4.1.9"
   }
 }

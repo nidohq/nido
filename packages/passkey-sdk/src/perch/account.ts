@@ -12,7 +12,7 @@
  */
 
 import { Buffer } from 'buffer';
-import { Client as AccountClient } from '@nidohq/perch-account';
+import type { Client as AccountClient } from '@nidohq/perch-account';
 import type { FreezeGate, UpgradeRequest } from '@nidohq/perch-account';
 import { Client as CompilerClient } from '@nidohq/perch-doc-compiler';
 import {
@@ -30,6 +30,7 @@ import {
 import { nativeToScVal, type xdr } from '@stellar/stellar-sdk';
 import { extractXdrOperations } from '../assembledTx.js';
 import { computeAuthDigest, type AuthDigestScheme } from '../auth.js';
+import { accountClient } from './accountClient.js';
 import type { TxBuild } from '../policyBlocks/types.js';
 
 export type { FreezeGate, UpgradeRequest };
@@ -56,7 +57,7 @@ export interface AccountArgs {
 }
 
 function client(args: AccountArgs): AccountClient {
-  return new AccountClient({
+  return accountClient({
     contractId: args.account,
     networkPassphrase: args.networkPassphrase,
     rpcUrl: args.rpcUrl,

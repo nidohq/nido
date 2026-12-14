@@ -1,13 +1,18 @@
 ---
 // "Why it's safe" — the trust explainer on the landing page.
 //
-// Four alternating editorial rows, each pairing a decorative diagram with
+// Alternating editorial rows (a fifth, post-quantum, where the network has it), each pairing a decorative diagram with
 // a short headline + one sentence. Sits between the "Why Nido" feature trio and
 // the closing CTA band. Styles live in styles/nido.css (.lp-safe*, .td-*).
 //
 // The graphics are decorative: each is aria-hidden, because the adjacent
 // headline + body already carry the full meaning for assistive tech.
 import Icon from "./Icon.astro";
+import { postQuantumOnThisNetwork } from "../lib/postQuantum";
+
+// Only where this network's Perch deployment names an ML-DSA verifier, so new
+// Nidos there get the post-quantum key (lib/postQuantum.ts).
+const showPostQuantum = postQuantumOnThisNetwork();
 ---
 
 <section class="lp-safe" id="trust">
@@ -171,6 +176,44 @@ import Icon from "./Icon.astro";
         three of five, say. No one of them can act alone, and no one can lock you out.
       </p>
     </div>
+
+    <!-- 05 — post-quantum: elliptic-curve key + ML-DSA key, both required (where the network has it) -->
+    {showPostQuantum && (
+      <div class="lp-safe-row" id="quantum">
+        <div class="lp-safe-art" aria-hidden="true">
+          <div class="td-flow-row">
+            <div class="td-node">
+              <div class="td-ico" style="background: var(--acc-soft);">
+                <Icon name="curve" size={30} color="var(--acc)" />
+              </div>
+              <div class="td-lbl disp">Elliptic-curve key</div>
+              <div class="td-sub">P-256</div>
+            </div>
+            <div class="td-connector">
+              <div class="td-connector-tag">both must sign</div>
+              <div class="td-line"></div>
+            </div>
+            <div class="td-node">
+              <div class="td-ico" style="background: var(--good-soft);">
+                <Icon name="qubit" size={30} color="var(--good)" />
+              </div>
+              <div class="td-lbl disp">Post-quantum key</div>
+              <div class="td-sub">ML-DSA</div>
+            </div>
+          </div>
+        </div>
+        <span class="lp-safe-num">05</span>
+        <h3 class="lp-safe-h3">Ready for quantum computers.</h3>
+        <p class="lp-safe-body">
+          A powerful enough quantum computer could one day forge the signatures
+          today's passkeys make, and blockchain keys are public, so an attacker
+          can afford to wait. Nidos add a second key built
+          for that future:
+          ML-DSA, the post-quantum standard NIST published in 2024. Every approval
+          needs both keys, so a quantum computer alone can't take your Nido.
+        </p>
+      </div>
+    )}
 
   </div>
 </section>

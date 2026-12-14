@@ -10,18 +10,19 @@ deployment is in this file's git history (`git log -p -- DEPLOYED.md`).
 
 Perch deploys its stack; Nido deploys none of it. The record is Perch's
 manifest,
-[`deployments/testnet.json`](https://github.com/stellar-registry/perch/blob/8672ecc58e8bc170f25aa0c2d4687107e0572f2a/deployments/testnet.json)
+[`deployments/testnet.json`](https://github.com/stellar-registry/perch/blob/9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22/deployments/testnet.json)
 (`vendor/perch/deployments/testnet.json`), at the Perch commit Nido pins: for
 every contract its version, wasm sha256, and content address under the
 manifest's registry, plus the Perch commit and toolchain that built them and
 the ledger they were deployed at. Perch's
-[`scripts/verify-deployment.sh`](https://github.com/stellar-registry/perch/blob/8672ecc58e8bc170f25aa0c2d4687107e0572f2a/scripts/verify-deployment.sh)
+[`scripts/verify-deployment.sh`](https://github.com/stellar-registry/perch/blob/9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22/scripts/verify-deployment.sh)
 (`vendor/perch/scripts/verify-deployment.sh`) checks the manifest against the
 chain by hash and address.
 
 The wallet's deployment, `perch.TESTNET`
 (`packages/passkey-sdk/src/perch/deployment.ts`), is that manifest plus Nido's
-factory; `packages/passkey-sdk/src/perch/deployment.test.ts` checks it field by
+factory and Perch's ML-DSA verifier, which the manifest does not list yet;
+`packages/passkey-sdk/src/perch/deployment.test.ts` checks it field by
 field, taking Nido's factory address from this record (SECURITY_INVARIANTS W6). Wasm hashes and versions are in the manifest.
 
 | Manifest field (`PerchDeployment`) | Contract | Address or value |
@@ -29,6 +30,8 @@ field, taking Nido's factory address from this record (SECURITY_INVARIANTS W6). 
 | `network` | | `Test SDF Network ; September 2015` |
 | `factory` | `nido-factory` (Nido's, [below](#nidos-factory)) | `CCBKEFAW7MB7G7IRKZD4MM3HTRLXLFJO547VP76RCFCYX6BYJCSYJ3SZ` |
 | `webauthnVerifier` | `perch-webauthn-verifier` | `CB5OHHMFCANLWLHXROFNUA2EBOBR6VCBIIT7YNQD6DM4TFVGBGEFFHTS` |
+| `mldsaVerifier` | `perch-mldsa-verifier` (in `perch/verifiers`, not in the manifest) | `CACOWV5F3DGV2GLGSS2HFV66WFLCHG3Z26X2EAWGV4JVEDDLKZ267I2J` |
+| `mldsaVerifierName` | | `perch-mldsa-verifier@0.2.0` |
 | `statelessRegistry` | Perch's registry instance | `CDZGU4AIND6QRCGAN72I7DCS2EKRZ76JSKYY7KKJR4CG5IR2AMFIBZTM` |
 | `docCompiler` | `perch-doc-compiler` | `CB66WZHQ5XH6BERTN45BYRGTM2GXOQ2ZZMFTJ7IYB4E4K2PLMOAEEXE4` |
 | `interpreter` | `perch-interpreter` | `CC6HX5JUB326BHVXKUQYHBCLIOUD6XL7DMVWTL5GVP6QCYLH3JZ42GYC` |

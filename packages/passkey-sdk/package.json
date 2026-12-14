@@ -52,6 +52,7 @@
   "devDependencies": {
     "@stellar/stellar-sdk": "^17.0.1",
     "@types/node": "^22.0.0",
+    "smol-toml": "^1.9.1",
     "typescript": "^5.9.3",
     "vitest": "^4.1.7"
   }

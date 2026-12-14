@@ -5,8 +5,10 @@
 // (nidoSharedStorage.ts `requestBridgeSync`), or this browser keeps the
 // bridge's storage apart from the apex's, and only a top-level visit to the
 // apex can list it (lib/signInListHandoff.ts), which the button then makes.
-// On the page that visit returns to after the apex refused the account, the
-// button gives way to saying so. Hidden once the apex confirms.
+// On the page that visit returns to after the apex refused the account (one
+// this browser did not set up), the button offers the account's passkey
+// instead: an ownership proof on the apex (lib/registry/proofFlow.ts), which
+// returns here. Hidden once the apex confirms.
 interface Props {
   style?: string;
   /** Off where the page hands the account to the apex itself (account setup). */
@@ -45,12 +47,12 @@ const { style, handoff = true } = Astro.props;
     requestBridgeSync,
     signInListRefused,
   } from "../lib/nidoSharedStorage";
-  import { canHandOffOwn, ownHandoffUrl } from "../lib/signInListHandoff";
+  import { canHandOffOwn, ownHandoffUrl, ownProofUrl } from "../lib/signInListHandoff";
 
   const RETRYING = "Apps can't offer this Nido when you connect until it is. We'll keep trying while this page is open.";
   const ADD = "Apps can't offer this Nido when you connect until it is. Adding it opens the Nido home page for a moment, then brings you back.";
 
-  const REFUSED = "This Nido can't be added to the main Nido site's list from this browser, so apps won't offer it when you connect. It still works fully from its own address.";
+  const PROVE = "This browser didn't set this Nido up, so apps won't offer it when you connect until your passkey shows this device can sign for it. That opens the Nido home page for a moment, then brings you back.";
 
   for (const notice of document.querySelectorAll<HTMLElement>(".signin-notice")) {
     const title = notice.querySelector<HTMLElement>(".signin-notice-title")!;
@@ -75,13 +77,13 @@ const { style, handoff = true } = Astro.props;
         !(bridgeSeparated() && !viaApex && !refused);
       notice.classList.toggle("hidden", !shown);
       title.textContent = refused ? "Not in your sign-in list" : "Not in your sign-in list yet";
-      body.textContent = refused ? REFUSED : viaApex ? ADD : RETRYING;
-      retry.classList.toggle("hidden", refused);
-      retry.disabled = status === "syncing";
-      retry.textContent = viaApex ? "Add it" : status === "syncing" ? "Trying…" : "Try again";
+      body.textContent = refused ? PROVE : viaApex ? ADD : RETRYING;
+      retry.disabled = status === "syncing" && !refused;
+      retry.textContent = refused ? "Add with passkey" : viaApex ? "Add it" : status === "syncing" ? "Trying…" : "Try again";
     });
     retry.addEventListener("click", () => {
-      const url = separatedState().viaApex ? ownHandoffUrl(window.location) : null;
+      const { refused, viaApex } = separatedState();
+      const url = refused ? ownProofUrl(window.location) : viaApex ? ownHandoffUrl(window.location) : null;
       if (url) window.location.assign(url);
       else void requestBridgeSync();
     });

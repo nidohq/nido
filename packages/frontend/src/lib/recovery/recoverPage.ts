@@ -25,7 +25,8 @@
  * that declares exactly the replacement set it opened (`ownAttemptProblem`).
  */
 
-import { buf2hex, parseRegistration, perch, saveCredential, nidoKey } from '@nidohq/passkey-sdk';
+import { buf2hex, parseRegistration, perch, saveCredential, nidoKey, type PolicyDoc } from '@nidohq/passkey-sdk';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { scValToNative } from '@stellar/stellar-sdk';
 import { esc } from '../html.js';
 import { toast } from '../toast.js';
@@ -46,6 +47,10 @@ import {
 } from './model.js';
 import { busy, card, el, errorText, guardianLinks, kitInput } from './ui.js';
 import { kitFile, newRecoveryKit, proveWithKit } from './zk.js';
+import { deriveRecoveryKey, pqSlotFor, recoveryReplacements, recoverySlots } from './hybridRecovery.js';
+import { withPrfRequest } from '../newAccount/hybridSetup.js';
+import { DERIVATION_V1, mainKeyRecord, NoPrf, PrfMismatch, saveMainKeyRecord } from '../pqKey/derive.js';
+import { currentUserAgent, prfCreateGoesToSecurityKeys, prfEvalExtension, prfResult } from '../pqKey/prf.js';
 
 /** What survives a reload while friends approve: the new passkey and the
  *  attempt it belongs to. The new kit's secret is only ever in the file the
@@ -56,6 +61,10 @@ interface Pending {
   credentialId: string;
   publicKey: string;
   replacements: WireReplacements;
+  /** A hybrid account's new derived ML-DSA key (#422): what this device
+   *  records once the recovery completes, so it signs with the key the
+   *  account then holds. No secret: the key is derived again at signing. */
+  pq?: { commitment: string; verifier: string; verifierName: string };
 }
 
 const key = (account: string) => nidoKey(`recover:${account}`);
@@ -105,7 +114,7 @@ export async function mountRecover(root: HTMLElement, account: string | null): P
 
   const pending = loadPending(account);
   if (!pending) {
-    root.append(startCard(account, s.replaceable, s.mode !== 'guardian-only', Boolean(s.baselineDocHash), () => location.reload()));
+    root.append(startCard(account, state.doc, s.replaceable, s.mode !== 'guardian-only', Boolean(s.baselineDocHash), () => location.reload()));
     return;
   }
   try {
@@ -121,16 +130,22 @@ export async function mountRecover(root: HTMLElement, account: string | null): P
 /** Step 1-2: new passkey (and kit), then open the attempt. */
 function startCard(
   account: string,
+  doc: PolicyDoc | undefined,
   replaceable: string[],
   zkMode: boolean,
   hasBaseline: boolean,
   done: () => void,
 ): HTMLElement {
+  // A hybrid account's post-quantum slots aren't picked: each comes along
+  // with the passkey it was derived from (#422).
+  const slots = recoverySlots(doc, replaceable);
+  const hybrid = slots.pq.length > 0;
   const c = card(
     'Start recovery',
     `<label class="pol-input-label">Which passkey are you replacing?
-       <select name="slot" class="input">${replaceable.map((id) => `<option>${esc(id)}</option>`).join('')}</select>
+       <select name="slot" class="input">${slots.passkeys.map((id) => `<option>${esc(id)}</option>`).join('')}</select>
      </label>
+     ${hybrid ? '<p class="mut" style="margin:0;font-size:12.5px;">Your new passkey also makes this Nido’s new post-quantum key.</p>' : ''}
      ${hasBaseline ? '<label class="pol-check"><input type="checkbox" name="stolen"> My passkey was stolen: restore my saved setup</label>' : ''}
      <p class="mut" style="margin:0;font-size:12.5px;">You will create a new passkey for this Nido on this device.${
        zkMode ? ' You will also get a new recovery kit to replace the one you use now.' : ''
@@ -138,12 +153,21 @@ function startCard(
   );
   const body = c.querySelector('.card') as HTMLElement;
   const status = el('div', { class: 'mut', style: 'font-size:12.5px;' });
+  // Firefox-based browsers on a Mac send a PRF request to security keys
+  // alone, so they can't make the new post-quantum key: say so up front,
+  // before any passkey is made, as setup does.
+  if (hybrid && prfCreateGoesToSecurityKeys(currentUserAgent())) {
+    body.append(
+      el('div', { class: 'alert', role: 'note' }, HYBRID_RECOVERY_OTHER_BROWSER),
+    );
+    return c;
+  }
   const go = el('button', { class: 'btn primary', type: 'button' }, 'Create my new passkey') as HTMLButtonElement;
   body.append(go, status);
   go.addEventListener('click', () =>
     busy(go, status, 'Creating your passkey…', async () => {
       const userId = crypto.getRandomValues(new Uint8Array(16));
-      const created = (await navigator.credentials.create({
+      const options: CredentialCreationOptions = {
         publicKey: {
           challenge: crypto.getRandomValues(new Uint8Array(32)),
           rp: { name: `Nido ${account}`, id: window.location.hostname },
@@ -153,9 +177,25 @@ function startCard(
           attestation: 'none',
           timeout: 60_000,
         },
-      })) as PublicKeyCredential | null;
+      };
+      const created = (await navigator.credentials.create(hybrid ? withPrfRequest(options) : options)) as PublicKeyCredential | null;
       if (!created) throw new Error('Passkey creation was cancelled.');
       const reg = parseRegistration(created as never);
+      const slot = (body.querySelector('[name="slot"]') as HTMLSelectElement).value;
+      const pqSlot = pqSlotFor(doc, slot, slots.pq);
+      // The new post-quantum key, derived from the NEW passkey with two
+      // independent reads, before anything is declared on chain.
+      let pqKey: { commitment: Uint8Array } | null = null;
+      if (pqSlot) {
+        status.textContent = 'Making your new post-quantum key…';
+        try {
+          pqKey = await deriveRecoveryKey((salt) => readPrf(reg.credentialId, salt));
+        } catch (e) {
+          if (e instanceof NoPrf) throw new Error(HYBRID_RECOVERY_NO_PRF);
+          if (e instanceof PrfMismatch) throw new Error(HYBRID_RECOVERY_MISMATCH);
+          throw e;
+        }
+      }
       // The deployment's verifier: guardians refuse any other (foreignVerifiers).
       const verifier = requireDeployment().webauthnVerifier;
       let zkEnrollment: perch.ReplacementSet['zkEnrollment'];
@@ -168,11 +208,13 @@ function startCard(
           throw new Error('Recovery not started.');
         }
       }
-      const slot = (body.querySelector('[name="slot"]') as HTMLSelectElement).value;
-      const replacements: perch.ReplacementSet = {
-        signers: [{ signerId: slot, credential: { kind: 'external', verifier, key: reg.publicKey } }],
+      const replacements = recoveryReplacements({
+        passkeySlot: slot,
+        webauthnVerifier: verifier,
+        passkeyKey: reg.publicKey,
+        pq: pqSlot && pqKey ? { slot: pqSlot.slot, verifier: pqSlot.verifier, commitment: pqKey.commitment } : null,
         zkEnrollment,
-      };
+      });
       const action = (body.querySelector('[name="stolen"]') as HTMLInputElement | null)?.checked ? 'compromise' : 'lost-key';
       status.textContent = 'Opening your recovery…';
       const client = recoveryClient();
@@ -192,11 +234,49 @@ function startCard(
         attemptId,
         credentialId: b64u(reg.credentialId),
         publicKey: buf2hex(reg.publicKey),
+        ...(pqSlot && pqKey
+          ? { pq: { commitment: bytesToHex(pqKey.commitment), verifier: pqSlot.verifier, verifierName: pqSlot.verifierName } }
+          : {}),
       });
       done();
     }),
   );
   return c;
+}
+
+/** Shown on a hybrid account's recovery in a browser that can't make the
+ *  new post-quantum key on this Mac. */
+export const HYBRID_RECOVERY_OTHER_BROWSER =
+  'Recovering this Nido needs Safari or Chrome on this Mac: Firefox-based browsers can’t create ' +
+  'post-quantum keys on this version of macOS yet. Open this page in Safari or Chrome.';
+
+/** The new passkey gave no PRF output, so it can't make the new key. */
+export const HYBRID_RECOVERY_NO_PRF =
+  'This passkey can’t make this Nido’s new post-quantum key. Nothing was started. Try again and ' +
+  'choose “use a phone or tablet” in the passkey prompt to make the passkey on your phone.';
+
+/** The two reads of the new passkey's PRF output differed. */
+export const HYBRID_RECOVERY_MISMATCH =
+  'Your new passkey gave a different post-quantum key on a second try, so recovery was not started. ' +
+  'Try again, or make the passkey on your phone.';
+
+/** One passkey `get()` on the new credential that signs nothing, asking for
+ *  the PRF output of `salt`. `null` when the authenticator gives none. */
+async function readPrf(credentialId: Uint8Array, salt: Uint8Array): Promise<Uint8Array | null> {
+  const id = new Uint8Array(credentialId.byteLength);
+  id.set(credentialId);
+  const assertion = (await navigator.credentials.get({
+    publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rpId: window.location.hostname,
+      allowCredentials: [{ id, type: 'public-key' }],
+      userVerification: 'required',
+      timeout: 60_000,
+      extensions: prfEvalExtension(salt),
+    },
+  })) as PublicKeyCredential | null;
+  if (!assertion) throw new Error('The passkey prompt was cancelled.');
+  return prfResult(assertion.getClientExtensionResults()).first;
 }
 
 function downloadKit(kit: RecoveryKit): void {
@@ -236,6 +316,12 @@ async function progressCard(
   if (state === 'Completed') {
     body.append(el('p', { style: 'margin:0;' }, 'Recovery finished. Your new passkey runs this Nido.'));
     saveCredential(account, fromB64u(pending.credentialId), Uint8Array.from(pending.publicKey.match(/../g)!.map((x) => parseInt(x, 16))));
+    if (pending.pq) {
+      saveMainKeyRecord(
+        account,
+        mainKeyRecord(DERIVATION_V1, { commitment: hexToBytes(pending.pq.commitment) }, pending.pq),
+      );
+    }
     savePending(account, undefined);
     body.append(el('a', { class: 'btn primary', href: '/account/' }, 'Open my Nido'));
     return c;

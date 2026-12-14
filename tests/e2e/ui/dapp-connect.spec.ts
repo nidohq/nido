@@ -3,19 +3,32 @@
 import { test, expect } from '@playwright/test';
 
 const PORT = Number(process.env.E2E_PORT || 4399);
-const FAKE_CONTRACT_ID = 'CDLZFC2SYJYDZT7K7VJRL2CU7LQV6AFZ2K2QJLY7QV53KIGWXJOANPYY';
-const SECOND_CONTRACT_ID = 'CCV2XK5LVOV2XK5LVOV2XK5LVOV2XK5LVOV2XK5LVOV2XK5LVOV2XMCW';
+const FAKE_CONTRACT_ID = 'CBNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFU7WI';
+const SECOND_CONTRACT_ID = 'CCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LSSM';
 const DAPP = `http://dapp.localhost:${PORT}`;
+
+/** Seeds the wallet origin's account registry (crates/registry's version 1
+ *  document) with accounts owned here, as finishing setup would leave it. */
+function seedOwned(page: import('@playwright/test').Page, accounts: string[]) {
+  return page.evaluate((ids) => {
+    const records = ids.map((address, i) => ({
+      network: 'testnet',
+      address,
+      state: 'owned-here',
+      changed: { device: 'seed', counter: i + 1 },
+      removed: false,
+    }));
+    localStorage.setItem('nido:testnet:registry', JSON.stringify({ version: 1, records, clock: ids.length }));
+    localStorage.setItem('nido:testnet:registry:migrated:v1', 'seeded');
+  }, accounts);
+}
 
 test.describe('@fast dapp connect ceremony', () => {
   test('picker returns the chosen account via redirect', async ({ page }) => {
-    // Seed nido:testnet:accounts on the WALLET origin (nido.localhost:PORT) before loading
-    // the connect page, so loadAccounts() finds the account.
+    // Seed the account registry on the WALLET origin (nido.localhost:PORT)
+    // before loading the connect page, so the chooser finds the account.
     await page.goto(`http://nido.localhost:${PORT}/`, { waitUntil: 'load' });
-    await page.evaluate((acc) => {
-      // Account-store format: key "nido:testnet:accounts", value = JSON array of C-address strings.
-      localStorage.setItem('nido:testnet:accounts', JSON.stringify([acc]));
-    }, FAKE_CONTRACT_ID);
+    await seedOwned(page, [FAKE_CONTRACT_ID]);
 
     const ret = `${DAPP}/cb`;
     await page.goto(
@@ -42,10 +55,7 @@ test.describe('@fast dapp connect ceremony', () => {
   // #89: reconnect with a previously connected account.
   test('previous= highlights the connected account but still shows the full list', async ({ page }) => {
     await page.goto(`http://nido.localhost:${PORT}/`, { waitUntil: 'load' });
-    await page.evaluate(
-      ([a, b]) => localStorage.setItem('nido:testnet:accounts', JSON.stringify([a, b])),
-      [FAKE_CONTRACT_ID, SECOND_CONTRACT_ID],
-    );
+    await seedOwned(page, [FAKE_CONTRACT_ID, SECOND_CONTRACT_ID]);
 
     const ret = `${DAPP}/cb`;
     await page.goto(
@@ -66,10 +76,7 @@ test.describe('@fast dapp connect ceremony', () => {
 
   test('single-account device matching previous= auto-confirms without a click', async ({ page }) => {
     await page.goto(`http://nido.localhost:${PORT}/`, { waitUntil: 'load' });
-    await page.evaluate(
-      (acc) => localStorage.setItem('nido:testnet:accounts', JSON.stringify([acc])),
-      FAKE_CONTRACT_ID,
-    );
+    await seedOwned(page, [FAKE_CONTRACT_ID]);
 
     const ret = `${DAPP}/cb`;
     await page.goto(

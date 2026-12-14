@@ -39,6 +39,34 @@ function uncertainSubmitError(err: unknown): RelayerError {
   return new RelayerError(message, "SUBMIT_UNKNOWN", details);
 }
 
+/** Waits before resending a call the relayer turned away with
+ *  `POOL_CAPACITY`: its channel accounts were all busy, so it sent nothing. */
+export const POOL_CAPACITY_RETRY_MS = [4_000, 8_000, 16_000] as const;
+
+/**
+ * Submit `{func, auth}`, resending the SAME signed authorization while the
+ * relayer answers `POOL_CAPACITY` (every channel busy: with two channels,
+ * two calls a few seconds apart can meet it). Resending is safe whatever the
+ * relayer did with the first copy: the authorization's nonce can be consumed
+ * once, so at most one copy ever lands. It is not a fresh authorization,
+ * which only on-chain reconciliation may permit (`relayerOutcomeBlocksRetry`).
+ */
+async function submitWhileChannelsBusy(
+  args: { func: string; auth: string[] },
+  baseUrl: string,
+  sleep: (ms: number) => Promise<void>,
+): ReturnType<typeof submitSorobanTransaction> {
+  for (let i = 0; ; i++) {
+    try {
+      return await submitSorobanTransaction(args, baseUrl);
+    } catch (err) {
+      const busy = err instanceof RelayerError && err.code === "POOL_CAPACITY";
+      if (!busy || i >= POOL_CAPACITY_RETRY_MS.length) throw err;
+      await sleep(POOL_CAPACITY_RETRY_MS[i]!);
+    }
+  }
+}
+
 export async function relayerSubmitAndConfirm(
   signedTx: Transaction,
   opts?: {
@@ -48,6 +76,8 @@ export async function relayerSubmitAndConfirm(
       maxAttempts: number;
     }) => void;
     baseUrl?: string;
+    /** For tests: how to wait between POOL_CAPACITY resends. */
+    sleep?: (ms: number) => Promise<void>;
   },
 ): Promise<{ hash: string }> {
   const baseUrl = opts?.baseUrl ?? RELAYER_URL;
@@ -64,7 +94,11 @@ export async function relayerSubmitAndConfirm(
   // hash (a tx that already landed). Funnel them all through
   // uncertainSubmitError so a fresh-payment retry stays blocked.
   try {
-    const submitted = await submitSorobanTransaction({ func, auth }, baseUrl);
+    const submitted = await submitWhileChannelsBusy(
+      { func, auth },
+      baseUrl,
+      opts?.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
+    );
     if (!submitted.transactionId) {
       throw new RelayerError(
         "Relayer accepted the transaction but returned no transaction id",

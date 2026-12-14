@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BrowserContext, Route } from '@playwright/test';
-import { Address, Keypair, Networks, SorobanDataBuilder, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
+import { Address, Keypair, Networks, SorobanDataBuilder, StrKey, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
 import { serveProduction } from './productionHeaders';
 
 /**
@@ -36,7 +36,7 @@ export const reads = JSON.parse(
 };
 const deployment = JSON.parse(
   readFileSync(join(process.cwd(), 'tests/support/perch-fixture-deployment.mainnet.json'), 'utf8'),
-) as { factory: string };
+) as { factory: string; webauthnVerifier: string };
 
 /** The address every setup in these tests reserves and creates. */
 export const ACCOUNT = reads.created.account;
@@ -52,6 +52,10 @@ export interface SetupChainOptions {
   deployed?: string[];
   /** Hold the first `getLedgerEntries` answer this long. */
   firstChainReadDelayMs?: number;
+  /** The admin passkey (65-byte SEC1 key) of a deployed account that no
+   *  setup in the test created: its `configuration()` and its rule 0 and
+   *  signer ledger entries name this key. */
+  adminKeys?: Record<string, Buffer>;
 }
 
 export interface SetupChain {
@@ -61,6 +65,8 @@ export interface SetupChain {
   bridgeDown: boolean;
   /** How many times the apex's sign-in list hand-off page was opened. */
   handoffLoads: number;
+  /** Every RPC method called, in order. */
+  rpcMethods: string[];
 }
 
 function invocation(txXdr: string) {
@@ -93,6 +99,42 @@ function classicAccountEntry(g: string) {
   ).toXDR('base64');
 }
 
+/** A Perch 0.6.0 account on testnet, as getLedgerEntries returned it
+ *  (packages/frontend/src/lib/registry/testdata). */
+const live = JSON.parse(
+  readFileSync(join(process.cwd(), 'packages/frontend/src/lib/registry/testdata/perch-0.6.0-account.testnet.json'), 'utf8'),
+) as { account: string; adminKey: string; entries: { key: string; xdr: string }[] };
+const LIVE_VERIFIER = 'CB5OHHMFCANLWLHXROFNUA2EBOBR6VCBIIT7YNQD6DM4TFVGBGEFFHTS';
+const liveRuleSet = live.entries.find((e) => {
+  const k = xdr.LedgerKey.fromXDR(e.key, 'base64');
+  return k.type === 'contractData' && k.contractData.key.type === 'scvSymbol';
+})!.xdr;
+
+/** Every occurrence of `from` in `bytes` replaced by `to`, of equal length. */
+function swap(bytes: Buffer, from: Buffer, to: Buffer): Buffer {
+  if (from.length !== to.length) throw new Error('setupFlowMock: unequal swap');
+  let at = bytes.indexOf(from);
+  if (at < 0) throw new Error('setupFlowMock: nothing to swap');
+  for (; at >= 0; at = bytes.indexOf(from, at + to.length)) to.copy(bytes, at);
+  return bytes;
+}
+
+/**
+ * The account's rule set (`RuleSet`, the Perch 0.6.0 layout) for `key` under
+ * the deployment's WebAuthn verifier: the live account's entry with its
+ * address, verifier and admin passkey swapped for these, byte for byte. Null
+ * for any other storage key, as a 0.6.0 account stores no other rule entry.
+ */
+function ruleStorage(account: string, storageKey: xdr.ScVal, key: Buffer): string | null {
+  if (storageKey.type !== 'scvSymbol' || storageKey.sym.toString() !== 'RuleSet') return null;
+  const hash = (c: string) => Buffer.from(StrKey.decodeContract(c));
+  const entry = Buffer.from(liveRuleSet, 'base64');
+  swap(entry, hash(live.account), hash(account));
+  swap(entry, hash(LIVE_VERIFIER), hash(deployment.webauthnVerifier));
+  swap(entry, Buffer.from(live.adminKey, 'hex'), key);
+  return entry.toString('base64');
+}
+
 /** The recorded configuration, with its admin passkey replaced by `key`. */
 function configurationFor(key: Buffer): string {
   const config = Buffer.from(reads.created.configuration, 'base64');
@@ -109,10 +151,10 @@ function configurationFor(key: Buffer): string {
  * successful setup would see them.
  */
 export async function mockSetupChain(context: BrowserContext, opts: SetupChainOptions = {}): Promise<SetupChain> {
-  const state: SetupChain = { bridgeLoads: 0, bridgeDown: false, handoffLoads: 0 };
+  const state: SetupChain = { bridgeLoads: 0, bridgeDown: false, handoffLoads: 0, rpcMethods: [] };
   const deployed = new Set(opts.deployed ?? []);
   let firstChainReadDelayMs = opts.firstChainReadDelayMs ?? 0;
-  const adminKeys = new Map<string, Buffer>();
+  const adminKeys = new Map<string, Buffer>(Object.entries(opts.adminKeys ?? {}));
   const ledger = 1_000;
 
   await serveProduction(context, APEX, [], DIST_MAINNET);
@@ -154,6 +196,7 @@ export async function mockSetupChain(context: BrowserContext, opts: SetupChainOp
     const reply = (result: unknown) => route.fulfill({ json: { jsonrpc: '2.0', id: body.id, result } });
     const fail = (message: string) =>
       route.fulfill({ json: { jsonrpc: '2.0', id: body.id, error: { code: -32600, message } } });
+    state.rpcMethods.push(body.method);
 
     if (body.method === 'getLatestLedger') return reply({ id: 'mock', protocolVersion: 23, sequence: ledger });
     if (body.method === 'getLedgerEntries') {
@@ -170,7 +213,14 @@ export async function mockSetupChain(context: BrowserContext, opts: SetupChainOp
         }
         if (k.type === 'contractData') {
           const contract = Address.fromScAddress(k.contractData.contract).toString();
-          if (deployed.has(contract)) return [{ key, xdr: reads.created.instance, lastModifiedLedgerSeq: 1 }];
+          if (!deployed.has(contract)) return [];
+          const storageKey = k.contractData.key;
+          if (storageKey.type === 'scvLedgerKeyContractInstance') {
+            return [{ key, xdr: reads.created.instance, lastModifiedLedgerSeq: 1 }];
+          }
+          const admin = adminKeys.get(contract);
+          const stored = admin && ruleStorage(contract, storageKey, admin);
+          return stored ? [{ key, xdr: stored, lastModifiedLedgerSeq: 1, liveUntilLedgerSeq: ledger + 100_000 }] : [];
         }
         return [];
       });

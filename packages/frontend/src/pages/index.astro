@@ -8,9 +8,14 @@ import MyNidoMenu from "../components/MyNidoMenu.astro";
 import TrustSection from "../components/TrustSection.astro";
 import { EXACT_HOSTNAMES, HOSTNAME_SUFFIXES, INVITE_URL } from "../lib/allowAccountCreation";
 import { NETWORK_NAME } from "../lib/network";
+import { postQuantumOnThisNetwork } from "../lib/postQuantum";
 
 const githubRepository = import.meta.env.PUBLIC_GITHUB_REPOSITORY as string | undefined;
 const githubUrl = githubRepository ? `https://github.com/${githubRepository}` : undefined;
+
+// Post-quantum badge, linking to TrustSection's #quantum row: only where this
+// network's Perch deployment names an ML-DSA verifier (lib/postQuantum.ts).
+const showPostQuantum = postQuantumOnThisNetwork();
 
 ---
 
@@ -76,10 +81,13 @@ const githubUrl = githubRepository ? `https://github.com/${githubRepository}` : 
               Join our Telegram group
             </a>
           </div>
-          <div class="lp-trust">
+          <div class={showPostQuantum ? "lp-trust lp-trust-4" : "lp-trust"}>
             <span><Icon name="faceid" size={15} color="var(--mut)" /> Set up with your face</span>
             <span><Icon name="bolt" size={15} color="var(--mut)" /> Ready in seconds</span>
             <span><Icon name="shieldcheck" size={15} color="var(--mut)" /> Never locked out</span>
+            {showPostQuantum && (
+              <a href="#quantum" style="color: inherit; text-decoration: none;"><Icon name="key" size={15} color="var(--mut)" /> Quantum-ready</a>
+            )}
           </div>
         </div>
 

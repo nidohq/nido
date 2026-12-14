@@ -220,15 +220,24 @@ export async function findRuleForPubkey(
 
 const toHex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
-/** The rule a passkey signs under, the verifier its External signer names,
- *  and the configuration revision they were read at, from one
- *  `configuration()` read (see `selectSignerRule`). `null` when no rule
- *  holds the passkey. */
+/** The rule a passkey signs under: its id and name, the verifier the
+ *  passkey's External signer names, every signer the rule needs (a hybrid
+ *  rule also names the passkey's derived ML-DSA key, `pqKey/hybrid.ts`), and
+ *  the configuration revision they were read at, from one `configuration()`
+ *  read (see `selectSignerRule`). `null` when no rule holds the passkey. */
+export interface SignerRule {
+  ruleId: number;
+  ruleName: string;
+  verifier: string;
+  signers: perch.SignerKey[];
+  revision: bigint;
+}
+
 export async function resolveSignerRule(
   account: string,
   pubkeyHex: string,
   ruleName?: string,
-): Promise<{ ruleId: number; ruleName: string; verifier: string; revision: bigint } | null> {
+): Promise<SignerRule | null> {
   return selectSignerRule(await readAccountConfiguration(account), account, pubkeyHex, ruleName);
 }
 
@@ -241,7 +250,7 @@ export function selectSignerRule(
   account: string,
   pubkeyHex: string,
   ruleName?: string,
-): { ruleId: number; ruleName: string; verifier: string; revision: bigint } | null {
+): SignerRule | null {
   const wanted = pubkeyHex.toLowerCase();
   const holders = config.rules
     .filter((r) => !r.recovery && (ruleName === undefined || r.name === ruleName))
@@ -252,7 +261,13 @@ export function selectSignerRule(
     );
   const pick = holders.find((h) => h.rule.contract === account) ?? holders[0];
   return pick
-    ? { ruleId: pick.rule.id, ruleName: pick.rule.name, verifier: pick.verifier, revision: config.revision }
+    ? {
+        ruleId: pick.rule.id,
+        ruleName: pick.rule.name,
+        verifier: pick.verifier,
+        signers: pick.rule.signers,
+        revision: config.revision,
+      }
     : null;
 }
 

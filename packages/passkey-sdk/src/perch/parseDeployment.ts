@@ -46,6 +46,19 @@ export function parsePerchDeployment(value: unknown): PerchDeployment {
   if (name !== undefined && (typeof name !== 'string' || parseVerifierName(name) === null)) {
     throw new Error('perch deployment: webauthnVerifierName is not <name>@<MAJOR>.<MINOR>.<PATCH>');
   }
+  // The ML-DSA verifier: both or neither, and only under its own name.
+  if ((v.mldsaVerifier === undefined) !== (v.mldsaVerifierName === undefined)) {
+    throw new Error('perch deployment: mldsaVerifier and mldsaVerifierName go together');
+  }
+  if (v.mldsaVerifier !== undefined) {
+    if (typeof v.mldsaVerifier !== 'string' || !StrKey.isValidContract(v.mldsaVerifier)) {
+      throw new Error('perch deployment: mldsaVerifier is not a contract');
+    }
+    const parsed = typeof v.mldsaVerifierName === 'string' ? parseVerifierName(v.mldsaVerifierName) : null;
+    if (parsed === null || parsed.name !== 'perch-mldsa-verifier') {
+      throw new Error('perch deployment: mldsaVerifierName is not perch-mldsa-verifier@<MAJOR>.<MINOR>.<PATCH>');
+    }
+  }
   if (v.treeDepth !== 32 && v.treeDepth !== 24) {
     throw new Error('perch deployment: treeDepth must be 32 or 24');
   }
@@ -64,11 +77,13 @@ export function fromPerchManifest(manifest: PerchManifest, factory: string): Per
   const webauthnVerifier = manifestWebauthnVerifier(manifest);
   if (!webauthnVerifier) throw new Error('perch manifest: no address for perch-webauthn-verifier');
   const webauthnVerifierName = manifest.verifiers?.contracts['perch-webauthn-verifier']?.name;
+  const mldsa = manifest.verifiers?.contracts['perch-mldsa-verifier'];
   return parsePerchDeployment({
     network: manifest.network_passphrase,
     factory,
     webauthnVerifier,
     ...(webauthnVerifierName === undefined ? {} : { webauthnVerifierName }),
+    ...(mldsa === undefined ? {} : { mldsaVerifier: mldsa.address, mldsaVerifierName: mldsa.name }),
     statelessRegistry: manifest.registry.id,
     docCompiler: address('perch-doc-compiler'),
     interpreter: address('perch-interpreter'),

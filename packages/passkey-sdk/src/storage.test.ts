@@ -174,6 +174,16 @@ describe('moveLegacyNidoKeys', () => {
     expect(moveLegacyNidoKeys(store)).toBe(0);
   });
 
+  it("leaves every network's namespace alone, local included", () => {
+    const store = new ListStore();
+    for (const network of ['testnet', 'mainnet', 'local']) store.setItem(`nido:${network}:accounts`, '["CA"]');
+    expect(moveLegacyNidoKeys(store)).toBe(0);
+    for (const network of ['testnet', 'mainnet', 'local']) {
+      expect(store.getItem(`nido:${network}:accounts`)).toBe('["CA"]');
+    }
+    expect(store.getItem('nido:testnet:local:accounts')).toBeNull();
+  });
+
   it('never overwrites a namespaced key, and keeps the legacy copy', () => {
     const store = new ListStore();
     store.setItem('nido:testnet:accounts', '["NEW"]');

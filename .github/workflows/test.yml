@@ -116,6 +116,72 @@ jobs:
       - name: shellcheck
         run: shellcheck -s bash -x -S warning scripts/stellar-rpc.sh scripts/perch-infra.sh scripts/deploy-factory.sh scripts/check-factory.sh
 
+  registry:
+    name: Registry component (build, drift, size, Node)
+    # aarch64-apple-darwin, the host packages/registry/dist is built on: cargo
+    # mixes `rustc -vV`, host triple included, into each crate's metadata
+    # hash, which changes the wasm. On another host, run the build only to
+    # test, and take the bytes to commit from this job's registry-dist
+    # artifact.
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # vendor/perch: the npm workspace includes its packages.
+          submodules: true
+          persist-credentials: false
+
+      # The toolchain rust-toolchain.toml pins, so the component builds to the
+      # bytes committed in packages/registry/dist.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: registry
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Only jco-transpile and the Stellar SDK are needed here, so the
+      # workspace's postinstall package builds are skipped.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Clippy (pedantic) on the component
+        run: cargo clippy --locked -p nido-registry-component --target wasm32-unknown-unknown -- -Dclippy::pedantic
+
+      - name: Build the component
+        run: npm run build:component -w @nidohq/registry
+
+      # dist/ is committed because the site builds with npm alone; it must be
+      # exactly what the source builds.
+      - name: Committed bindings match the source
+        run: |
+          git status --porcelain -- packages/registry/dist
+          test -z "$(git status --porcelain -- packages/registry/dist)"
+
+      - name: Size budget
+        run: npm run size -w @nidohq/registry
+
+      - name: Node test against the built component
+        run: npm test -w @nidohq/registry
+
+      # On drift, the bindings this runner built, to compare or commit.
+      - name: Upload the built bindings
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registry-dist
+          path: packages/registry/dist
+
   unit:
     name: Unit (TestAuthenticator)
     runs-on: ubuntu-latest

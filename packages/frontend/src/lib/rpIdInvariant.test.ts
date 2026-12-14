@@ -65,6 +65,10 @@ function isPageHostname(expr: string, text: string, file: string): boolean {
     case "opts.rpId":
       // createSessionPasskey's parameter: its callers are scanned as `rpId: X`.
       return file === "packages/passkey-sdk/src/sessionKey.ts";
+    case "accountPage.hostname":
+      // Not a ceremony: the relying party an ownership proof must name, the
+      // account's own host, where its sign page ran the ceremony on its hostname.
+      return file === "packages/frontend/src/lib/registry/apexRegistry.ts";
     default:
       return false;
   }

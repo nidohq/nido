@@ -119,7 +119,12 @@ every call the account would authorize, sub-calls included, and refuses:
 - a request for a network other than the wallet's (testnet);
 - for `signAuthEntry`: anything but a Soroban authorization preimage, or one
   whose `signatureExpirationLedger` is already past or more than 720 ledgers
-  (about an hour) ahead. Build auth entries with a short expiry.
+  (about an hour) ahead. Build auth entries with a short expiry;
+- `signAuthEntry` for an account with a post-quantum key (the default for new
+  testnet accounts where the passkey supports it). Such an account approves
+  with two signatures, and an auth-entry signature can carry only the
+  passkey's. Send the whole transaction with `signTransaction` instead, which
+  attaches both. `signMessage` still works: it uses the passkey alone.
 
 **Soroban only.** `signTransaction` expects a Soroban transaction (a single
 `InvokeHostFunction` op): it simulates to find the smart account's auth entry,

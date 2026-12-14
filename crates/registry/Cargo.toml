@@ -1,0 +1,17 @@
+[package]
+name = "nido-registry"
+description = "The wallet's account registry: record format, state machine and merge rule, with no I/O"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1.0.229", default-features = false, features = ["derive", "std"] }
+serde_json = { version = "1.0.151", default-features = false, features = ["std"] }
+sha2 = { version = "0.10.9", default-features = false }
+stellar-strkey = { version = "0.0.16", default-features = false }
+stellar-xdr = { version = "28.0.0", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+proptest = "1.11.0"

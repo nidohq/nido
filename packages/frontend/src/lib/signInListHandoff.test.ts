@@ -30,6 +30,7 @@ function apex(state: { accounts?: string[]; unfinished?: string[]; verifies?: bo
     activate: (id) => {
       unfinished.splice(unfinished.indexOf(id), 1);
       accounts.push(id);
+      return true;
     },
   };
   return { deps, accounts, verify };

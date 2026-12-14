@@ -1,7 +1,8 @@
 import { StrKey } from '@stellar/stellar-sdk';
 import { test, expect } from '../../support/fixtures';
-import type { BrowserContext, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { ACCOUNT, APEX, accountOrigin, mockSetupChain, reads } from '../../support/setupFlowMock';
+import { emulateWebKitPartitioning } from '../../support/webkitPartitioning';
 
 // The sign-in list: the accounts nido.fyi/connect/ offers a dApp. Each test
 // runs on the wallet built for mainnet (see setupFlowMock.ts for the build),
@@ -16,48 +17,6 @@ const DAPP = 'https://blog.example';
 const SALT = '5a'.repeat(32);
 const CONNECT = `https://${APEX}/connect/?dapp=${encodeURIComponent(DAPP)}&return=${encodeURIComponent(`${DAPP}/cb`)}`;
 const OTHER = StrKey.encodeContract(Buffer.alloc(32, 0x0d));
-
-/**
- * WebKit's storage model (Safari, and every browser on iOS): a frame whose
- * origin differs from the top page's gets its own localStorage, apart from
- * that origin's real storage, even when both are one site. Playwright's
- * WebKit doesn't do this, and Chromium and Firefox share a same-site frame's
- * storage, so the storage bridge looked fine in every engine here. This
- * imitates it in any engine.
- */
-async function emulateWebKitPartitioning(context: BrowserContext) {
-  await context.addInitScript(() => {
-    if (window.top === window) return;
-    const ancestors = location.ancestorOrigins;
-    const top = ancestors?.length
-      ? ancestors[ancestors.length - 1]!
-      : document.referrer
-        ? new URL(document.referrer).origin
-        : null;
-    if (!top || top === location.origin) return;
-    const real = window.localStorage;
-    const prefix = `__partition(${top})__`;
-    const keys = () => {
-      const out: string[] = [];
-      for (let i = 0; i < real.length; i++) {
-        const key = real.key(i);
-        if (key?.startsWith(prefix)) out.push(key.slice(prefix.length));
-      }
-      return out;
-    };
-    const partitioned = {
-      getItem: (key: string) => real.getItem(prefix + key),
-      setItem: (key: string, value: string) => real.setItem(prefix + key, String(value)),
-      removeItem: (key: string) => real.removeItem(prefix + key),
-      clear: () => keys().forEach((key) => real.removeItem(prefix + key)),
-      key: (i: number) => keys()[i] ?? null,
-      get length() {
-        return keys().length;
-      },
-    };
-    Object.defineProperty(window, 'localStorage', { configurable: true, get: () => partitioned });
-  });
-}
 
 /** Open the apex's My Nido menu. */
 async function openApexMenu(page: Page) {
@@ -344,8 +303,10 @@ test.describe('@fast sign-in list in a browser that keeps a framed page\'s stora
     const notice = page.locator('.signin-notice');
     await expect(notice).toBeVisible({ timeout: 30_000 });
     await notice.locator('button', { hasText: 'Add it' }).click();
+    // The page is already on /account/ when the hand-off starts, so wait for
+    // the hand-off itself before its return: otherwise the wait can end first.
+    await expect.poll(() => chain.handoffLoads, { timeout: 30_000 }).toBe(1);
     await page.waitForURL(`${accountOrigin(ACCOUNT)}/account/`, { timeout: 30_000 });
-    expect(chain.handoffLoads).toBe(1);
     await expect(notice).toBeHidden({ timeout: 10_000 });
     // The apex's answer came back with this origin's nonce: it is recorded,
     // and the nonce is spent.
@@ -391,10 +352,10 @@ test.describe('@fast sign-in list in a browser that keeps a framed page\'s stora
     await expect(page.locator('#accounts-unchecked')).toBeHidden();
     const after = await apexStorage(page);
     expect(JSON.parse(after['nido:mainnet:accounts']!)).toEqual([ACCOUNT]);
-    expect(after['nido:mainnet:accounts:migrated:v1']).toBeTruthy();
+    expect(after['nido:mainnet:registry:migrated:v1']).toBeTruthy();
   });
 
-  test('an account the apex never reserved is told so, instead of offered "Add it" again', async ({
+  test('an account the apex never reserved is offered its passkey, instead of "Add it" again', async ({
     context,
     page,
   }) => {
@@ -408,14 +369,15 @@ test.describe('@fast sign-in list in a browser that keeps a framed page\'s stora
     const add = notice.locator('button');
     await expect(add).toHaveText('Add it', { timeout: 30_000 });
     await add.click();
+    // The page is already on /account/ when the hand-off starts, so wait for
+    // the hand-off itself before its return: otherwise the wait can end first.
+    await expect.poll(() => chain.handoffLoads, { timeout: 30_000 }).toBe(1);
     await page.waitForURL(`${accountOrigin(ACCOUNT)}/account/`, { timeout: 30_000 });
-    expect(chain.handoffLoads).toBe(1);
 
-    await expect(notice).toContainText("can't be added to the main Nido site's list from this browser", {
-      timeout: 30_000,
-    });
-    await expect(notice).toContainText('still works fully from its own address');
-    await expect(add).toBeHidden();
+    // The hand-off can't list it; the account's passkey can
+    // (prove-ownership.spec.ts runs that round trip).
+    await expect(notice).toContainText("This browser didn't set this Nido up", { timeout: 30_000 });
+    await expect(add).toHaveText('Add with passkey');
     expect(chain.handoffLoads).toBe(1);
     expect(JSON.parse((await apexStorage(page))['nido:mainnet:accounts'] ?? '[]')).toEqual([]);
   });
@@ -453,7 +415,7 @@ test.describe('@fast sign-in list in a browser that keeps a framed page\'s stora
         await visit(`#nido-signin-list=${outcome}${nonce}`);
         await expect(add).toHaveText('Add it', { timeout: 30_000 });
         await expect(add).toBeVisible();
-        await expect(notice).not.toContainText("can't be added");
+        await expect(notice).not.toContainText("didn't set this Nido up");
         expect(new URL(page.url()).hash).toBe('');
         expect(await stored()).toEqual(before);
       }
@@ -480,40 +442,42 @@ test.describe('@fast sign-in list on an account page opened before the apex was 
     await page.goto(`${accountOrigin(ACCOUNT)}/account/`);
     const notice = page.locator('.signin-notice');
     await notice.locator('button', { hasText: 'Add it' }).click({ timeout: 30_000 });
+    // The page is already on /account/ when the hand-off starts, so wait for
+    // the hand-off itself before its return: otherwise the wait can end first.
+    await expect.poll(() => chain.handoffLoads, { timeout: 30_000 }).toBe(1);
     await page.waitForURL(`${accountOrigin(ACCOUNT)}/account/`, { timeout: 30_000 });
-    expect(chain.handoffLoads).toBe(1);
     const confirmed = () =>
       page.evaluate((id) => localStorage.getItem(`nido:mainnet:bridge:confirmed:${id}`), ACCOUNT);
     await expect.poll(confirmed, { timeout: 30_000 }).toBe('active');
     await expect(notice).toBeHidden();
-    await expect(notice).not.toContainText("can't be added");
+    await expect(notice).not.toContainText("didn't set this Nido up");
   });
 
-  test('an account the apex holds no row for is listed by the sync after the apex visit', async ({
+  test('an account origin that reports itself with no reservation on the apex is never listed there', async ({
     context,
     page,
   }) => {
+    // Deployed, and active on its own origin, but no setup for it was ever
+    // reserved on this apex: its own word does not make it owned here (#372).
     const chain = await mockSetupChain(context, { deployed: [ACCOUNT] });
     await seedActiveAccount(page);
 
     await page.goto(`${accountOrigin(ACCOUNT)}/account/`);
     const notice = page.locator('.signin-notice');
     await notice.locator('button', { hasText: 'Add it' }).click({ timeout: 30_000 });
+    // The page is already on /account/ when the hand-off starts, so wait for
+    // the hand-off itself before its return: otherwise the wait can end first.
+    await expect.poll(() => chain.handoffLoads, { timeout: 30_000 }).toBe(1);
     await page.waitForURL(`${accountOrigin(ACCOUNT)}/account/`, { timeout: 30_000 });
-    expect(chain.handoffLoads).toBe(1);
 
-    // The apex refused the hand-off, but its bridge now sees its storage.
-    await expect
-      .poll(async () => page.evaluate((id) => localStorage.getItem(`nido:mainnet:bridge:confirmed:${id}`), ACCOUNT), {
-        timeout: 30_000,
-      })
-      .toBe('active');
-    await expect(notice).toBeHidden();
-    await expect(notice).not.toContainText("can't be added");
-
+    // The apex's bridge now sees its storage and takes the origin's report
+    // (its contract is unchanged, so it answers with it), but the apex's next
+    // pass over its registry writes it back out, and no dApp is offered it.
     const rows = await chooserRows(page);
-    await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText(ACCOUNT);
+    await expect(rows).toHaveCount(0);
+    const after = await apexStorage(page);
+    expect(JSON.parse(after['nido:mainnet:accounts'] ?? '[]')).not.toContain(ACCOUNT);
+    expect(after['nido:mainnet:registry'] ?? '').not.toContain(ACCOUNT);
   });
 });
 
@@ -547,7 +511,7 @@ test.describe('@fast sign-in list migration (mainnet build)', () => {
     const after = await apexStorage(page);
     expect(JSON.parse(after['nido:mainnet:accounts']!)).toEqual([ACCOUNT]);
     expect(after['nido:testnet:accounts']).toBeUndefined();
-    expect(after['nido:mainnet:accounts:migrated:v1']).toBeTruthy();
+    expect(after['nido:mainnet:registry:migrated:v1']).toBeTruthy();
 
     // A second run changes nothing, even with an entry added since.
     await page.evaluate((b) => localStorage.setItem('nido:testnet:accounts', JSON.stringify([b])), OTHER);

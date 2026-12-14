@@ -23,7 +23,7 @@ This file describes how the pieces fit. The audit package around it:
 
 Recovery semantics are Perch's, and Perch's specification is the single
 source of truth for them:
-[Perch recovery spec](https://github.com/stellar-registry/perch/blob/8672ecc58e8bc170f25aa0c2d4687107e0572f2a/docs/recovery/spec.md)
+[Perch recovery spec](https://github.com/stellar-registry/perch/blob/9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22/docs/recovery/spec.md)
 (`vendor/perch/docs/recovery/spec.md`). This file summarizes it only as far
 as Nido's integration needs; "§" and "D" numbers below are that spec's
 sections and decisions.
@@ -91,7 +91,7 @@ graph TB
 ### Contracts Nido consumes from Perch
 
 Perch deploys these, not Nido. Perch's
-[testnet manifest](https://github.com/stellar-registry/perch/blob/8672ecc58e8bc170f25aa0c2d4687107e0572f2a/deployments/testnet.json)
+[testnet manifest](https://github.com/stellar-registry/perch/blob/9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22/deployments/testnet.json)
 (`vendor/perch/deployments/testnet.json`) records each by wasm hash and
 address; [DEPLOYED.md](DEPLOYED.md) lists them. Nido's tests run those exact
 bytes, fetched by hash (see [docs/SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md)).
@@ -124,13 +124,23 @@ their own Nido's subdomain, signing through their own account. The apex origin
 holds no passkey. A storage bridge (`/nido-storage-bridge/`,
 `packages/frontend/src/pages/nido-storage-bridge/`) shares the
 browser's account list, names, and the setup keys of accounts still being
-created across the apex and account origins. The apex also frames an account
+created across the apex and account origins. The apex keeps that list in the
+account registry ([state machine](crates/registry/STATE_MACHINE.md)), which only
+apex pages load; the bridge page does not. What the bridge takes from an account
+origin is only a report, and what it answers is the lists the apex writes from
+the registry (`packages/frontend/src/lib/registry/apexList.ts`). The apex also frames an account
 origin's copy of that page to ask whether this browser holds the account's
 passkey record ([THREAT_MODEL](docs/THREAT_MODEL.md) 15). WebKit gives a framed
 page storage apart from its origin's own, so a framed bridge that can't see the
 first-party mark the origin's top-level pages set stores nothing and says so;
 a new account then reaches the apex's list by passing once through the apex's
 top-level `/new-account/finish/` (`packages/frontend/src/lib/signInListHandoff.ts`).
+An account this browser did not set up becomes one the apex offers to dApps
+through an ownership proof: the apex issues a challenge, the account's own
+`/sign/prove/` page has its passkey sign it, and the apex checks the signature
+against a self-admin rule in the account's stored rule set, read from the ledger,
+submitting nothing
+(`packages/frontend/src/lib/registry/proofFlow.ts`).
 
 Hosts are read against a list of known apexes, never by counting labels:
 `splitHost` and `NIDO_APEXES` in `packages/passkey-sdk/src/url.ts` (`test.nido.fyi`
@@ -234,7 +244,7 @@ controller.
 **Who can change the document.** `apply_doc` is the only write path, and it
 has two authorization paths (§15, entry-point table, `apply_doc` row; the
 `apply_doc` doc comment in
-[`perch-smart-account/src/lib.rs`](https://github.com/stellar-registry/perch/blob/8672ecc58e8bc170f25aa0c2d4687107e0572f2a/crates/perch-smart-account/src/lib.rs)
+[`perch-smart-account/src/lib.rs`](https://github.com/stellar-registry/perch/blob/9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22/crates/perch-smart-account/src/lib.rs)
 (`vendor/perch/crates/perch-smart-account/src/lib.rs`)):
 
 - **Owner authorization**: any ordinary rule scoped to the account, in
@@ -290,7 +300,7 @@ stateDiagram-v2
   The controller builds it from its own state. Guardians authorize its digest
   from their own accounts; the circuit binds it through its `statement_hash`
   public input
-  ([Perch statement encoding](https://github.com/stellar-registry/perch/blob/8672ecc58e8bc170f25aa0c2d4687107e0572f2a/docs/recovery/statement.md)
+  ([Perch statement encoding](https://github.com/stellar-registry/perch/blob/9c4225cbcc29c9cb59e8029cd9a6fc44adcd8e22/docs/recovery/statement.md)
   (`vendor/perch/docs/recovery/statement.md`)).
 - The target document is derived on chain from the source document (for a
   compromise, the enrolled baseline) and the replacement set. Nobody supplies

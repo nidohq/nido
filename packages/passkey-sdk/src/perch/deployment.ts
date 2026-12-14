@@ -32,6 +32,13 @@ export interface PerchDeployment {
    *  carries as `verifier-name` (stellar-registry/perch#68). Absent for a
    *  stack from before that registry, whose compiler refuses the field. */
   webauthnVerifierName?: string;
+  /** Perch's ML-DSA-65 verifier in `perch/verifiers` (`perch-mldsa-verifier`),
+   *  which a hybrid account's derived post-quantum key names, and its name
+   *  there (`<name>@<version>`). Both or neither: a deployment without them
+   *  makes passkey-only accounts. The wallet also checks on chain that this
+   *  name is published at this address before it uses them. */
+  mldsaVerifier?: string;
+  mldsaVerifierName?: string;
   /** The registry Perch's infra is content-addressed under (the manifest's
    *  `registry.id`); the account derives its infra from it. */
   statelessRegistry: string;
@@ -51,12 +58,17 @@ export interface PerchDeployment {
 
 /** Perch's testnet release (`vendor/perch/deployments/testnet.json`, at the
  *  submodule's pin) and Nido's factory, as its record (`factory.testnet.json`,
- *  written by `scripts/deploy-factory.sh`) names it. */
+ *  written by `scripts/deploy-factory.sh`) names it. The ML-DSA verifier is
+ *  not in that manifest yet: its name is the pinned crate's release, and its
+ *  address the one `perch/verifiers` derives from that name and the wasm
+ *  hash it published (both checked in `deployment.test.ts`). */
 export const TESTNET: PerchDeployment = {
   network: 'Test SDF Network ; September 2015',
   factory: 'CCBKEFAW7MB7G7IRKZD4MM3HTRLXLFJO547VP76RCFCYX6BYJCSYJ3SZ',
   webauthnVerifier: 'CB5OHHMFCANLWLHXROFNUA2EBOBR6VCBIIT7YNQD6DM4TFVGBGEFFHTS',
   webauthnVerifierName: 'perch-webauthn-verifier@0.1.3',
+  mldsaVerifier: 'CACOWV5F3DGV2GLGSS2HFV66WFLCHG3Z26X2EAWGV4JVEDDLKZ267I2J',
+  mldsaVerifierName: 'perch-mldsa-verifier@0.2.0',
   statelessRegistry: 'CDZGU4AIND6QRCGAN72I7DCS2EKRZ76JSKYY7KKJR4CG5IR2AMFIBZTM',
   docCompiler: 'CB66WZHQ5XH6BERTN45BYRGTM2GXOQ2ZZMFTJ7IYB4E4K2PLMOAEEXE4',
   interpreter: 'CC6HX5JUB326BHVXKUQYHBCLIOUD6XL7DMVWTL5GVP6QCYLH3JZ42GYC',

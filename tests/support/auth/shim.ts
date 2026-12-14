@@ -1,4 +1,5 @@
 import { makeCredential, makeAssertionCredential } from './credential';
+import { credentialIdForLabel } from './vault';
 
 export interface TestAuthConfig {
   seedHex: string;
@@ -62,10 +63,17 @@ export function installTestAuthenticator(config: TestAuthConfig): void {
   const get = async function (options: any) {
     if (!options || !options.publicKey) return origGet ? origGet(options) : null;
     const allow = options.publicKey.allowCredentials;
-    if (!allow || !allow.length) throw new Error('TestAuthenticator: get() needs allowCredentials');
-    const id = new Uint8Array(allow[0].id);
+    // A discoverable ceremony (no allowCredentials) answers with the
+    // 'default' identity's resident credential: a passkey synced to this
+    // device from another, which the page's storage knows nothing of.
+    const id = allow && allow.length
+      ? new Uint8Array(allow[0].id)
+      : await credentialIdForLabel(seed, 'default');
     const challenge = new Uint8Array(options.publicKey.challenge);
-    return makeAssertionCredential(seed, id, challenge);
+    return makeAssertionCredential(seed, id, challenge, {
+      rpId: options.publicKey.rpId ?? location.hostname,
+      origin: location.origin,
+    });
   };
 
   const proto =

@@ -1,7 +1,8 @@
 import { setStorageNetwork } from "@nidohq/passkey-sdk/storage";
 
 /** The network this build targets, from `PUBLIC_STELLAR_NETWORK` at build
- *  time: `mainnet` or `testnet` (any case, surrounding whitespace ignored).
+ *  time: `mainnet`, `testnet` or `local` (a standalone network such as a
+ *  quickstart node; any case, surrounding whitespace ignored).
  *  There is no default: unset or any other value throws, which fails the
  *  build. `network.ts` re-exports it with the rest of the chain config.
  *
@@ -14,11 +15,11 @@ import { setStorageNetwork } from "@nidohq/passkey-sdk/storage";
  *  imports it itself. `nidoKey` throws on a page that does neither. */
 const rawNetwork: string | undefined = import.meta.env.PUBLIC_STELLAR_NETWORK;
 const network = (rawNetwork ?? "").trim().toLowerCase();
-if (network !== "mainnet" && network !== "testnet") {
+if (network !== "mainnet" && network !== "testnet" && network !== "local") {
   throw new Error(
-    `PUBLIC_STELLAR_NETWORK must be "mainnet" or "testnet", got ${rawNetwork === undefined ? "nothing" : JSON.stringify(rawNetwork)}`,
+    `PUBLIC_STELLAR_NETWORK must be "mainnet", "testnet" or "local", got ${rawNetwork === undefined ? "nothing" : JSON.stringify(rawNetwork)}`,
   );
 }
-export const NETWORK_NAME: "testnet" | "mainnet" = network;
+export const NETWORK_NAME: "testnet" | "mainnet" | "local" = network;
 
 setStorageNetwork(NETWORK_NAME);

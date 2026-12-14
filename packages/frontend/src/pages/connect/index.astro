@@ -34,6 +34,7 @@ import Toast from '../../components/Toast.astro';
         <p id="accounts-checking" class="note mut">Checking the accounts on this device…</p>
         <div id="accounts-list" class="picker"></div>
         <div id="unfinished-list" class="picker unfinished"></div>
+        <div id="known-list" class="picker unfinished"></div>
         <p id="accounts-unchecked" class="note mut hidden"></p>
         <div id="no-accounts" class="empty hidden">
           <Icon name="wallet" size={26} stroke={1.7} color="var(--mut)" />
@@ -109,21 +110,15 @@ import Toast from '../../components/Toast.astro';
 <script>
   // First: this page reads wallet storage, which is namespaced by network.
   import '../../lib/networkName';
-  import {
-    loadAccounts,
-    loadAccountName,
-    loadUnfinishedAccounts,
-    removePendingAccount,
-    isContractId,
-  } from '@nidohq/passkey-sdk';
+  import { loadAccountName, loadUnfinishedAccounts, isContractId } from '@nidohq/passkey-sdk';
+  import type { Entry } from '@nidohq/registry/types';
   import { postResultToOpener } from '@nidohq/stellar-wallets-kit-module';
   import { validateDappReturn } from '../../lib/signing/signRequest';
   import { shortAddr } from '../../lib/address';
   import { avatarBackground } from '../../lib/avatarStyle';
   import { nidoRowHref } from '../../lib/accountLinks';
   import { runAccountMigration } from '../../lib/runAccountMigration';
-  import { dropUnfinishableSetups } from '../../lib/pendingCleanup';
-  import { accountDeployed } from '../../lib/newAccount/verifyNewAccount';
+  import { startProofOnApex, syncApexList } from '../../lib/registry/apexRegistry';
 
   // Deterministic identicon avatar using the shared avatarBackground formula
   // so picker rows built at runtime match the Nido avatar look.
@@ -151,6 +146,7 @@ import Toast from '../../components/Toast.astro';
   const $checking = document.getElementById('accounts-checking')!;
   const $list = document.getElementById('accounts-list')!;
   const $unfinished = document.getElementById('unfinished-list')!;
+  const $known = document.getElementById('known-list')!;
   const $unchecked = document.getElementById('accounts-unchecked')!;
   const $none = document.getElementById('no-accounts')!;
 
@@ -235,14 +231,59 @@ import Toast from '../../components/Toast.astro';
     return row;
   }
 
+  // An account this device knows but has not shown it can sign for: listed,
+  // not selectable, with a way to set it up here. Its passkey proves it on
+  // the account's own sign page, which returns to this chooser.
+  function knownRow(cAddress: string): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'account-row is-unfinished';
+    row.appendChild(avatarEl(cAddress));
+    const info = accountInfo(cAddress);
+    const state = document.createElement('div');
+    state.className = 'account-status';
+    state.textContent = 'Not set up on this device';
+    info.appendChild(state);
+    row.appendChild(info);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn soft sm finish-setup';
+    button.textContent = 'Set up here';
+    button.addEventListener('click', () => {
+      button.disabled = true;
+      const back = { kind: 'apex' as const, path: `${window.location.pathname}${window.location.search}` };
+      void startProofOnApex(cAddress, back)
+        .then((url) => window.location.assign(url))
+        .catch(() => {
+          button.disabled = false;
+          showError("We couldn't start setting up that Nido just now. Try again in a moment.");
+        });
+    });
+    row.appendChild(button);
+    return row;
+  }
+
   // Render the device's accounts as pick buttons, then its unfinished setups.
-  // Returns the accounts offered.
-  function render(): string[] {
-    const accounts = loadAccounts().filter(isContractId);
-    const unfinished = loadUnfinishedAccounts().filter(
-      (p) => isContractId(p.contractId) && !accounts.includes(p.contractId),
-    );
-    $none.classList.toggle('hidden', accounts.length + unfinished.length > 0);
+  // Only accounts owned here are offered: a known account, which this device
+  // has not shown it can sign for, is never handed to a dApp. Returns the
+  // accounts offered.
+  function render(entries: Entry[]): string[] {
+    const accounts = entries
+      .filter((e) => e.state === 'owned-here')
+      .map((e) => e.key.address)
+      .filter(isContractId);
+    const secrets = new Map(loadUnfinishedAccounts().map((p) => [p.contractId, p.setupKey]));
+    const unfinished = entries
+      .filter((e) => e.state === 'pending' || e.state === 'unfinished')
+      .map((e) => ({
+        contractId: e.key.address,
+        setupKey: e.state === 'pending' ? secrets.get(e.key.address) : undefined,
+      }))
+      .filter((p) => isContractId(p.contractId));
+    const known = entries
+      .filter((e) => e.state === 'known')
+      .map((e) => e.key.address)
+      .filter(isContractId);
+    $none.classList.toggle('hidden', accounts.length + unfinished.length + known.length > 0);
 
     // Only treat `previous` as current if it's genuinely one of this device's
     // accounts (a dApp could send any address).
@@ -280,25 +321,15 @@ import Toast from '../../components/Toast.astro';
     }
 
     $unfinished.replaceChildren(...unfinished.map((p) => unfinishedRow(p.contractId, p.setupKey)));
+    $known.replaceChildren(...known.map(knownRow));
     return accounts;
   }
 
-  // A setup that can never finish (its secret expired and its address holds
-  // no account) is dropped rather than offered as "Finish setup".
-  let rendered = false;
-  void dropUnfinishableSetups({
-    unfinished: loadUnfinishedAccounts,
-    deployed: accountDeployed,
-    remove: removePendingAccount,
-  }).then((dropped) => {
-    if (dropped && rendered) render();
-  });
-
-  // The list is shown once its one-time migration has run (it may drop
-  // entries; see lib/accountMigration.ts).
-  void runAccountMigration()
-    .catch(() => null)
-    .then((migration) => {
+  // The list is shown once the apex has synced its registry: the one-time
+  // migration (lib/accountMigration.ts), then a pass that finishes, expires
+  // and drops setups (lib/registry/apexList.ts).
+  void Promise.all([syncApexList(), runAccountMigration().catch(() => null)])
+    .then(([sync, migration]) => {
       $checking.classList.add('hidden');
       $section.removeAttribute('aria-busy');
       const undecided = migration?.undecided.length ?? 0;
@@ -308,8 +339,7 @@ import Toast from '../../components/Toast.astro';
           `couldn't be checked just now. Reload this page to try again.`;
         $unchecked.classList.remove('hidden');
       }
-      const accounts = render();
-      rendered = true;
+      const accounts = render(sync.entries);
 
       // Single-account fast path: exactly one account on the device AND it's
       // the one this dApp already uses → nothing to choose, finish
@@ -321,10 +351,17 @@ import Toast from '../../components/Toast.astro';
         finish(`?nido_address=${previous}`);
       }
 
-      // A setup finished in another tab lands in this origin's storage (via
-      // the storage bridge); show it here without a reload.
+      // A setup finished in another tab reaches this origin's storage (via
+      // the storage bridge); take it into the registry and show it here
+      // without a reload.
       window.addEventListener('storage', () => {
-        render();
+        void syncApexList(true).then(({ entries }) => render(entries));
       });
+    })
+    .catch((e) => {
+      console.error('The account registry could not be read', e);
+      $checking.classList.add('hidden');
+      $section.removeAttribute('aria-busy');
+      showError("This device's list of Nidos couldn't be read. Reload this page to try again.");
     });
 </script>

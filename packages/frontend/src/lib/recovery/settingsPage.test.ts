@@ -76,7 +76,9 @@ vi.mock('../recoveryBackupPrompt.js', () => ({ markBackupSetUp: vi.fn() }));
 import { applyDoc, submitOpen } from './chain.js';
 import { collectCondition } from './ui.js';
 import { mountRecoverySettings } from './settingsPage';
+import { adminSignerIds } from './model';
 import { summarizeRecovery } from './model';
+import { withMainPqKey } from '../pqKey/hybrid';
 
 const GUARDIANS = [contract(20), contract(21), contract(22)];
 
@@ -213,5 +215,48 @@ describe('settings page: moving recovery to the current controller', () => {
     button(root, /Save recovery settings/).click();
     await vi.waitFor(() => expect(root.textContent).toMatch(/Create a new recovery kit to save these settings/));
     expect(applyDoc).not.toHaveBeenCalled();
+  });
+});
+
+describe('settings page: a post-quantum (hybrid) account', () => {
+  const passkeyOnly = () =>
+    buildPolicyDoc({
+      network: NETWORK,
+      signers: [{ id: 'admin', kind: 'passkey', verifier: deployment.webauthnVerifier, publicKey: KEY }],
+      permissions: [{ name: 'admin', on: 'self-admin', by: ['admin'] }],
+    });
+  const unenrolled = (doc: PolicyDoc) => {
+    page.state = {
+      doc,
+      revision: 1n,
+      summary: undefined,
+      wiring: { controller: deployment.recoveryController, adopted: false },
+      gate: undefined,
+      epoch: 0n,
+    };
+  };
+
+  const hybrid = () =>
+    withMainPqKey(passkeyOnly(), 'admin', { verifier: contract(40), verifierName: 'perch-mldsa-verifier@0.2.0' }, new Uint8Array(32).fill(1));
+
+  it('offers recovery setup (#422), with no "not available" note', async () => {
+    unenrolled(hybrid());
+    const root = await mount();
+    expect(root.querySelector('[data-hybrid-recovery]')).toBeNull();
+    expect(root.textContent).not.toMatch(/not available yet/);
+    expect(root.textContent).toMatch(/Turn on recovery/);
+  });
+
+  it('enrols both the passkey and its post-quantum key as replaceable', () => {
+    // The settings page declares `replaceable: adminSignerIds(base)`: on a
+    // hybrid account that is both slots of the `all[admin, pq]` admin rule.
+    expect(adminSignerIds(hybrid()).sort()).toEqual(['admin', 'pq']);
+  });
+
+  it('still offers recovery setup to a passkey-only account', async () => {
+    unenrolled(passkeyOnly());
+    const root = await mount();
+    expect(root.querySelector('[data-hybrid-recovery]')).toBeNull();
+    expect(root.textContent).toMatch(/Turn on recovery/);
   });
 });

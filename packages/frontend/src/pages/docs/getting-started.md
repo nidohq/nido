@@ -47,6 +47,11 @@ the passkey when your device asks. Nido reserves the account's C-address,
 deploys the account through its relayer and funds it with 5 test XLM. It takes
 under a minute.
 
+Where the passkey supports it, setup also asks you to confirm with the passkey
+again to add a post-quantum key to the account. If the passkey can't make one,
+Nido offers **Use my phone** or **Continue without it**; either choice gives an
+account that works for this tutorial.
+
 You can also start from the app's Connect button, but creating the account
 first avoids a confusing step: see the next section.
 

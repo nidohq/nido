@@ -33,6 +33,19 @@ describe("network config — PUBLIC_STELLAR_NETWORK switching", () => {
     expect(mod.EXPLORER_BASE).toBe("https://stellar.expert/explorer/public");
   });
 
+  it("targets a standalone network when PUBLIC_STELLAR_NETWORK=local", async () => {
+    import.meta.env.PUBLIC_STELLAR_NETWORK = "local";
+    vi.resetModules();
+    const mod = await import("./network.js");
+    expect(mod.NETWORK_NAME).toBe("local");
+    expect(mod.NETWORK_LABEL).toBe("Local");
+    expect(mod.NETWORK_PASSPHRASE).toBe(Networks.STANDALONE);
+    expect(mod.NETWORK_PASSPHRASE).toBe("Standalone Network ; February 2017");
+    expect(mod.RPC_URL).toBe(import.meta.env.PUBLIC_RPC_URL || "http://localhost:8000/soroban/rpc");
+    const { nidoKey } = await import("@nidohq/passkey-sdk/storage");
+    expect(nidoKey("accounts")).toBe("nido:local:accounts");
+  });
+
   it("ignores case and surrounding whitespace", async () => {
     for (const [value, expected] of [["MAINNET", "mainnet"], ["Mainnet", "mainnet"], [" mainnet\n", "mainnet"], ["TESTNET", "testnet"], ["testnet ", "testnet"]]) {
       import.meta.env.PUBLIC_STELLAR_NETWORK = value;
@@ -47,7 +60,7 @@ describe("network config — PUBLIC_STELLAR_NETWORK switching", () => {
       if (value === undefined) delete (import.meta.env as Record<string, string | undefined>).PUBLIC_STELLAR_NETWORK;
       else import.meta.env.PUBLIC_STELLAR_NETWORK = value;
       vi.resetModules();
-      await expect(import("./network.js")).rejects.toThrow(/PUBLIC_STELLAR_NETWORK must be "mainnet" or "testnet"/);
+      await expect(import("./network.js")).rejects.toThrow(/PUBLIC_STELLAR_NETWORK must be "mainnet", "testnet" or "local"/);
     }
   });
 });

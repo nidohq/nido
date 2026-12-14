@@ -6,9 +6,12 @@ import {
   authEntryExpiryProblem,
   authTreeProblem,
   describeAuthTree,
+  proofMessageProblem,
+  proofShapeProblem,
   renderAuthTree,
   reviewAuthEntry,
 } from "./authReview.js";
+import { PROOF_SIGNING_DOMAIN, proofInvocation, proofPreimage } from "../registry/ownershipProof.js";
 
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 1));
 const TOKEN = StrKey.encodeContract(Buffer.alloc(32, 2));
@@ -144,6 +147,31 @@ describe("reviewAuthEntry", () => {
       ok: false,
       reason: expect.stringMatching(/apply_doc/),
     });
+  });
+});
+
+describe("an ownership proof's shape, from a dApp", () => {
+  const PROOF_REFUSED = /shaped like a Nido ownership proof/;
+
+  it("refuses an authorization entry that is this account's own proof", () => {
+    const own = Buffer.from(proofPreimage(Networks.TESTNET, ACCOUNT, "00000000000000ff", 1000)).toString("base64");
+    expect(reviewAuthEntry(own, ACCOUNT, Networks.TESTNET)).toEqual({ ok: false, reason: expect.stringMatching(PROOF_REFUSED) });
+  });
+
+  it("refuses another account's proof, at the root or nested under a call", () => {
+    expect(reviewAuthEntry(preimage(proofInvocation(OTHER)), ACCOUNT, Networks.TESTNET)).toEqual({
+      ok: false,
+      reason: expect.stringMatching(PROOF_REFUSED),
+    });
+    const nested = call(ROUTER, "swap", [], [proofInvocation(OTHER)]);
+    expect(proofShapeProblem(nested)).toMatch(PROOF_REFUSED);
+    expect(proofShapeProblem(swap)).toBeUndefined();
+  });
+
+  it("refuses a message that carries the proof domain", () => {
+    expect(proofMessageProblem(`${PROOF_SIGNING_DOMAIN}anything`)).toMatch(PROOF_REFUSED);
+    expect(proofMessageProblem("please sign: Nido ownership proof (v1): and more")).toMatch(PROOF_REFUSED);
+    expect(proofMessageProblem("Sign in to app.example")).toBeUndefined();
   });
 });
 

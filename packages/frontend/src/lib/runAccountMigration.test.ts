@@ -13,6 +13,12 @@ vi.mock("./nidoSharedStorage", () => ({
 vi.mock("./newAccount/verifyNewAccount", () => ({
   accountDeployed: () => new Promise<boolean>(() => {}),
 }));
+// The real registry core, compiled from disk rather than fetched.
+vi.mock("./registry/apexCore", async () => {
+  const { testRegistry } = await import("../test/registryCore");
+  let core: ReturnType<typeof testRegistry> | null = null;
+  return { apexRegistry: () => (core ??= testRegistry("mainnet", localStorage)) };
+});
 
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 1));
 
@@ -29,6 +35,8 @@ describe("the sign-in list migration on a stalled connection", () => {
     const { runAccountMigration } = await import("./runAccountMigration");
     localStorage.setItem("nido:testnet:accounts", JSON.stringify([ACCOUNT]));
 
+    // The core compiles with real I/O, which fake timers don't advance: load it first.
+    await (await import("./registry/apexCore")).apexRegistry();
     let result: unknown = "pending";
     void runAccountMigration().then((r) => (result = r));
     await vi.advanceTimersByTimeAsync(9_000);
@@ -37,6 +45,6 @@ describe("the sign-in list migration on a stalled connection", () => {
 
     expect(result).toEqual({ ran: true, kept: [], dropped: [], undecided: [ACCOUNT] });
     expect(JSON.parse(localStorage.getItem("nido:testnet:accounts")!)).toEqual([ACCOUNT]);
-    expect(localStorage.getItem("nido:mainnet:accounts:migrated:v1")).toBeNull();
+    expect(localStorage.getItem("nido:mainnet:registry:migrated:v1")).toBeNull();
   });
 });

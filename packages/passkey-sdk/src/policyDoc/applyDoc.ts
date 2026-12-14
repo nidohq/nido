@@ -26,7 +26,7 @@
  */
 
 import { Buffer } from 'buffer';
-import { Client as AccountClient } from '@nidohq/perch-account';
+import { accountClient } from '../perch/accountClient.js';
 import { canonicalJson, docHash } from '@stellar-registry/perch';
 import { docCapProblem, type FlatDocLimits } from './caps.js';
 import type { PolicyDoc } from '@stellar-registry/perch';
@@ -85,7 +85,7 @@ export async function buildApplyDocTx(
   const tooLarge = args.limits === undefined ? undefined : docCapProblem(doc, args.limits);
   if (tooLarge !== undefined) throw new Error(tooLarge);
   const canonical = canonicalJson(doc);
-  const client = new AccountClient({
+  const client = accountClient({
     contractId: args.account,
     networkPassphrase,
     rpcUrl: args.rpcUrl,
