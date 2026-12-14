@@ -36,8 +36,11 @@ import { RELAYER_SIM_SOURCE, RPC_URL, NETWORK_PASSPHRASE } from './network';
 import { relayerSubmitAndConfirm, classicSubmitAndPoll } from './signing/submit';
 
 // Friendbot has no mainnet equivalent (testnet-only faucet) -- not migrated
-// to network.ts. getSubmitter() below is only reached in classic (non-relayer)
-// mode, which mainnet account creation doesn't use yet (see docs/TODO_meridian.md).
+// to network.ts. The signing paths here reach getSubmitter() below in classic
+// (non-relayer) mode, which mainnet account creation doesn't use yet (see
+// docs/TODO_meridian.md), and on a relayer build only through the `classic`
+// option: the post-quantum test transfers, which exist on testnet PR previews
+// only (pqKey/chain.ts).
 const FRIENDBOT_URL = 'https://friendbot.stellar.org';
 
 // The expiration offset (relayer-mode auth-entry validity window) is computed by
@@ -88,12 +91,18 @@ interface PreparedInvocation {
   fee: bigint;
   submitter: Keypair | null;
   server: rpc.Server;
+  /** Submit through the relayer (else from `submitter`). */
+  viaRelayer: boolean;
 }
 
 /** Simulate `operation` against the account (recording mode, which learns
  *  the account's auth entry) and assemble it. */
-async function prepareInvocation(operation: xdr.Operation): Promise<PreparedInvocation> {
+async function prepareInvocation(
+  operation: xdr.Operation,
+  opts: { classic?: boolean } = {},
+): Promise<PreparedInvocation> {
   const server = new rpc.Server(RPC_URL);
+  const viaRelayer = relayerEnabled() && !opts.classic;
 
   // 1. Pick the simulation source account. This is the tx source/fee-payer,
   //    NOT the smart account itself.
@@ -101,9 +110,10 @@ async function prepareInvocation(operation: xdr.Operation): Promise<PreparedInvo
   //    Relayer mode: no ephemeral G is created or funded — recording-mode
   //    simulation just needs SOME existing on-chain source account, so we use
   //    the relayer's (public) fund address. It never signs and never pays here.
-  //    Classic mode: friendbot-funded ephemeral G as before.
-  const submitter = relayerEnabled() ? null : await getSubmitter();
-  if (relayerEnabled() && !RELAYER_SIM_SOURCE) {
+  //    Classic mode, or `opts.classic` on a relayer build: friendbot-funded
+  //    ephemeral G.
+  const submitter = viaRelayer ? null : await getSubmitter();
+  if (viaRelayer && !RELAYER_SIM_SOURCE) {
     throw new Error('Relayer misconfigured: PUBLIC_RELAYER_URL is set but PUBLIC_RELAYER_SIM_SOURCE is not.');
   }
   const sourceAccount = submitter
@@ -154,6 +164,7 @@ async function prepareInvocation(operation: xdr.Operation): Promise<PreparedInvo
     fee: BigInt(successSim.minResourceFee ?? '0'),
     submitter,
     server,
+    viaRelayer,
   };
 }
 
@@ -171,17 +182,45 @@ function arrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return out;
 }
 
+/** The PRF salts one ceremony evaluates, and where each output goes. A
+ *  hybrid rule's derived key needs its derivation salt (`derivationSalt`);
+ *  a caller's `request` (a post-quantum key's sealed copy) rides along as the
+ *  second salt, since one ceremony evaluates up to two. Without a derived
+ *  key, `request` is the first. */
+function ceremonyPrf(
+  derivationSalt: Uint8Array | undefined,
+  request: PrfRequest | undefined,
+): { salts?: { first: Uint8Array; second?: Uint8Array }; derived(o: CeremonyPrfOutput): Uint8Array | null; requested(o: CeremonyPrfOutput): Uint8Array | null } {
+  if (derivationSalt) {
+    return {
+      salts: { first: derivationSalt, ...(request ? { second: request.salt } : {}) },
+      derived: (o) => o.first,
+      requested: (o) => o.second,
+    };
+  }
+  return {
+    ...(request ? { salts: { first: request.salt } } : {}),
+    derived: () => null,
+    requested: (o) => o.first,
+  };
+}
+
+interface CeremonyPrfOutput {
+  first: Uint8Array | null;
+  second: Uint8Array | null;
+}
+
 /** One passkey ceremony over `challenge` by the stored credential, with
- *  `userVerification: "required"`: its assertion, and the PRF output for
- *  `prfSalt` when one is asked for and the authenticator gives a usable one
+ *  `userVerification: "required"`: its assertion, and the PRF outputs for
+ *  `prf`'s salts when asked for and the authenticator gives usable ones
  *  (`pqKey/prf.ts`); `null` otherwise. `hints` (WebAuthn Level 3) lets the
  *  browser offer a phone over QR first. */
 async function passkeyCeremony(
   challenge: Uint8Array,
   credentialId: unknown,
-  prfSalt?: Uint8Array,
+  prf?: { first: Uint8Array; second?: Uint8Array },
   hints?: string[],
-): Promise<{ signature: PasskeySignature; prfOutput: Uint8Array | null }> {
+): Promise<{ signature: PasskeySignature; prf: CeremonyPrfOutput }> {
   const assertion = (await navigator.credentials.get({
     publicKey: {
       challenge: arrayBuffer(challenge),
@@ -189,7 +228,7 @@ async function passkeyCeremony(
       allowCredentials: [{ id: credentialId as Uint8Array<ArrayBuffer>, type: 'public-key' }],
       userVerification: 'required',
       timeout: 60000,
-      ...(prfSalt ? { extensions: prfEvalExtension(prfSalt) } : {}),
+      ...(prf ? { extensions: prfEvalExtension(prf.first, prf.second) } : {}),
       ...(hints ? { hints } : {}),
     } as PublicKeyCredentialRequestOptions,
   })) as PublicKeyCredential | null;
@@ -201,7 +240,7 @@ async function passkeyCeremony(
       clientDataJSON: response.clientDataJSON,
       signature: response.signature,
     }),
-    prfOutput: prfSalt ? prfResult(assertion.getClientExtensionResults()).first : null,
+    prf: prf ? prfResult(assertion.getClientExtensionResults()) : { first: null, second: null },
   };
 }
 
@@ -211,7 +250,7 @@ export async function passkeyPrfSecret(account: string, salt: Uint8Array): Promi
   const cred = loadCredential(account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
   const challenge = crypto.getRandomValues(new Uint8Array(32));
-  return (await passkeyCeremony(challenge, cred.credentialId, salt)).prfOutput;
+  return (await passkeyCeremony(challenge, cred.credentialId, { first: salt })).prf.first;
 }
 
 /** Submit a prepared invocation whose `AuthPayload` is injected, and wait
@@ -221,7 +260,7 @@ async function submitPrepared(
   onProgress?: Progress,
 ): Promise<rpc.Api.SendTransactionResponse> {
   onProgress?.({ phase: "submit" });
-  if (relayerEnabled()) {
+  if (p.viaRelayer) {
     // The Channels plugin re-simulates server-side in enforce mode, builds
     // the footprint itself, and a channel account becomes the tx source with
     // the fund account fee-bumping — the enforce re-sim + fee refit + G
@@ -252,8 +291,10 @@ async function submitPrepared(
  *    matches the registered credential.
  *  - Classic mode only: the persisted ephemeral G-address submitter exists or
  *    can be minted via friendbot (handled internally). In relayer mode
- *    (PUBLIC_RELAYER_URL set) no ephemeral keypair is created — the relayer
- *    submits and the response is synthesized from its confirmation.
+ *    (PUBLIC_RELAYER_URL set) this function creates no ephemeral keypair — the
+ *    relayer submits and the response is synthesized from its confirmation.
+ *    (`signAndSubmitWithKey`'s `classic` option is the one relayer-build path
+ *    that does mint it.)
  *
  * Returns the send-transaction response. Throws if no passkey is found or
  * if WebAuthn is denied.
@@ -274,6 +315,8 @@ export async function signAndSubmit(args: {
    *  rule, scoped to the recovery controller) instead of the rule holding
    *  this passkey that is scoped to the account itself. */
   ruleName?: string;
+  /** Also ask the signing ceremony for a PRF secret. */
+  prf?: PrfRequest;
 }): Promise<rpc.Api.SendTransactionResponse & { authHashHex: string }> {
   const cred = loadCredential(args.account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
@@ -311,12 +354,14 @@ export async function signAndSubmit(args: {
   const authHashHex = buf2hex(challengeBytes);
 
   args.onProgress?.({ phase: "sign" });
-  const { signature: parsed, prfOutput } = await passkeyCeremony(
+  const prfPlan = ceremonyPrf(cosigner?.derivation.prfSalt, args.prf);
+  const { signature: parsed, prf } = await passkeyCeremony(
     challengeBytes,
     cred.credentialId,
-    cosigner?.derivation.prfSalt,
+    prfPlan.salts,
     otherDeviceHint(args.account),
   );
+  await args.prf?.use(prfPlan.requested(prf));
   // stellar-sdk 17 transactions are immutable: submit the signed copy.
   const assembledTx = cosigner
     ? injectAuthPayloadXdr(
@@ -326,7 +371,7 @@ export async function signAndSubmit(args: {
             signer: { kind: 'external', verifier: verifierAddress, key: hex2buf(cred.publicKey) },
             signature: webAuthnSigDataBytes(parsed),
           },
-          cosigner.sign(args.account, prfOutput, new Uint8Array(challengeBytes)),
+          cosigner.sign(args.account, prfPlan.derived(prf), new Uint8Array(challengeBytes)),
         ]),
         prepared.lastLedger,
         prepared.expirationOffset,
@@ -364,8 +409,8 @@ export async function applyDocWithPasskey(args: {
   baseRevision: bigint;
   approvalValidUntil?: number;
   onProgress?: Progress;
-  /** Also ask the signing ceremony for a PRF output (on a rule without the
-   *  derived key: a hybrid rule's ceremony already asks for its own). */
+  /** Also ask the signing ceremony for a PRF output (alongside a hybrid
+   *  rule's own, as the ceremony's second salt). */
   prf?: PrfRequest;
 }): Promise<{ hash: string; revision: bigint }> {
   const cred = loadCredential(args.account);
@@ -381,7 +426,6 @@ export async function applyDocWithPasskey(args: {
   if (!signer) throw new Error(NOT_REGISTERED);
   // A hybrid admin rule also needs the passkey's derived ML-DSA key.
   const cosigner = await mainKeyCosigner(args.account, signer.signers, cred.publicKey);
-  if (cosigner && args.prf) throw new Error('unreachable: a PRF request on a hybrid rule');
 
   let hash = '';
   const transport: perch.ApplyDocTransport = {
@@ -432,19 +476,20 @@ export async function applyDocWithPasskey(args: {
         args.onProgress?.({ phase: "sign" });
         // In the account's own digest dialect, not perch-js's `request.digest`.
         const digest = new Uint8Array(perch.signRequestDigest(reader, request));
-        const { signature: parsed, prfOutput } = await passkeyCeremony(
+        const prfPlan = ceremonyPrf(cosigner?.derivation.prfSalt, args.prf);
+        const { signature: parsed, prf } = await passkeyCeremony(
           digest,
           cred.credentialId,
-          cosigner?.derivation.prfSalt ?? args.prf?.salt,
+          prfPlan.salts,
           otherDeviceHint(args.account),
         );
-        await args.prf?.use(prfOutput);
+        await args.prf?.use(prfPlan.requested(prf));
         return [
           {
             signer: { kind: 'external', verifier: signer.verifier, key: hex2buf(cred.publicKey) },
             signature: webAuthnSigDataBytes(parsed),
           },
-          ...(cosigner ? [cosigner.sign(args.account, prfOutput, digest)] : []),
+          ...(cosigner ? [cosigner.sign(args.account, prfPlan.derived(prf), digest)] : []),
         ];
       },
     },
@@ -464,4 +509,106 @@ export async function applyDocWithPasskey(args: {
     if (err instanceof perch.OverLimits) throw new Error(overLimitsMessage(err, args.doc));
     throw err;
   }
+}
+
+/** What a call signed by a non-passkey key cost, from the enforce-mode
+ *  simulation of the signed transaction (which runs the account's check of
+ *  the signature and its verifier). */
+export interface KeySignedCall {
+  hash: string;
+  /** CPU instructions the signed transaction declares. */
+  instructions: number;
+  /** Its resource fee, in stroops. */
+  resourceFee: bigint;
+  /** Bytes of the signer's signature data. */
+  sigDataBytes: number;
+  /** Bytes of the signed transaction envelope. */
+  txBytes: number;
+}
+
+/** The account refused a key's signature in the enforce-mode simulation;
+ *  nothing was submitted. */
+export class KeySignatureRefused extends Error {
+  constructor(simulationError: string) {
+    super(`The account refused the signature: ${simulationError}`);
+    this.name = 'KeySignatureRefused';
+  }
+}
+
+/**
+ * Like {@link signAndSubmit}, but the account's authorization comes from
+ * `sign`: a key other than this device's passkey (an ML-DSA key), under the
+ * rule `ruleId` (an account rule, or a grant's). `sign` gets the account's
+ * auth digest and returns the signer and its signature data. The signed
+ * transaction is simulated in enforce mode first, which prices it and
+ * refuses a bad signature ({@link KeySignatureRefused}) before anything is
+ * sent; `submit: false` stops there.
+ */
+export async function signAndSubmitWithKey(args: {
+  account: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  operation: any;
+  ruleId: number;
+  sign(digest: Uint8Array): Promise<{ signer: perch.SignerKey; signature: Uint8Array }>;
+  submit?: boolean;
+  /** Submit from this browser's Friendbot-funded testnet key, not the
+   *  relayer (testnet only: Friendbot has no mainnet). */
+  classic?: boolean;
+  onProgress?: Progress;
+}): Promise<KeySignedCall> {
+  args.onProgress?.({ phase: "build" });
+  const prepared = await prepareInvocation(args.operation, { classic: args.classic });
+  const scheme = await perch.authDigestScheme({
+    account: args.account,
+    rpcUrl: RPC_URL,
+    networkPassphrase: NETWORK_PASSPHRASE,
+  });
+  const contextRuleIds = [args.ruleId];
+  const digest = computeAuthDigest(args.account, prepared.signaturePayload, contextRuleIds, scheme);
+  args.onProgress?.({ phase: "sign" });
+  const part = await args.sign(digest);
+  const payload = perch.buildAuthPayload(
+    { account: args.account, revision: 0n, ruleIds: contextRuleIds },
+    [part],
+  );
+  const assembledTx = injectAuthPayloadXdr(
+    prepared.assembledTx,
+    payload,
+    prepared.lastLedger,
+    prepared.expirationOffset,
+  );
+  const enforced = await prepared.server.simulateTransaction(assembledTx, undefined, 'enforce', false);
+  if (rpc.Api.isSimulationError(enforced)) throw new KeySignatureRefused(enforced.error);
+  const data = (enforced as rpc.Api.SimulateTransactionSuccessResponse).transactionData.build();
+  const cost = {
+    instructions: data.resources.instructions,
+    resourceFee: BigInt(String(data.resourceFee)),
+    sigDataBytes: part.signature.length,
+    txBytes: assembledTx.toEnvelope().toXDR().length,
+  };
+  if (args.submit === false) return { hash: '', ...cost };
+  const sent = await submitPrepared({ ...prepared, assembledTx }, args.onProgress);
+  return { hash: sent.hash, ...cost };
+}
+
+/** This device's passkey as a {@link signAndSubmitWithKey} signer, under the
+ *  rule that holds it (scoped to the account itself). */
+export async function devicePasskeySigner(account: string): Promise<{
+  ruleId: number;
+  sign(digest: Uint8Array): Promise<{ signer: perch.SignerKey; signature: Uint8Array }>;
+}> {
+  const cred = loadCredential(account);
+  if (!cred) throw new Error(NO_DEVICE_PASSKEY);
+  const resolved = await resolveSignerRule(account, cred.publicKey);
+  if (!resolved) throw new Error(NOT_REGISTERED);
+  return {
+    ruleId: resolved.ruleId,
+    async sign(digest) {
+      const { signature } = await passkeyCeremony(digest, cred.credentialId);
+      return {
+        signer: { kind: 'external', verifier: resolved.verifier, key: hex2buf(cred.publicKey) },
+        signature: webAuthnSigDataBytes(signature),
+      };
+    },
+  };
 }
