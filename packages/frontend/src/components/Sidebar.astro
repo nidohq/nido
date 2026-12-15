@@ -5,6 +5,7 @@ import Logo from "./Logo.astro";
 import Avatar from "./Avatar.astro";
 import Icon from "./Icon.astro";
 import MyNidoMenu from "./MyNidoMenu.astro";
+import { feeAccountEnabled } from "../lib/feeAccount/config";
 
 const path = Astro.url.pathname;
 // "Home" is the account dashboard (/account/) — match it exactly so it isn't
@@ -17,7 +18,9 @@ const NAV = [
   { href: "/transfer/", label: "Send", icon: "send" },
   { href: "/account/activity/", label: "Activity", icon: "activity" },
   { href: "/security/", label: "Security", icon: "shield" },
-] as const;
+  // Only builds that let an account pay its own fees have a Fees page.
+  ...(feeAccountEnabled() ? [{ href: "/fees/", label: "Fees", icon: "bolt" }] : []),
+];
 ---
 
 <aside class="nido-sidebar">

@@ -1,0 +1,202 @@
+---
+// Fees: turn the account's fee account on, see what it holds and what its
+// budget has spent, renew the budget or pause it (lib/feeAccount/enroll.ts).
+// Only builds that turn the fee account on link here; elsewhere the page
+// says the network pays through the relayer.
+import NidoLayout from '../../layouts/NidoLayout.astro';
+import Toast from '../../components/Toast.astro';
+import Icon from '../../components/Icon.astro';
+---
+<NidoLayout title="Fees">
+  <div class="col-scroll scroll-hide screen-in">
+    <div class="topbar dash-hide-desktop">
+      <a href="/account/" class="btn ghost sm" style="width:40px;height:40px;padding:0;border-radius:12px;" aria-label="Back to your Nido">
+        <Icon name="back" size={18} />
+      </a>
+      <div class="disp" style="font-weight:800;font-size:21px;">Network fees</div>
+    </div>
+
+    <div class="pad" style="padding-top:8px;">
+      <div class="dash-head"><h1 class="dash-head-title disp">Network fees</h1></div>
+      <p class="mut" style="font-size:13.5px;margin:0 0 12px;line-height:1.5;">
+        Your Nido can pay its own network fees from a fee account that only this passkey controls. It tops itself up from your Nido, within a budget you approve.
+      </p>
+
+      <div id="fees-unavailable" class="alert warn" hidden>
+        <Icon name="info" size={18} class="alert-ico" />
+        <div id="fees-unavailable-text" style="flex:1;">Fees are paid for you on this network.</div>
+      </div>
+
+      <section id="fees-card" class="card" hidden>
+        <div id="fees-state" style="font-weight:700;font-size:14.5px;">Loading…</div>
+        <div id="fees-state-detail" class="mut" style="font-size:12.5px;margin-top:4px;line-height:1.5;"></div>
+        <dl id="fees-details" hidden style="margin:14px 0 0;display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px;">
+          <dt class="mut">Fee account</dt><dd id="fees-address" style="margin:0;word-break:break-all;font-family:var(--mono, monospace);"></dd>
+          <dt class="mut">Balance</dt><dd id="fees-balance" style="margin:0;"></dd>
+          <dt class="mut">Budget spent</dt><dd id="fees-spent" style="margin:0;"></dd>
+          <dt class="mut">Budget ends</dt><dd id="fees-expires" style="margin:0;"></dd>
+        </dl>
+        <div id="fees-progress" class="status mut" style="margin-top:12px;font-size:12.5px;" hidden></div>
+        <div class="btn-row" style="margin-top:14px;">
+          <button id="fees-turn-on" type="button" class="btn acc" hidden>Turn on</button>
+          <button id="fees-finish" type="button" class="btn acc" hidden>Finish turning on</button>
+          <button id="fees-renew" type="button" class="btn acc" hidden>Renew budget</button>
+          <button id="fees-pause" type="button" class="btn soft" hidden>Pause and stop paying from it</button>
+        </div>
+      </section>
+    </div>
+  </div>
+  <Toast />
+</NidoLayout>
+
+<script>
+  import { rpc } from '@stellar/stellar-sdk';
+  import {
+    accountUrl,
+    contractIdFromHostname,
+    feeAccount,
+    isContractId,
+    loadCredential,
+    nameFromHostname,
+    resolveNameCached,
+    stripSubdomain,
+  } from '@nidohq/passkey-sdk';
+  import { NETWORK_PASSPHRASE, RPC_URL } from '../../lib/network.js';
+  import { fetchRegistryAddress } from '../../lib/policyChainFetch.js';
+  import { passkeyPrfSecret } from '../../lib/primaryPasskeySigner.js';
+  import { feeAccountEnabled } from '../../lib/feeAccount/config.js';
+  import { rpcFeeChain } from '../../lib/feeAccount/chain.js';
+  import {
+    enrollFeeAccount,
+    ledgerDate,
+    pauseFeeBudget,
+    readFeeAccountView,
+    renewFeeBudget,
+    type EnrollStep,
+  } from '../../lib/feeAccount/enroll.js';
+  import { STATE_TEXT, feeActions, formatXlm, type FeeAction } from '../../lib/feeAccount/text.js';
+  import { toast } from '../../lib/toast.js';
+
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const unavailable = (text: string) => {
+    $('fees-unavailable-text').textContent = text;
+    $('fees-unavailable').hidden = false;
+  };
+
+  let account = contractIdFromHostname(window.location.hostname);
+  // A name subdomain signs nothing here: move to the contract-id subdomain,
+  // where the device passkey lives (as /security/ does).
+  {
+    const name = nameFromHostname(window.location.hostname);
+    if (name && !isContractId(name)) {
+      account = null;
+      try {
+        const resolved = await resolveNameCached(RPC_URL, await fetchRegistryAddress('name-registry'), name, NETWORK_PASSPHRASE);
+        if (resolved) {
+          const target = accountUrl(stripSubdomain(window.location.host), resolved, window.location.pathname);
+          window.location.replace(window.location.protocol + target);
+        }
+      } catch {
+        // Registry unreachable: the guidance below renders.
+      }
+    }
+  }
+
+  const cred = account ? loadCredential(account) : null;
+  if (!feeAccountEnabled()) {
+    unavailable('Network fees are paid for you on this network, so there is nothing to set up.');
+  } else if (!account) {
+    unavailable('Open this page from your Nido to set up its fees.');
+  } else if (!cred) {
+    unavailable('This device has no passkey for this Nido, so it cannot set up its fees.');
+  } else {
+    const acct = account;
+    const passkey = cred.publicKey;
+    const chain = rpcFeeChain(new rpc.Server(RPC_URL));
+    const buttons: Record<FeeAction, HTMLButtonElement> = {
+      'turn-on': $('fees-turn-on'),
+      finish: $('fees-finish'),
+      renew: $('fees-renew'),
+      pause: $('fees-pause'),
+    };
+    $('fees-card').hidden = false;
+
+    const STEP_TEXT: Record<EnrollStep, string> = {
+      key: 'Confirm with your passkey to find your fee account…',
+      fund: 'Creating your fee account…',
+      open: 'Confirm with your passkey to open its budget…',
+      approve: 'Confirm with your passkey to let the budget top it up…',
+      done: 'Done.',
+    };
+    const progress = (text: string | null) => {
+      $('fees-progress').hidden = text === null;
+      $('fees-progress').textContent = text ?? '';
+    };
+
+    async function render(): Promise<void> {
+      const view = await readFeeAccountView(acct, passkey, chain);
+      const actions = feeActions(view);
+      for (const [a, b] of Object.entries(buttons)) b.hidden = !actions.includes(a as FeeAction);
+      if (!view.record) {
+        $('fees-state').textContent = 'Fees are paid for you today.';
+        $('fees-state-detail').textContent =
+          'Turn on your fee account to pay them from your Nido instead. It takes three passkey confirmations.';
+        $('fees-details').hidden = true;
+        return;
+      }
+      $('fees-details').hidden = false;
+      $('fees-address').textContent = view.record.feeAccount;
+      $('fees-balance').textContent = view.balance === null ? 'Not created yet' : `${formatXlm(view.balance)} XLM`;
+      if (!view.entry) {
+        $('fees-state').textContent = 'Not finished';
+        $('fees-state-detail').textContent = 'Your fee account exists, but its budget is not set up yet.';
+        $('fees-spent').textContent = '—';
+        $('fees-expires').textContent = '—';
+        return;
+      }
+      const { status, state } = view.entry;
+      $('fees-state').textContent = state === 'live' ? 'Paying from your fee account' : 'Budget ended';
+      $('fees-state-detail').textContent = STATE_TEXT[state];
+      $('fees-spent').textContent = `${formatXlm(status.spent)} of ${formatXlm(status.config.cap)} XLM`;
+      $('fees-expires').textContent = ledgerDate(status.config.expires, view.ledger).toLocaleDateString();
+    }
+
+    async function run(label: string, work: () => Promise<unknown>): Promise<void> {
+      for (const b of Object.values(buttons)) b.disabled = true;
+      try {
+        await work();
+        toast({ msg: label, icon: 'check' });
+      } catch (err) {
+        toast({ msg: err instanceof Error ? err.message : String(err), icon: 'info', duration: 6000 });
+      } finally {
+        progress(null);
+        for (const b of Object.values(buttons)) b.disabled = false;
+        await render().catch(() => undefined);
+      }
+    }
+
+    const enroll = () =>
+      run('Your fee account is on', () =>
+        enrollFeeAccount(acct, passkey, {
+          chain,
+          readPrf: () => passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt),
+          onStep: (s) => progress(STEP_TEXT[s]),
+        }),
+      );
+    buttons['turn-on'].addEventListener('click', enroll);
+    buttons.finish.addEventListener('click', enroll);
+    buttons.renew.addEventListener('click', () => {
+      progress('Confirm the new budget with your passkey (two confirmations)…');
+      return run('Your fee budget is renewed', () => renewFeeBudget(acct, passkey, { chain }));
+    });
+    buttons.pause.addEventListener('click', () => {
+      progress('Confirm the pause with your passkey…');
+      return run('Fees are paid for you again', () => pauseFeeBudget(acct, passkey, { chain }));
+    });
+
+    await render().catch((err) => {
+      $('fees-state').textContent = "Couldn't read your fee account.";
+      $('fees-state-detail').textContent = err instanceof Error ? err.message : String(err);
+    });
+  }
+</script>

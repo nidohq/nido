@@ -39,7 +39,7 @@ import { relayerSubmitAndConfirm, classicSubmitAndPoll } from './signing/submit'
 // Friendbot has no mainnet equivalent (testnet-only faucet) -- not migrated
 // to network.ts. getSubmitter() below is only reached on the classic submit
 // path, which mainnet account creation doesn't use yet (see docs/TODO_meridian.md).
-const FRIENDBOT_URL = 'https://friendbot.stellar.org';
+export const FRIENDBOT_URL = 'https://friendbot.stellar.org';
 
 // The expiration offset (the relayer path's auth-entry validity window) is
 // computed by `signatureExpirationOffset(path)` in ./relayerClient so every
@@ -95,11 +95,20 @@ interface PreparedInvocation {
   server: rpc.Server;
 }
 
+/** Who submits and pays instead of the account's own submit path: a key
+ *  the caller holds (a fee account being enrolled), or `'classic'`, this
+ *  browser's Friendbot-funded submitter. Both submit over RPC. */
+export type SubmitterOverride = Keypair | 'classic';
+
 /** Simulate `operation` against `account` (recording mode, which learns the
  *  account's auth entry) and assemble it, for submission by the account's
- *  submit path (`submitPathFor`, asked once here). */
-async function prepareInvocation(operation: xdr.Operation, account: string): Promise<PreparedInvocation> {
-  const path = submitPathFor(account);
+ *  submit path (`submitPathFor`, asked once here) or by `override`. */
+async function prepareInvocation(
+  operation: xdr.Operation,
+  account: string,
+  override?: SubmitterOverride,
+): Promise<PreparedInvocation> {
+  const path: SubmitPath = override ? 'classic' : submitPathFor(account);
   const server = new rpc.Server(RPC_URL);
 
   // 1. Pick the simulation source account. This is the tx source/fee-payer,
@@ -111,7 +120,7 @@ async function prepareInvocation(operation: xdr.Operation, account: string): Pro
   //    Classic path: friendbot-funded ephemeral G as before.
   //    Fee-account path: the account's own fee account, F, which signs and
   //    pays once its key is back from the ceremony.
-  const submitter = path === 'classic' ? await getSubmitter() : null;
+  const submitter = override instanceof Keypair ? override : path === 'classic' ? await getSubmitter() : null;
   const payer = path === 'fee-account' ? enrolledFeeAccount(account) : null;
   if (path === 'fee-account' && !payer) throw new Error('unreachable: fee-account path without an enrolled fee account');
   if (path === 'relayer' && !RELAYER_SIM_SOURCE) {
@@ -312,6 +321,9 @@ export async function signAndSubmit(args: {
    *  rule, scoped to the recovery controller) instead of the rule holding
    *  this passkey that is scoped to the account itself. */
   ruleName?: string;
+  /** Submit and pay from this key, or from this browser's Friendbot-funded
+   *  submitter (`'classic'`), instead of the account's submit path. */
+  submitter?: SubmitterOverride;
 }): Promise<rpc.Api.SendTransactionResponse & { authHashHex: string }> {
   const cred = loadCredential(args.account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
@@ -327,7 +339,7 @@ export async function signAndSubmit(args: {
   const cosigner = await mainKeyCosigner(args.account, resolved.signers, cred.publicKey);
 
   args.onProgress?.({ phase: "build" });
-  const prepared = await prepareInvocation(args.operation, args.account);
+  const prepared = await prepareInvocation(args.operation, args.account, args.submitter);
 
   //    auth_digest = sha256(bound || context_rule_ids.to_xdr()), where
   //    bound = sha256(AUTH_ADDR_DOMAIN || account_id || signature_payload)

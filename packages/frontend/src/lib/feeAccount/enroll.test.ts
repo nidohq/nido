@@ -1,0 +1,273 @@
+import { describe, expect, it } from "vitest";
+import { Keypair, StrKey, nativeToScVal, scValToNative, type xdr } from "@stellar/stellar-sdk";
+import { feeAccount } from "@nidohq/passkey-sdk";
+import type { FeeChain, Payer } from "./chain";
+import {
+  budgetCallPayer,
+  budgetState,
+  enrollFeeAccount,
+  ledgerDate,
+  pauseFeeBudget,
+  readFeeAccountView,
+  renewFeeBudget,
+  type EnrollStep,
+} from "./enroll";
+import { FEE_BUDGET_CONTRACT, FEE_BUDGET_TESTNET } from "./config";
+import { NATIVE_SAC_ID } from "../network";
+import { feeActions, formatXlm } from "./text";
+
+const XLM = 10_000_000n;
+const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 7));
+const PASSKEY = "ab".repeat(32);
+const PRF = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
+const F = feeAccount.deriveFeeKeypair(PRF).publicKey();
+
+function memStore() {
+  const m = new Map<string, string>();
+  return {
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => void m.set(k, v),
+    removeItem: (k: string) => void m.delete(k),
+  };
+}
+
+interface Call {
+  fn: string;
+  payer: string;
+}
+
+/** An in-memory chain: the account's entries and allowance, G balances. */
+function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; entries?: feeAccount.BudgetStatus[] } = {}) {
+  const state = {
+    ledger: opts.ledger ?? 1000,
+    balances: new Map(Object.entries(opts.balances ?? {})),
+    entries: [...(opts.entries ?? [])],
+    allowance: 0n,
+    calls: [] as Call[],
+    funded: [] as string[],
+    /** Corrupt what `open` stores, to test the read-back. */
+    tamper: null as null | ((c: feeAccount.BudgetConfig) => feeAccount.BudgetConfig),
+    /** Drop `approve`, to test its read-back. */
+    dropApprove: false,
+    approved: null as null | { amount: bigint; expiration: number },
+  };
+  const payerName = (p: Payer) => (p instanceof Keypair ? p.publicKey() : p);
+  const chain: FeeChain = {
+    latestLedger: async () => state.ledger,
+    balance: async (a) => state.balances.get(a) ?? null,
+    fund: async (a) => {
+      state.funded.push(a);
+      state.balances.set(a, 10_000n * XLM);
+    },
+    entries: async (a) => (a === ACCOUNT ? state.entries.map((s) => ({ ...s })) : []),
+    allowance: async () => state.allowance,
+    execute: async (account, call, payer): Promise<xdr.ScVal | undefined> => {
+      expect(account).toBe(ACCOUNT);
+      state.calls.push({ fn: call.fn, payer: payerName(payer) });
+      if (call.fn === "open") {
+        expect(call.target).toBe(FEE_BUDGET_CONTRACT);
+        const config = feeAccount.configFromNative(scValToNative(call.fnArgs[0]!));
+        state.entries.push({ config: state.tamper ? state.tamper(config) : config, spent: 0n, paused: false });
+        return nativeToScVal(state.entries.length - 1, { type: "u32" });
+      }
+      if (call.fn === "approve") {
+        expect(call.target).toBe(NATIVE_SAC_ID);
+        const amount = BigInt(scValToNative(call.fnArgs[2]!) as bigint);
+        state.approved = { amount, expiration: Number(scValToNative(call.fnArgs[3]!)) };
+        if (!state.dropApprove) state.allowance = amount;
+        return undefined;
+      }
+      if (call.fn === "pause") {
+        state.entries[Number(scValToNative(call.fnArgs[1]!))]!.paused = true;
+        return undefined;
+      }
+      throw new Error(`unexpected ${call.fn}`);
+    },
+  };
+  return Object.assign(state, { chain });
+}
+
+function entryFor(fee: string, over: Partial<feeAccount.BudgetStatus> & { expires?: number } = {}): feeAccount.BudgetStatus {
+  return {
+    config: {
+      treasury: ACCOUNT,
+      token: NATIVE_SAC_ID,
+      fee,
+      executor: fee,
+      cap: 50n * XLM,
+      low: 2n * XLM,
+      target: 5n * XLM,
+      expires: over.expires ?? 50_000,
+    },
+    spent: over.spent ?? 0n,
+    paused: over.paused ?? false,
+  };
+}
+
+describe("enrollFeeAccount", () => {
+  it("is against Perch's testnet fee budget in a testnet build", () => {
+    expect(FEE_BUDGET_CONTRACT).toBe(FEE_BUDGET_TESTNET);
+  });
+
+  it("derives F, creates it, opens and reads back its entry, then approves its allowance, paid by F", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    const steps: EnrollStep[] = [];
+    const record = await enrollFeeAccount(ACCOUNT, PASSKEY, {
+      chain: t.chain,
+      readPrf: async () => PRF,
+      store,
+      onStep: (s) => steps.push(s),
+    });
+    expect(record).toEqual({ v: 1, feeAccount: F, source: "prf-v1", index: 0 });
+    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toEqual(record);
+    expect(t.funded).toEqual([F]);
+    expect(t.calls).toEqual([
+      { fn: "open", payer: F },
+      { fn: "approve", payer: F },
+    ]);
+    const opened = t.entries[0]!.config;
+    expect(opened).toMatchObject({ treasury: ACCOUNT, fee: F, executor: F, token: NATIVE_SAC_ID, cap: 50n * XLM });
+    expect(opened.expires).toBe(1000 + 3_110_399);
+    expect(t.approved).toEqual({ amount: 50n * XLM, expiration: opened.expires });
+    expect(steps).toEqual(["key", "fund", "open", "approve", "done"]);
+  });
+
+  it("keeps a browser key for F when the passkey gives no PRF output", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    const record = await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => null, store });
+    const kept = feeAccount.localFeeKeypair(ACCOUNT, PASSKEY, store).publicKey();
+    expect(record).toMatchObject({ feeAccount: kept, source: "local", index: 0 });
+    expect(t.calls.map((c) => c.payer)).toEqual([kept, kept]);
+  });
+
+  it("adopts a live entry already open for the same F, approving only what the allowance lacks", async () => {
+    const other = Keypair.random().publicKey();
+    const t = fakeChain({ balances: { [F]: 5n * XLM }, entries: [entryFor(other, { spent: 10n * XLM }), entryFor(F)] });
+    // 40 XLM left on the other device's entry plus 50 on F's: already allowed.
+    t.allowance = 90n * XLM;
+    const record = await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store: memStore() });
+    expect(record.index).toBe(1);
+    expect(t.funded).toEqual([]);
+    expect(t.calls).toEqual([]);
+  });
+
+  it("approves an allowance covering every live entry of the account", async () => {
+    const other = Keypair.random().publicKey();
+    const t = fakeChain({ entries: [entryFor(other, { spent: 20n * XLM, expires: 90_000 })] });
+    await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store: memStore() });
+    expect(t.approved?.amount).toBe(30n * XLM + 50n * XLM);
+    expect(t.approved?.expiration).toBe(Math.max(90_000, 1000 + 3_110_399));
+  });
+
+  it("approves nothing for an entry that does not read back as the one it opened", async () => {
+    const t = fakeChain();
+    t.tamper = (c) => ({ ...c, executor: Keypair.random().publicKey() });
+    const store = memStore();
+    await expect(
+      enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store }),
+    ).rejects.toThrow(/not the one this wallet opened/);
+    expect(t.calls.map((c) => c.fn)).toEqual(["open"]);
+    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toMatchObject({ feeAccount: F, index: null });
+  });
+
+  it("does not mark the account enrolled when the allowance does not reach the chain", async () => {
+    const t = fakeChain();
+    t.dropApprove = true;
+    const store = memStore();
+    await expect(
+      enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store }),
+    ).rejects.toThrow(/allowance did not reach the chain/);
+    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)?.index).toBeNull();
+  });
+});
+
+describe("renewFeeBudget and pauseFeeBudget", () => {
+  function enrolled(entry: feeAccount.BudgetStatus, balance: bigint) {
+    const t = fakeChain({ balances: { [F]: balance }, entries: [entry] });
+    const store = memStore();
+    feeAccount.saveFeeAccountRecord(ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
+    return { t, store };
+  }
+
+  it("opens the next entry for the same F once the cap is spent, paid by F while it can afford it", async () => {
+    const { t, store } = enrolled(entryFor(F, { spent: 50n * XLM }), 4n * XLM);
+    const record = await renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(record).toEqual({ v: 1, feeAccount: F, source: "prf-v1", index: 1 });
+    expect(t.entries[1]!.config.fee).toBe(F);
+    expect(t.calls).toEqual([
+      { fn: "open", payer: "fee-account" },
+      { fn: "approve", payer: "fee-account" },
+    ]);
+    expect(t.approved?.amount).toBe(50n * XLM);
+  });
+
+  it("has the Friendbot-funded submitter pay for a renewal F cannot afford, never the relayer", async () => {
+    const { t, store } = enrolled(entryFor(F, { expires: 900 }), XLM + XLM / 2n);
+    await renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(t.calls.map((c) => c.payer)).toEqual(["classic", "classic"]);
+  });
+
+  it("refuses to renew a live entry", async () => {
+    const { t, store } = enrolled(entryFor(F), 4n * XLM);
+    await expect(renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/still live/);
+    expect(t.calls).toEqual([]);
+  });
+
+  it("pauses the entry on chain, then forgets the record so the account uses the build's path", async () => {
+    const { t, store } = enrolled(entryFor(F), 4n * XLM);
+    await pauseFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(t.calls).toEqual([{ fn: "pause", payer: "fee-account" }]);
+    expect(t.entries[0]!.paused).toBe(true);
+    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toBeNull();
+  });
+
+  it("refuses to renew or pause where the account is not enrolled here", async () => {
+    const t = fakeChain();
+    await expect(renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store: memStore() })).rejects.toThrow(/not turned on/);
+    await expect(pauseFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store: memStore() })).rejects.toThrow(/not turned on/);
+  });
+});
+
+describe("the Fees page's view", () => {
+  it("reads the record, F's balance and the entry's state", async () => {
+    const t = fakeChain({ balances: { [F]: 3n * XLM }, entries: [entryFor(F, { spent: 12n * XLM })] });
+    const store = memStore();
+    expect(feeActions(await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store))).toEqual(["turn-on"]);
+    feeAccount.saveFeeAccountRecord(ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", null), store);
+    expect(feeActions(await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store))).toEqual(["finish"]);
+    feeAccount.saveFeeAccountRecord(ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
+    const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
+    expect(view).toMatchObject({ balance: 3n * XLM, entry: { index: 0, state: "live" }, ledger: 1000 });
+    expect(feeActions(view)).toEqual(["pause"]);
+  });
+
+  it("names each entry state and what the page offers for it", () => {
+    expect(budgetState(entryFor(F), 1000)).toBe("live");
+    expect(budgetState(entryFor(F, { paused: true }), 1000)).toBe("paused");
+    expect(budgetState(entryFor(F, { expires: 999 }), 1000)).toBe("expired");
+    expect(budgetState(entryFor(F, { spent: 50n * XLM }), 1000)).toBe("cap-spent");
+    const view = (state: "paused" | "expired") => ({
+      record: feeAccount.feeAccountRecord(F, "prf-v1", 0),
+      balance: XLM,
+      entry: { index: 0, status: entryFor(F), state },
+      ledger: 1000,
+    });
+    expect(feeActions(view("paused"))).toEqual(["renew"]);
+    expect(feeActions(view("expired"))).toEqual(["renew", "pause"]);
+  });
+
+  it("chooses F to pay for a budget call only above its reserve, headroom and the call's fee", () => {
+    expect(budgetCallPayer(null)).toBe("classic");
+    expect(budgetCallPayer(XLM + XLM / 20n + XLM)).toBe("fee-account");
+    expect(budgetCallPayer(XLM + XLM / 20n + XLM - 1n)).toBe("classic");
+  });
+
+  it("formats XLM and dates a ledger", () => {
+    expect(formatXlm(12_500_000n)).toBe("1.25");
+    expect(formatXlm(50n * XLM)).toBe("50");
+    expect(formatXlm(1n)).toBe("0.0000001");
+    expect(ledgerDate(1720, 1000, 0).getTime()).toBe(720 * 5_000);
+  });
+});
