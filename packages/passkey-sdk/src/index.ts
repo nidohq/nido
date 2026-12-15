@@ -132,3 +132,8 @@ export * from './friendSigning.js';
 /** Nido on the Perch stack: the account's capabilities, recovery, and the
  *  statement encodings (ZK proving: `@nidohq/passkey-sdk/perch-zk`). */
 export * as perch from './perch/index.js';
+
+/** The fee account: F's key from the passkey, its fee-budget entry and the
+ *  calls that open, approve, refill and pause it, and this browser's record
+ *  of it. */
+export * as feeAccount from './feeAccount/index.js';
