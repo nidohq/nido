@@ -1069,7 +1069,8 @@ import { NETWORK_LABEL } from "../../lib/network";
   // --- Fee account: its key, before deploy ---
 
   // Settle F's PRF output from a tap, before deploy (feeAccountPrf): the
-  // post-quantum plan's read where it made one, otherwise one more prompt.
+  // post-quantum plan's read where it made one, otherwise create()'s output
+  // or, where it gave none, one more prompt.
   // A closed prompt is tried again from the same button.
   async function settleFeePrf(): Promise<boolean> {
     if (!withFeeAccount || feePrf !== undefined) return true;

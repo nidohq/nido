@@ -1,6 +1,6 @@
 /**
- * The fee account's key, F, derived from the account passkey: nothing is
- * stored.
+ * The fee account's key, F, derived from the account passkey: the
+ * derivation stores nothing (what a browser keeps about F is `record.ts`).
  *
  *   seed = HKDF-SHA256(ikm = PRF(credential, prfSalt), salt = none, info)
  *   F    = ed25519 keypair from seed
