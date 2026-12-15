@@ -28,22 +28,20 @@ import { resolveSignerRule } from './policyChainFetch.js';
 import { NO_DEVICE_PASSKEY } from './devicePasskey.js';
 import { mainKeyCosigner, otherDeviceHint } from './pqKey/cosign';
 import { prfEvalExtension, prfResult } from './pqKey/prf';
-import {
-  relayerEnabled,
-  signatureExpirationOffset,
-} from './relayerClient';
+import { signatureExpirationOffset } from './relayerClient';
+import { submitPathFor, type SubmitPath } from './submitPath';
 import { RELAYER_SIM_SOURCE, RPC_URL, NETWORK_PASSPHRASE } from './network';
 import { relayerSubmitAndConfirm, classicSubmitAndPoll } from './signing/submit';
 
 // Friendbot has no mainnet equivalent (testnet-only faucet) -- not migrated
-// to network.ts. getSubmitter() below is only reached in classic (non-relayer)
-// mode, which mainnet account creation doesn't use yet (see docs/TODO_meridian.md).
+// to network.ts. getSubmitter() below is only reached on the classic submit
+// path, which mainnet account creation doesn't use yet (see docs/TODO_meridian.md).
 const FRIENDBOT_URL = 'https://friendbot.stellar.org';
 
-// The expiration offset (relayer-mode auth-entry validity window) is computed by
-// `signatureExpirationOffset()` in ./relayerClient so every relayer-submitting
-// signing path (here + walletSign) shares ONE source of
-// truth, passed identically to buildAuthHash and the injector.
+// The expiration offset (the relayer path's auth-entry validity window) is
+// computed by `signatureExpirationOffset(path)` in ./relayerClient so every
+// signing path (here + walletSign) shares ONE source of truth, passed
+// identically to buildAuthHash and the injector.
 
 /** One stored submitter keypair, so we don't proliferate ephemeral
  *  submitter accounts. */
@@ -86,24 +84,25 @@ interface PreparedInvocation {
   expirationOffset: number;
   /** Resource fee the simulation asked for, in stroops. */
   fee: bigint;
+  path: SubmitPath;
   submitter: Keypair | null;
   server: rpc.Server;
 }
 
 /** Simulate `operation` against the account (recording mode, which learns
- *  the account's auth entry) and assemble it. */
-async function prepareInvocation(operation: xdr.Operation): Promise<PreparedInvocation> {
+ *  the account's auth entry) and assemble it, for submission by `path`. */
+async function prepareInvocation(operation: xdr.Operation, path: SubmitPath): Promise<PreparedInvocation> {
   const server = new rpc.Server(RPC_URL);
 
   // 1. Pick the simulation source account. This is the tx source/fee-payer,
   //    NOT the smart account itself.
   //
-  //    Relayer mode: no ephemeral G is created or funded — recording-mode
+  //    Relayer path: no ephemeral G is created or funded — recording-mode
   //    simulation just needs SOME existing on-chain source account, so we use
   //    the relayer's (public) fund address. It never signs and never pays here.
-  //    Classic mode: friendbot-funded ephemeral G as before.
-  const submitter = relayerEnabled() ? null : await getSubmitter();
-  if (relayerEnabled() && !RELAYER_SIM_SOURCE) {
+  //    Classic path: friendbot-funded ephemeral G as before.
+  const submitter = path === 'relayer' ? null : await getSubmitter();
+  if (path === 'relayer' && !RELAYER_SIM_SOURCE) {
     throw new Error('Relayer misconfigured: PUBLIC_RELAYER_URL is set but PUBLIC_RELAYER_SIM_SOURCE is not.');
   }
   const sourceAccount = submitter
@@ -141,7 +140,7 @@ async function prepareInvocation(operation: xdr.Operation): Promise<PreparedInvo
   //    expiration the injected payload will carry.
   const authEntry = getAuthEntry(successSim);
   const lastLedger = successSim.latestLedger;
-  const expirationOffset = signatureExpirationOffset();
+  const expirationOffset = signatureExpirationOffset(path);
   const signaturePayload = buildAuthHash(authEntry, NETWORK_PASSPHRASE, lastLedger, expirationOffset);
 
   // 4. Assemble so auth entries are baked into the tx XDR before signing.
@@ -152,6 +151,7 @@ async function prepareInvocation(operation: xdr.Operation): Promise<PreparedInvo
     lastLedger,
     expirationOffset,
     fee: BigInt(successSim.minResourceFee ?? '0'),
+    path,
     submitter,
     server,
   };
@@ -221,7 +221,7 @@ async function submitPrepared(
   onProgress?: Progress,
 ): Promise<rpc.Api.SendTransactionResponse> {
   onProgress?.({ phase: "submit" });
-  if (relayerEnabled()) {
+  if (p.path === 'relayer') {
     // The Channels plugin re-simulates server-side in enforce mode, builds
     // the footprint itself, and a channel account becomes the tx source with
     // the fund account fee-bumping — the enforce re-sim + fee refit + G
@@ -250,9 +250,9 @@ async function submitPrepared(
  * Requirements:
  *  - The page origin matches the account's subdomain so WebAuthn's `rpId`
  *    matches the registered credential.
- *  - Classic mode only: the persisted ephemeral G-address submitter exists or
- *    can be minted via friendbot (handled internally). In relayer mode
- *    (PUBLIC_RELAYER_URL set) no ephemeral keypair is created — the relayer
+ *  - Classic path only: the persisted ephemeral G-address submitter exists or
+ *    can be minted via friendbot (handled internally). On the relayer path
+ *    (`submitPathFor`) no ephemeral keypair is created — the relayer
  *    submits and the response is synthesized from its confirmation.
  *
  * Returns the send-transaction response. Throws if no passkey is found or
@@ -289,7 +289,7 @@ export async function signAndSubmit(args: {
   const cosigner = await mainKeyCosigner(args.account, resolved.signers, cred.publicKey);
 
   args.onProgress?.({ phase: "build" });
-  const prepared = await prepareInvocation(args.operation);
+  const prepared = await prepareInvocation(args.operation, submitPathFor(args.account));
 
   //    auth_digest = sha256(bound || context_rule_ids.to_xdr()), where
   //    bound = sha256(AUTH_ADDR_DOMAIN || account_id || signature_payload)
@@ -394,7 +394,7 @@ export async function applyDocWithPasskey(args: {
         approvalValidUntil,
         expectedRevision,
       });
-      const prepared = await prepareInvocation(tx.operations[0]!);
+      const prepared = await prepareInvocation(tx.operations[0]!, submitPathFor(account));
       return {
         signaturePayload: prepared.signaturePayload,
         fee: { fee: prepared.fee },
