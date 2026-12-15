@@ -12,7 +12,7 @@ export function formatXlm(stroops: bigint): string {
 
 export const STATE_TEXT: Record<BudgetState, string> = {
   live: 'Your fee account tops itself up from your Nido as it pays.',
-  paused: 'Paused: your fee account no longer tops itself up. Renew to start again.',
+  closed: 'Closed for good: your fee account no longer tops itself up. Renew to open a new budget.',
   expired: 'Expired: your fee account no longer tops itself up. Renew to keep paying from it.',
   'cap-spent': 'Used up: your fee account no longer tops itself up. Renew to keep paying from it.',
 };
@@ -32,13 +32,13 @@ export function payerText(path: 'relayer' | 'classic'): string {
   return path === 'relayer' ? 'Fees are paid for you today.' : "Fees are paid from this browser's testnet key today.";
 }
 
-/** The toast once a pause has sent the account back to `path`. */
-export function pausedText(path: 'relayer' | 'classic'): string {
+/** The toast once closing the budget has sent the account back to `path`. */
+export function closedText(path: 'relayer' | 'classic'): string {
   return path === 'relayer' ? 'Fees are paid for you again' : "Fees are paid from this browser's testnet key again";
 }
 
 /** What the page offers for `view`. */
-export type FeeAction = 'turn-on' | 'finish' | 'renew' | 'pause';
+export type FeeAction = 'turn-on' | 'finish' | 'renew' | 'close';
 
 export function feeActions(view: FeeAccountView): FeeAction[] {
   if (!view.record) return ['turn-on'];
@@ -46,11 +46,11 @@ export function feeActions(view: FeeAccountView): FeeAction[] {
   if (view.record.index === null || !view.entry) return ['finish'];
   switch (view.entry.state) {
     case 'live':
-      return ['pause'];
-    case 'paused':
+      return ['close'];
+    case 'closed':
       return ['renew'];
     default:
-      // Ended: renew, or pause it and go back to the build's path.
-      return ['renew', 'pause'];
+      // Ended: renew, or close it and go back to the build's path.
+      return ['renew', 'close'];
   }
 }
