@@ -43,7 +43,7 @@ describe("feeKeypairFor", () => {
     expect(() => feeKeypairFor(enrolled("local", F), null, store)).toThrow(/different fee account/);
   });
 
-  it("says the fee account can be paused on the Fees page whenever F's key cannot be produced", () => {
+  it("says the fee account can be closed on the Fees page whenever F's key cannot be produced", () => {
     const other = prf.slice();
     other[0] ^= 1;
     const failures = [
@@ -53,7 +53,7 @@ describe("feeKeypairFor", () => {
     ];
     for (const fail of failures) {
       expect(fail).toThrow(FeeKeyUnavailable);
-      expect(fail).toThrow(/nothing was sent\..* pause it on the Fees page/);
+      expect(fail).toThrow(/nothing was sent\..* close it on the Fees page/);
     }
   });
 });

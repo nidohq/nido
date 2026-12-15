@@ -1,6 +1,6 @@
 ---
 // Fees: turn the account's fee account on, see what it holds and what its
-// budget has spent, renew the budget or pause it (lib/feeAccount/enroll.ts).
+// budget has spent, renew the budget or close it (lib/feeAccount/enroll.ts).
 // Only builds that turn the fee account on link here; elsewhere the page
 // says the fee account is not enabled in this build.
 import NidoLayout from '../../layouts/NidoLayout.astro';
@@ -43,7 +43,7 @@ import Icon from '../../components/Icon.astro';
           <button id="fees-turn-on" type="button" class="btn acc" hidden>Turn on</button>
           <button id="fees-finish" type="button" class="btn acc" hidden>Finish turning on</button>
           <button id="fees-renew" type="button" class="btn acc" hidden>Renew budget</button>
-          <button id="fees-pause" type="button" class="btn soft" hidden>Pause and stop paying from it</button>
+          <button id="fees-close" type="button" class="btn soft" hidden>End the budget for good and stop paying from it</button>
         </div>
       </section>
     </div>
@@ -72,12 +72,12 @@ import Icon from '../../components/Icon.astro';
     enrollFeeAccount,
     enrollPrf,
     ledgerDate,
-    pauseFeeBudget,
+    closeFeeBudget,
     readFeeAccountView,
     renewFeeBudget,
     type EnrollStep,
   } from '../../lib/feeAccount/enroll.js';
-  import { STATE_TEXT, UNAVAILABLE_TEXT, feeActions, formatXlm, pausedText, payerText, type FeeAction } from '../../lib/feeAccount/text.js';
+  import { STATE_TEXT, UNAVAILABLE_TEXT, feeActions, formatXlm, closedText, payerText, type FeeAction } from '../../lib/feeAccount/text.js';
   import { relayerEnabled } from '../../lib/relayerClient.js';
   import { toast } from '../../lib/toast.js';
 
@@ -124,7 +124,7 @@ import Icon from '../../components/Icon.astro';
       'turn-on': $('fees-turn-on'),
       finish: $('fees-finish'),
       renew: $('fees-renew'),
-      pause: $('fees-pause'),
+      close: $('fees-close'),
     };
     $('fees-card').hidden = false;
 
@@ -199,9 +199,9 @@ import Icon from '../../components/Icon.astro';
       progress('Confirm the new budget with your passkey (two confirmations)…');
       return run('Your fee budget is renewed', () => renewFeeBudget(acct, passkey, { chain }));
     });
-    buttons.pause.addEventListener('click', () => {
-      progress('Confirm the pause with your passkey…');
-      return run(pausedText(buildPayer()), () => pauseFeeBudget(acct, passkey, { chain }));
+    buttons.close.addEventListener('click', () => {
+      progress('Confirm ending the budget with your passkey…');
+      return run(closedText(buildPayer()), () => closeFeeBudget(acct, passkey, { chain }));
     });
 
     await render().catch((err) => {

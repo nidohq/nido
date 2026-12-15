@@ -38,7 +38,7 @@ export function feePrfSalt(fee: EnrolledFeeAccount): Uint8Array | undefined {
  *  names. Nothing was sent. */
 export class FeeKeyUnavailable extends Error {
   constructor(why: string) {
-    super(`${why} To pay fees without the fee account, pause it on the Fees page.`);
+    super(`${why} To pay fees without the fee account, close it on the Fees page.`);
     this.name = 'FeeKeyUnavailable';
   }
 }

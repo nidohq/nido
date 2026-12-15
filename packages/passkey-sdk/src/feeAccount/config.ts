@@ -7,7 +7,7 @@
  * C) to `fee` (the fee account, F) whenever F's balance is below `low`,
  * topping it up to `target`, until `spent` reaches the lifetime `cap` or the
  * ledger passes `expires`. Nothing in an entry changes after `open` except
- * `spent` and `paused`. Amounts are stroops (`u64`); `expires` is a ledger
+ * `spent` and `closed`. Amounts are stroops (`i128`, never negative); `expires` is a ledger
  * sequence (`u32`).
  */
 
@@ -124,29 +124,30 @@ export function sameConfig(a: BudgetConfig, b: BudgetConfig): boolean {
 
 const sym = (s: string) => xdr.ScVal.scvSymbol(s);
 const addr = (s: string) => new Address(s).toScVal();
-const u64 = (n: bigint) => nativeToScVal(n, { type: 'u64' });
+const i128 = (n: bigint) => nativeToScVal(n, { type: 'i128' });
 const u32 = (n: number) => nativeToScVal(n, { type: 'u32' });
 
 /** The config as the contract's `Config` struct: a map whose keys are sorted
  *  by symbol, as a `#[contracttype]` struct is encoded. */
 export function configToScVal(c: BudgetConfig): xdr.ScVal {
   const fields: [string, xdr.ScVal][] = [
-    ['cap', u64(c.cap)],
+    ['cap', i128(c.cap)],
     ['executor', addr(c.executor)],
     ['expires', u32(c.expires)],
     ['fee', addr(c.fee)],
-    ['low', u64(c.low)],
-    ['target', u64(c.target)],
+    ['low', i128(c.low)],
+    ['target', i128(c.target)],
     ['token', addr(c.token)],
     ['treasury', addr(c.treasury)],
   ];
   return xdr.ScVal.scvMap(fields.map(([k, v]) => new xdr.ScMapEntry({ key: sym(k), val: v })));
 }
 
-/** `o[k]` as a `u64`, or throws. */
-export function u64Field(o: Record<string, unknown>, k: string): bigint {
+/** `o[k]` as an amount: an `i128` the contract never lets go negative, or
+ *  throws. */
+export function amountField(o: Record<string, unknown>, k: string): bigint {
   const v = o[k];
-  if (typeof v !== 'bigint' || v < 0n || v >= 1n << 64n) throw new Error(`fee budget: ${k} is not a u64`);
+  if (typeof v !== 'bigint' || v < 0n || v >= 1n << 127n) throw new Error(`fee budget: ${k} is not an amount`);
   return v;
 }
 
@@ -169,9 +170,9 @@ export function configFromNative(v: unknown): BudgetConfig {
     token: addressField(o, 'token'),
     fee: addressField(o, 'fee'),
     executor: addressField(o, 'executor'),
-    cap: u64Field(o, 'cap'),
-    low: u64Field(o, 'low'),
-    target: u64Field(o, 'target'),
+    cap: amountField(o, 'cap'),
+    low: amountField(o, 'low'),
+    target: amountField(o, 'target'),
     expires,
   };
 }

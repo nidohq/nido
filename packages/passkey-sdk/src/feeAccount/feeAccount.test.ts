@@ -26,7 +26,7 @@ import {
   loadFeeAccountRecord,
   localFeeKeypair,
   openCall,
-  pauseCall,
+  closeCall,
   planRefill,
   refillOperation,
   refillRefusal,
@@ -59,7 +59,7 @@ function config(over: Partial<BudgetConfig> = {}): BudgetConfig {
 }
 
 function status(over: Partial<BudgetStatus> = {}, cfg: Partial<BudgetConfig> = {}): BudgetStatus {
-  return { config: config(cfg), spent: 0n, paused: false, ...over };
+  return { config: config(cfg), spent: 0n, closed: false, ...over };
 }
 
 function memStore() {
@@ -141,7 +141,7 @@ describe('budget config', () => {
     const keys = entries.map((e) => xdr.expectUnionVariant(e.key, 'scvSymbol').sym.toString());
     expect(keys).toEqual([...keys].sort());
     expect(keys).toEqual(['cap', 'executor', 'expires', 'fee', 'low', 'target', 'token', 'treasury']);
-    expect(entries[0]!.val.type).toBe('scvU64');
+    expect(entries[0]!.val.type).toBe('scvI128');
     expect(entries[2]!.val.type).toBe('scvU32');
     expect(configFromNative(scValToNative(v))).toEqual(config());
   });
@@ -181,7 +181,7 @@ describe('planRefill (perch-fee-budget-core plan)', () => {
 describe('refillRefusal', () => {
   it('names why an entry ended', () => {
     expect(refillRefusal(status(), 1n * XLM, 500)).toBeNull();
-    expect(refillRefusal(status({ paused: true }), 1n * XLM, 500)).toBe('paused');
+    expect(refillRefusal(status({ closed: true }), 1n * XLM, 500)).toBe('closed');
     expect(refillRefusal(status(), 1n * XLM, 1_001)).toBe('expired');
     expect(refillRefusal(status({ spent: 48n * XLM }), 1n * XLM, 500)).toBe('cap-spent');
     expect(refillRefusal(status(), 3n * XLM, 500)).toBe('not-needed');
@@ -220,26 +220,26 @@ describe('refillRefusal', () => {
     const entries = [
       status({ spent: 10n * XLM }),
       status({}, { expires: 2_000 }),
-      status({ paused: true }, { expires: 9_000 }),
+      status({ closed: true }, { expires: 9_000 }),
       status({}, { expires: 400 }),
     ];
     expect(allowanceFor(entries, 500)).toEqual({ amount: 90n * XLM, expirationLedger: 2_000 });
-    expect(allowanceFor([status({ paused: true })], 500)).toBeNull();
+    expect(allowanceFor([status({ closed: true })], 500)).toBeNull();
   });
 });
 
 describe('budget calls', () => {
-  it('opens and pauses through the account', () => {
+  it('opens and closes through the account', () => {
     const open = openCall(BUDGETS, config());
     expect(open.target).toBe(BUDGETS);
     expect(open.fn).toBe('open');
     expect(open.fnArgs).toHaveLength(1);
     expect(configFromNative(scValToNative(open.fnArgs[0]!))).toEqual(config());
 
-    const pause = pauseCall(BUDGETS, C, 3);
-    expect(pause).toMatchObject({ target: BUDGETS, fn: 'pause' });
-    expect(pause.fnArgs.map((a) => scValToNative(a))).toEqual([C, 3]);
-    expect(pause.fnArgs[1]!.type).toBe('scvU32');
+    const close = closeCall(BUDGETS, C, 3);
+    expect(close).toMatchObject({ target: BUDGETS, fn: 'close' });
+    expect(close.fnArgs.map((a) => scValToNative(a))).toEqual([C, 3]);
+    expect(close.fnArgs[1]!.type).toBe('scvU32');
   });
 
   it('approves the budgets contract as spender', () => {
@@ -268,10 +268,10 @@ describe('budget calls', () => {
     const v = xdr.ScVal.scvMap([
       new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('checks'), val: nativeToScVal(4n, { type: 'u64' }) }),
       new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('config'), val: configToScVal(config()) }),
-      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('paused'), val: xdr.ScVal.scvBool(false) }),
-      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('spent'), val: nativeToScVal(12n * XLM, { type: 'u64' }) }),
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('closed'), val: xdr.ScVal.scvBool(false) }),
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('spent'), val: nativeToScVal(12n * XLM, { type: 'i128' }) }),
     ]);
-    expect(decodeStatus(v)).toEqual({ config: config(), spent: 12n * XLM, paused: false });
+    expect(decodeStatus(v)).toEqual({ config: config(), spent: 12n * XLM, closed: false });
     expect(decodeCount(nativeToScVal(2, { type: 'u32' }))).toBe(2);
     expect(() => decodeStatus(xdr.ScVal.scvBool(true))).toThrow(/struct/);
   });

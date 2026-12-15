@@ -9,7 +9,7 @@ import {
   enrollFeeAccount,
   enrollPrf,
   ledgerDate,
-  pauseFeeBudget,
+  closeFeeBudget,
   readFeeAccountView,
   renewFeeBudget,
   type EnrollStep,
@@ -80,7 +80,7 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
       if (call.fn === "open") {
         expect(call.target).toBe(FEE_BUDGET_CONTRACT);
         const config = feeAccount.configFromNative(scValToNative(call.fnArgs[0]!));
-        state.entries.push({ config: state.tamper ? state.tamper(config) : config, spent: 0n, paused: false });
+        state.entries.push({ config: state.tamper ? state.tamper(config) : config, spent: 0n, closed: false });
         return nativeToScVal(state.entries.length - 1, { type: "u32" });
       }
       if (call.fn === "approve") {
@@ -93,8 +93,8 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
         }
         return undefined;
       }
-      if (call.fn === "pause") {
-        state.entries[Number(scValToNative(call.fnArgs[1]!))]!.paused = true;
+      if (call.fn === "close") {
+        state.entries[Number(scValToNative(call.fnArgs[1]!))]!.closed = true;
         return undefined;
       }
       throw new Error(`unexpected ${call.fn}`);
@@ -116,7 +116,7 @@ function entryFor(fee: string, over: Partial<feeAccount.BudgetStatus> & { expire
       expires: over.expires ?? 50_000,
     },
     spent: over.spent ?? 0n,
-    paused: over.paused ?? false,
+    closed: over.closed ?? false,
   };
 }
 
@@ -172,7 +172,7 @@ describe("enrollFeeAccount", () => {
 
   it("pays each call from F only while F can afford it, and from the Friendbot-funded submitter otherwise", async () => {
     const reenroll = async (balance: bigint) => {
-      const t = fakeChain({ balances: { [F]: balance }, entries: [entryFor(F, { paused: true })] });
+      const t = fakeChain({ balances: { [F]: balance }, entries: [entryFor(F, { closed: true })] });
       t.callCost = (6n * XLM) / 10n;
       const record = await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store: memStore() });
       expect(record.index).toBe(1);
@@ -191,7 +191,7 @@ describe("enrollFeeAccount", () => {
   });
 
   it("approves again when an allowance already large enough ends before the entry does", async () => {
-    const t = fakeChain({ balances: { [F]: 5n * XLM }, entries: [entryFor(F, { paused: true })] });
+    const t = fakeChain({ balances: { [F]: 5n * XLM }, entries: [entryFor(F, { closed: true })] });
     t.allowance = 50n * XLM;
     t.allowanceExpires = 50_000;
     await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store: memStore() });
@@ -201,7 +201,7 @@ describe("enrollFeeAccount", () => {
   });
 
   it("approves with the entry's expiration when finishing after an approve that failed, though the amount is already allowed", async () => {
-    const t = fakeChain({ balances: { [F]: 5n * XLM }, entries: [entryFor(F, { paused: true })] });
+    const t = fakeChain({ balances: { [F]: 5n * XLM }, entries: [entryFor(F, { closed: true })] });
     t.allowance = 50n * XLM;
     t.allowanceExpires = 50_000;
     t.dropApprove = true;
@@ -295,7 +295,7 @@ describe("enrollPrf", () => {
   });
 });
 
-describe("renewFeeBudget and pauseFeeBudget", () => {
+describe("renewFeeBudget and closeFeeBudget", () => {
   function enrolled(entry: feeAccount.BudgetStatus, balance: bigint) {
     const t = fakeChain({ balances: { [F]: balance }, entries: [entry] });
     const store = memStore();
@@ -322,7 +322,7 @@ describe("renewFeeBudget and pauseFeeBudget", () => {
   });
 
   it("approves again on a renewal when an allowance already large enough ends before the new entry does", async () => {
-    const { t, store } = enrolled(entryFor(F, { paused: true }), 4n * XLM);
+    const { t, store } = enrolled(entryFor(F, { closed: true }), 4n * XLM);
     t.allowance = 50n * XLM;
     t.allowanceExpires = 50_000;
     await renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
@@ -363,7 +363,7 @@ describe("renewFeeBudget and pauseFeeBudget", () => {
     const { t, store } = enrolled(entryFor(F, { spent: 4695n * (XLM / 100n) }), 19n * (XLM / 10n));
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
     expect(view.entry?.state).toBe("cap-spent");
-    expect(feeActions(view)).toEqual(["renew", "pause"]);
+    expect(feeActions(view)).toEqual(["renew", "close"]);
     const record = await renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
     expect(record.index).toBe(1);
     expect(t.calls.map((c) => c.fn)).toEqual(["open", "approve"]);
@@ -374,7 +374,7 @@ describe("renewFeeBudget and pauseFeeBudget", () => {
     const { t, store } = enrolled(entryFor(F, { spent: 4695n * (XLM / 100n) }), 25n * (XLM / 10n));
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
     expect(view.entry?.state).toBe("live");
-    expect(feeActions(view)).toEqual(["pause"]);
+    expect(feeActions(view)).toEqual(["close"]);
     await expect(renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/still live/);
   });
 
@@ -392,50 +392,50 @@ describe("renewFeeBudget and pauseFeeBudget", () => {
     expect(t.calls).toEqual([]);
   });
 
-  it("pauses the entry on chain, then forgets the record so the account uses the build's path", async () => {
+  it("closes the entry on chain, then forgets the record so the account uses the build's path", async () => {
     const { t, store } = enrolled(entryFor(F), 4n * XLM);
-    await pauseFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
-    expect(t.calls).toEqual([{ fn: "pause", payer: "fee-account" }]);
-    expect(t.entries[0]!.paused).toBe(true);
+    await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(t.calls).toEqual([{ fn: "close", payer: "fee-account" }]);
+    expect(t.entries[0]!.closed).toBe(true);
     expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toBeNull();
   });
 
-  it("sends nothing for an entry that already reads paused, and forgets the record", async () => {
-    const { t, store } = enrolled(entryFor(F, { paused: true }), 4n * XLM);
+  it("sends nothing for an entry that already reads closed, and forgets the record", async () => {
+    const { t, store } = enrolled(entryFor(F, { closed: true }), 4n * XLM);
     t.feeAccountFails = new FeeKeyUnavailable("This passkey gave no key for the fee account, so nothing was sent.");
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
-    expect(view.entry?.state).toBe("paused");
-    expect(feeActions(view)).toEqual(["renew", "pause"]);
-    await pauseFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(view.entry?.state).toBe("closed");
+    expect(feeActions(view)).toEqual(["renew", "close"]);
+    await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
     expect(t.calls).toEqual([]);
     expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toBeNull();
   });
 
-  it("pays for the pause from this browser's submitter when F's key cannot be produced here", async () => {
+  it("pays for the close from this browser's submitter when F's key cannot be produced here", async () => {
     const { t, store } = enrolled(entryFor(F), 4n * XLM);
     t.feeAccountFails = new FeeKeyUnavailable("This passkey gave no key for the fee account, so nothing was sent.");
-    await pauseFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
     expect(t.calls).toEqual([
-      { fn: "pause", payer: "fee-account" },
-      { fn: "pause", payer: "classic" },
+      { fn: "close", payer: "fee-account" },
+      { fn: "close", payer: "classic" },
     ]);
-    expect(t.entries[0]!.paused).toBe(true);
+    expect(t.entries[0]!.closed).toBe(true);
     expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toBeNull();
   });
 
-  it("does not pause a second time, and stays enrolled, when the pause fails for another reason", async () => {
+  it("does not close a second time, and stays enrolled, when the close fails for another reason", async () => {
     const { t, store } = enrolled(entryFor(F), 4n * XLM);
     t.feeAccountFails = new Error("The passkey prompt was closed.");
-    await expect(pauseFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/prompt was closed/);
-    expect(t.calls).toEqual([{ fn: "pause", payer: "fee-account" }]);
-    expect(t.entries[0]!.paused).toBe(false);
+    await expect(closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/prompt was closed/);
+    expect(t.calls).toEqual([{ fn: "close", payer: "fee-account" }]);
+    expect(t.entries[0]!.closed).toBe(false);
     expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).not.toBeNull();
   });
 
-  it("refuses to renew or pause where the account is not enrolled here", async () => {
+  it("refuses to renew or close where the account is not enrolled here", async () => {
     const t = fakeChain();
     await expect(renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store: memStore() })).rejects.toThrow(/not turned on/);
-    await expect(pauseFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store: memStore() })).rejects.toThrow(/not turned on/);
+    await expect(closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store: memStore() })).rejects.toThrow(/not turned on/);
   });
 });
 
@@ -466,7 +466,7 @@ describe("the Fees page's view", () => {
     feeAccount.saveFeeAccountRecord(ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
     expect(view).toMatchObject({ balance: 3n * XLM, entry: { index: 0, state: "live" }, ledger: 1000 });
-    expect(feeActions(view)).toEqual(["pause"]);
+    expect(feeActions(view)).toEqual(["close"]);
   });
 
   it("offers renewal for an entry no refill fits in, though its cap is not spent to the last stroop", async () => {
@@ -475,7 +475,7 @@ describe("the Fees page's view", () => {
     feeAccount.saveFeeAccountRecord(ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
     expect(view.entry?.state).toBe("cap-spent");
-    expect(feeActions(view)).toEqual(["renew", "pause"]);
+    expect(feeActions(view)).toEqual(["renew", "close"]);
     expect(budgetState(entryFor(F, { spent: 46n * XLM }), 1000, null)).toBe("live");
   });
 
@@ -488,17 +488,17 @@ describe("the Fees page's view", () => {
 
   it("names each entry state and what the page offers for it", () => {
     expect(budgetState(entryFor(F), 1000, null)).toBe("live");
-    expect(budgetState(entryFor(F, { paused: true }), 1000, null)).toBe("paused");
+    expect(budgetState(entryFor(F, { closed: true }), 1000, null)).toBe("closed");
     expect(budgetState(entryFor(F, { expires: 999 }), 1000, null)).toBe("expired");
     expect(budgetState(entryFor(F, { spent: 50n * XLM }), 1000, null)).toBe("cap-spent");
-    const view = (state: "paused" | "expired") => ({
+    const view = (state: "closed" | "expired") => ({
       record: feeAccount.feeAccountRecord(F, "prf-v1", 0),
       balance: XLM,
       entry: { index: 0, status: entryFor(F), state },
       ledger: 1000,
     });
-    expect(feeActions(view("paused"))).toEqual(["renew", "pause"]);
-    expect(feeActions(view("expired"))).toEqual(["renew", "pause"]);
+    expect(feeActions(view("closed"))).toEqual(["renew", "close"]);
+    expect(feeActions(view("expired"))).toEqual(["renew", "close"]);
   });
 
   it("chooses F to pay for a budget call only above its reserve, headroom and the call's fee", () => {
