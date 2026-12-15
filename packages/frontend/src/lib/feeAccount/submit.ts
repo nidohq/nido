@@ -22,8 +22,8 @@ import type { EnrolledFeeAccount } from './account';
 export class FeeBudgetEnded extends Error {
   constructor(readonly reason: Exclude<feeAccount.RefillRefusal, 'not-needed'>) {
     super(
-      (reason === 'paused'
-        ? "Your Nido's fee budget is paused"
+      (reason === 'closed'
+        ? "Your Nido's fee budget is closed"
         : reason === 'expired'
           ? "Your Nido's fee budget has expired"
           : "Your Nido's fee budget is used up") +

@@ -6,6 +6,7 @@
 
 import type { Keypair } from '@stellar/stellar-sdk';
 import { feeAccount, loadCredential } from '@nidohq/passkey-sdk';
+import { FEE_BUDGET_CONTRACT } from './config';
 
 /** An account's fee account as this browser knows it, once enrolled. */
 export interface EnrolledFeeAccount {
@@ -23,7 +24,7 @@ export function enrolledFeeAccount(
 ): EnrolledFeeAccount | null {
   const cred = loadCredential(account);
   if (!cred) return null;
-  const record = feeAccount.loadFeeAccountRecord(account, cred.publicKey, store);
+  const record = feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, account, cred.publicKey, store);
   if (!record || record.index === null) return null;
   return { account, passkey: cred.publicKey, record: { ...record, index: record.index } };
 }

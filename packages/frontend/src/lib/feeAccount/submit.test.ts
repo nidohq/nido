@@ -71,7 +71,7 @@ const config: feeAccount.BudgetConfig = {
 function server(opts: {
   balances: bigint[];
   spent?: bigint;
-  paused?: boolean;
+  closed?: boolean;
   sequence?: string;
   /** The refill's simulation error, when the account cannot fund it. */
   refillError?: string;
@@ -79,8 +79,8 @@ function server(opts: {
   const balances = [...opts.balances];
   const status = xdr.ScVal.scvMap([
     new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("config"), val: feeAccount.configToScVal(config) }),
-    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("paused"), val: xdr.ScVal.scvBool(opts.paused ?? false) }),
-    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("spent"), val: nativeToScVal(opts.spent ?? 0n, { type: "u64" }) }),
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("closed"), val: xdr.ScVal.scvBool(opts.closed ?? false) }),
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("spent"), val: nativeToScVal(opts.spent ?? 0n, { type: "i128" }) }),
   ]);
   const success = (retval: xdr.ScVal) => ({
     _parsed: true,
@@ -139,7 +139,7 @@ describe("feeAccountSubmitAndPoll", () => {
   });
 
   const ENDED = [
-    ["paused", { paused: true }, 1000],
+    ["closed", { closed: true }, 1000],
     ["expired", {}, 5001],
     ["cap-spent", { spent: 50n * XLM }, 1000],
   ] as const;
