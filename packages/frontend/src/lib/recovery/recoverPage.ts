@@ -17,9 +17,10 @@
  *    zero-signer recovery rule.
  *
  * 5. On a build with the fee account, the replaced passkey's fee account
- *    still has budget entries that can refill it: the page marks a move
- *    pending and sends the owner to the Fees page, which pauses them and
- *    opens one for the new passkey (`lib/feeAccount/enroll.ts`).
+ *    may still have budget entries that can refill it: if so the page
+ *    marks a move pending and sends the owner to the Fees page, which
+ *    pauses them and opens one for the new passkey
+ *    (`lib/feeAccount/enroll.ts`).
  *
  * `compromise` (my passkey was stolen) is the same with the enrolled
  * baseline as the source; it needs the baseline published, which the
@@ -330,8 +331,7 @@ async function progressCard(
       );
     }
     savePending(account, undefined);
-    // A failed read still offers the move: the Fees page reads again.
-    if (feeAccountEnabled() && (await feeAccountToMove(account).catch(() => true))) {
+    if (feeAccountEnabled() && (await feeAccountToMove(account))) {
       body.append(
         el('p', { style: 'margin:0;font-size:13.5px;' },
           'Your fee account belonged to the passkey you replaced. Move it to this passkey so the old one can no longer top itself up from your Nido.'),
