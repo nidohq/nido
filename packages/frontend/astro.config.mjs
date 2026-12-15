@@ -1,5 +1,18 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "astro/config";
+import { loadEnv } from "vite";
 import { devRedirectHost } from "./src/lib/devHost.ts";
+import { feeAccountBuildProblem } from "./src/lib/feeAccount/buildGuard.ts";
+
+// A mainnet build that turns the fee account on fails here, before anything
+// is built (src/lib/feeAccount/buildGuard.ts). The environment is the
+// process's, over the project's .env files, as Astro sees PUBLIC_ variables.
+const buildEnv = {
+  ...loadEnv("production", fileURLToPath(new URL(".", import.meta.url)), "PUBLIC_"),
+  ...process.env,
+};
+const feeAccountProblem = feeAccountBuildProblem(buildEnv);
+if (feeAccountProblem) throw new Error(feeAccountProblem);
 
 // Local development lives on `nido.localhost:<port>` (src/lib/devHost.ts says
 // why); the dev server sends a request for bare `localhost` or

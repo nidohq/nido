@@ -16,6 +16,9 @@ description: What each step costs on testnet, who pays it, and why the first cal
 | A call the account refuses | Nobody | Free: refused in simulation, nothing sent |
 | Tokens your contract moves | The account | Whatever the call moves, counted against the cap |
 
+On testnet, an account can pay these fees from its own fee account instead
+of the relayer; see [Your own fee account](#your-own-fee-account-testnet).
+
 1 XLM is 10,000,000 stroops. These are measurements from real testnet runs,
 not quotes: fees on Stellar depend on network load and on how much the
 transaction reads, writes and stores.
@@ -25,10 +28,40 @@ also saw a first guess cost about 3.3 XLM, later guesses 0.2 XLM, and approval
 44 XLM under surge pricing on October 24. Use these as dated observations,
 not expected fees. They do not describe mainnet costs.
 
+## Your own fee account (testnet)
+
+On testnet, a Nido can pay its own network fees instead of the relayer. Each
+account gets a **fee account**: a plain Stellar account whose key only this
+passkey can produce (from the passkey's PRF output, or kept in this browser
+where the passkey has none). The fee account is the source and fee payer of
+the Nido's transactions and has no authority over the Nido itself. It tops
+itself up from the Nido through a **fee budget** the owner approves:
+Perch's fee-budget contract lets it draw at most the budget's cap (50 XLM),
+only while it holds less than 2 XLM, back up to 5 XLM, and only until the
+budget expires (about six months).
+
+Who pays, by path:
+
+| Path | Who pays |
+| --- | --- |
+| A new account on a testnet build | Its fee account, from creation on: Friendbot funds the fee account, which creates the Nido, sends it its starting balance and opens its budget |
+| An account that turned its fee account on (the Fees page) | Its fee account, refilled from the Nido within the budget |
+| An account that has not, or closed its budget | Nido's relayer, as before |
+| A dApp's `/sign/` raw transaction, or a session call a dApp submits itself | Nido's relayer, for now |
+| A recovery's own transactions | This browser's Friendbot-funded testnet key |
+| Mainnet | Nido's relayer. The fee account is testnet-only, and a mainnet build that turns it on fails |
+
+The Fees page (`/fees/` on your Nido) shows the fee account's balance, how
+much of the budget it has spent and when the budget ends. From there you can
+renew a budget that ended or was used up, or close it for good and go back
+to the relayer. A closed budget never refills again; renewing opens a new
+one. After a recovery, the new passkey has a new fee account: the Fees page
+moves the budget to it, closing the replaced one first.
+
 ## Account creation and grants
 
-Nido's relayer pays for these out of a daily budget shared by everyone on
-testnet. The budget counts each transaction's **fee bid**, the most it
+Unless the account pays from its own fee account (above), Nido's relayer
+pays for these out of a daily budget shared by everyone on testnet. The budget counts each transaction's **fee bid**, the most it
 offered to pay, not the fee it was charged in the end. That is why the grant
 rows above say "bid".
 
