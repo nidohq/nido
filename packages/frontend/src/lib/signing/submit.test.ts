@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { relayerSubmitAndConfirm } from "./submit";
+import { classicSubmitAndPoll, relayerSubmitAndConfirm } from "./submit";
 import { RelayerError, relayerOutcomeBlocksRetry } from "../relayerClient";
 import {
   TransactionBuilder,
@@ -7,8 +7,12 @@ import {
   Account,
   Operation,
   Address,
+  Keypair,
+  SorobanDataBuilder,
   nativeToScVal,
   xdr,
+  type Transaction,
+  type rpc,
 } from "@stellar/stellar-sdk";
 
 afterEach(() => vi.restoreAllMocks());
@@ -209,5 +213,56 @@ describe("relayerSubmitAndConfirm: channels busy", () => {
     );
     await relayerSubmitAndConfirm(fakeSignedTx(), { baseUrl: "https://relay.test", sleep: async () => {} }).catch(() => {});
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("classicSubmitAndPoll: checking the refitted fee", () => {
+  const submitter = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 5));
+
+  /** A stub RPC whose enforce-mode simulation prices resources at `resourceFee`. */
+  function server(resourceFee: string) {
+    const sent: Transaction[] = [];
+    return {
+      sent,
+      simulateTransaction: async () => ({
+        _parsed: true,
+        latestLedger: 1,
+        minResourceFee: resourceFee,
+        transactionData: new SorobanDataBuilder().setResourceFee(resourceFee),
+        result: { auth: [], retval: xdr.ScVal.scvVoid() },
+        events: [],
+      }),
+      sendTransaction: async (tx: Transaction) => {
+        sent.push(tx);
+        return { status: "PENDING", hash: "h" };
+      },
+      getTransaction: async () => ({ status: "SUCCESS" }),
+    };
+  }
+
+  it("passes the fee as refitted, not as built, and sends when the check allows it", async () => {
+    const s = server("5000");
+    const seen: bigint[] = [];
+    await classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server, (fee) => seen.push(fee));
+    expect(s.sent).toHaveLength(1);
+    expect(seen).toEqual([BigInt(s.sent[0]!.fee)]);
+    expect(seen[0]).toBeGreaterThanOrEqual(5100n);
+  });
+
+  it("signs and sends nothing when the check refuses the fee", async () => {
+    const s = server("5000");
+    await expect(
+      classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server, () => {
+        throw new Error("too high");
+      }),
+    ).rejects.toThrow("too high");
+    expect(s.sent).toEqual([]);
+  });
+
+  it("sends the refitted transaction when no check is given", async () => {
+    const s = server("5000");
+    await classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server);
+    expect(s.sent).toHaveLength(1);
+    expect(BigInt(s.sent[0]!.fee)).toBeGreaterThanOrEqual(5100n);
   });
 });

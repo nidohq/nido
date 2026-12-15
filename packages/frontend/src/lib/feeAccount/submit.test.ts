@@ -17,10 +17,13 @@ import { feeAccount } from "@nidohq/passkey-sdk";
 const h = vi.hoisted(() => ({
   submitted: [] as { fn: string; sequence: string; signer: string }[],
   ledger: 1000,
+  /** What the enforce-mode refit adds to a transaction's fee. */
+  refitExtra: 0n,
 }));
 
 vi.mock("../signing/submit", () => ({
-  classicSubmitAndPoll: async (tx: Transaction, kp: Keypair) => {
+  classicSubmitAndPoll: async (tx: Transaction, kp: Keypair, _server: unknown, checkFee?: (fee: bigint) => void) => {
+    checkFee?.(BigInt(tx.fee) + h.refitExtra);
     h.submitted.push({ fn: fnOf(tx), sequence: tx.sequence, signer: kp.publicKey() });
     return { status: "PENDING", hash: "h" };
   },
@@ -102,6 +105,7 @@ function signedTx(totalFee: bigint, sequence = "500"): Transaction {
 beforeEach(() => {
   h.submitted = [];
   h.ledger = 1000;
+  h.refitExtra = 0n;
 });
 
 describe("feeAccountSubmitAndPoll", () => {
@@ -122,11 +126,24 @@ describe("feeAccountSubmitAndPoll", () => {
     expect(h.submitted[1]).toEqual({ fn: "transfer", sequence: "502", signer: F });
   });
 
-  it.each([
+  const ENDED = [
     ["paused", { paused: true }, 1000],
     ["expired", {}, 5001],
     ["cap-spent", { spent: 50n * XLM }, 1000],
-  ] as const)("refuses to refill when the entry is %s", async (reason, entry, ledger) => {
+  ] as const;
+
+  it.each(ENDED)("sends without a refill when the entry is %s and the fee fits", async (_reason, entry, ledger) => {
+    h.ledger = ledger;
+    await feeAccountSubmitAndPoll(
+      signedTx(XLM / 20n),
+      kp,
+      fee,
+      server({ balances: [XLM + (XLM * 9n) / 10n], ...entry }),
+    );
+    expect(h.submitted).toEqual([{ fn: "transfer", sequence: "501", signer: F }]);
+  });
+
+  it.each(ENDED)("refuses a fee that does not fit when the entry is %s", async (reason, entry, ledger) => {
     h.ledger = ledger;
     const err = await feeAccountSubmitAndPoll(
       signedTx(XLM / 10n),
@@ -148,6 +165,35 @@ describe("feeAccountSubmitAndPoll", () => {
     ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(FeeTooHigh);
     expect((err as FeeTooHigh).spendable).toBe(2n * XLM);
+    expect(h.submitted).toEqual([]);
+  });
+});
+
+describe("feeAccountSubmitAndPoll: the fee F pays", () => {
+  it("refuses a fee that fits as built but not as refitted", async () => {
+    h.refitExtra = XLM / 10n;
+    const err = await feeAccountSubmitAndPoll(
+      signedTx((XLM * 95n) / 100n),
+      kp,
+      fee,
+      server({ balances: [2n * XLM] }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FeeTooHigh);
+    expect((err as FeeTooHigh).fee).toBe((XLM * 105n) / 100n);
+    expect((err as FeeTooHigh).spendable).toBe(XLM);
+    expect(h.submitted).toEqual([]);
+  });
+
+  it("refuses a refill whose fee F cannot pay above its reserve", async () => {
+    h.refitExtra = XLM;
+    const err = await feeAccountSubmitAndPoll(
+      signedTx(XLM / 10n),
+      kp,
+      fee,
+      server({ balances: [XLM + XLM / 2n, 5n * XLM] }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FeeTooHigh);
+    expect((err as FeeTooHigh).spendable).toBe(XLM / 2n);
     expect(h.submitted).toEqual([]);
   });
 });
