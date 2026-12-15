@@ -9,6 +9,10 @@
  * - `classic`: this browser submits over RPC from a Friendbot-funded key it
  *   keeps (`getSubmitter`, `classicSubmitAndPoll`). Testnet builds without a
  *   relayer.
+ * - `fee-account`: the account's own fee account, F, submits and pays,
+ *   refilling itself through the account's fee-budget entry
+ *   (`feeAccount/submit.ts`). Only for an account this browser has enrolled,
+ *   in a build that turns the fee account on.
  *
  * Every signing path asks here once per ceremony and threads the answer to
  * the simulation source, the signature expiration and the submit, so the
@@ -16,12 +20,26 @@
  */
 
 import { relayerEnabled } from './relayerClient';
+import { feeAccountEnabled } from './feeAccount/config';
+import { enrolledFeeAccount } from './feeAccount/account';
 
-export type SubmitPath = 'relayer' | 'classic';
+export type SubmitPath = 'relayer' | 'classic' | 'fee-account';
 
-/** The path `account` submits through. Today every account follows the
- *  build: the relayer when one is configured, `classic` otherwise. */
-export function submitPathFor(account: string): SubmitPath {
-  void account;
+/** The build's own path: the relayer when one is configured. */
+function buildPath(): 'relayer' | 'classic' {
   return relayerEnabled() ? 'relayer' : 'classic';
+}
+
+/** The path `account` submits its own actions through. */
+export function submitPathFor(account: string): SubmitPath {
+  if (feeAccountEnabled() && enrolledFeeAccount(account)) return 'fee-account';
+  return buildPath();
+}
+
+/** The path a dApp's raw transaction signed on `/sign/` is submitted
+ *  through: the build's, for every account. That path has no fee-account
+ *  branch yet, so its signature keeps the relayer's expiration window. */
+export function dappSubmitPathFor(account: string): 'relayer' | 'classic' {
+  void account;
+  return buildPath();
 }

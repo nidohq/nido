@@ -1,0 +1,165 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  Account,
+  Contract,
+  Keypair,
+  Networks,
+  SorobanDataBuilder,
+  StrKey,
+  Transaction,
+  TransactionBuilder,
+  nativeToScVal,
+  xdr,
+  type rpc,
+} from "@stellar/stellar-sdk";
+import { feeAccount } from "@nidohq/passkey-sdk";
+
+const h = vi.hoisted(() => ({
+  submitted: [] as { fn: string; sequence: string; signer: string }[],
+  ledger: 1000,
+}));
+
+vi.mock("../signing/submit", () => ({
+  classicSubmitAndPoll: async (tx: Transaction, kp: Keypair) => {
+    h.submitted.push({ fn: fnOf(tx), sequence: tx.sequence, signer: kp.publicKey() });
+    return { status: "PENDING", hash: "h" };
+  },
+}));
+vi.mock("../network", async (importOriginal) => ({
+  ...((await importOriginal()) as object),
+  NETWORK_NAME: "testnet",
+  NETWORK_PASSPHRASE: Networks.TESTNET,
+  latestLedgerSequence: async () => h.ledger,
+}));
+
+import { FeeBudgetEnded, FeeTooHigh, feeAccountSubmitAndPoll, withSequence } from "./submit";
+import type { EnrolledFeeAccount } from "./account";
+
+function fnOf(tx: Transaction): string {
+  const op = tx.operations[0] as unknown as { func: xdr.HostFunction };
+  return xdr.expectUnionVariant(op.func, "hostFunctionTypeInvokeContract").invokeContract.functionName.toString();
+}
+
+const XLM = 10_000_000n;
+const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 7));
+const kp = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 9));
+const F = kp.publicKey();
+const fee: EnrolledFeeAccount = {
+  account: ACCOUNT,
+  passkey: "ab".repeat(32),
+  record: { v: 1, feeAccount: F, source: "prf-v1", index: 0 },
+};
+
+const config: feeAccount.BudgetConfig = {
+  treasury: ACCOUNT,
+  token: StrKey.encodeContract(Buffer.alloc(32, 2)),
+  fee: F,
+  executor: F,
+  cap: 50n * XLM,
+  low: 2n * XLM,
+  target: 5n * XLM,
+  expires: 5000,
+};
+
+/** A stub RPC: F's balances in the order they are read, its entry, its sequence. */
+function server(opts: { balances: bigint[]; spent?: bigint; paused?: boolean; sequence?: string }) {
+  const balances = [...opts.balances];
+  const status = xdr.ScVal.scvMap([
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("config"), val: feeAccount.configToScVal(config) }),
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("paused"), val: xdr.ScVal.scvBool(opts.paused ?? false) }),
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("spent"), val: nativeToScVal(opts.spent ?? 0n, { type: "u64" }) }),
+  ]);
+  const success = (retval: xdr.ScVal) => ({
+    _parsed: true,
+    latestLedger: h.ledger,
+    minResourceFee: "100",
+    transactionData: new SorobanDataBuilder(),
+    result: { auth: [], retval },
+    events: [],
+  });
+  return {
+    getAccount: async (id: string) => new Account(id, opts.sequence ?? "500"),
+    simulateTransaction: async (tx: Transaction) => {
+      const fn = fnOf(tx);
+      if (fn === "balance") return success(nativeToScVal(balances.shift()!, { type: "i128" }));
+      if (fn === "status") return success(status);
+      return success(xdr.ScVal.scvVoid());
+    },
+  } as unknown as rpc.Server;
+}
+
+/** What the account signed: a call built from F at the sequence it had then. */
+function signedTx(totalFee: bigint, sequence = "500"): Transaction {
+  return new TransactionBuilder(new Account(F, sequence), {
+    fee: totalFee.toString(),
+    networkPassphrase: Networks.TESTNET,
+  })
+    .addOperation(new Contract(StrKey.encodeContract(Buffer.alloc(32, 3))).call("transfer"))
+    .setTimeout(0)
+    .build();
+}
+
+beforeEach(() => {
+  h.submitted = [];
+  h.ledger = 1000;
+});
+
+describe("feeAccountSubmitAndPoll", () => {
+  it("submits straight from F when it is at or above low", async () => {
+    await feeAccountSubmitAndPoll(signedTx(XLM / 10n), kp, fee, server({ balances: [3n * XLM] }));
+    expect(h.submitted).toEqual([{ fn: "transfer", sequence: "501", signer: F }]);
+  });
+
+  it("refills F first when it is below low, then submits at F's next sequence", async () => {
+    // The refill moved F's sequence on: the signed call is moved past it.
+    await feeAccountSubmitAndPoll(
+      signedTx(XLM / 10n),
+      kp,
+      fee,
+      server({ balances: [XLM + XLM / 2n, 5n * XLM], sequence: "501" }),
+    );
+    expect(h.submitted.map((s) => s.fn)).toEqual(["refill", "transfer"]);
+    expect(h.submitted[1]).toEqual({ fn: "transfer", sequence: "502", signer: F });
+  });
+
+  it.each([
+    ["paused", { paused: true }, 1000],
+    ["expired", {}, 5001],
+    ["cap-spent", { spent: 50n * XLM }, 1000],
+  ] as const)("refuses to refill when the entry is %s", async (reason, entry, ledger) => {
+    h.ledger = ledger;
+    const err = await feeAccountSubmitAndPoll(
+      signedTx(XLM / 10n),
+      kp,
+      fee,
+      server({ balances: [XLM], ...entry }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FeeBudgetEnded);
+    expect((err as FeeBudgetEnded).reason).toBe(reason);
+    expect(h.submitted).toEqual([]);
+  });
+
+  it("refuses a fee F cannot pay above its reserve", async () => {
+    const err = await feeAccountSubmitAndPoll(
+      signedTx(3n * XLM),
+      kp,
+      fee,
+      server({ balances: [3n * XLM] }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FeeTooHigh);
+    expect((err as FeeTooHigh).spendable).toBe(2n * XLM);
+    expect(h.submitted).toEqual([]);
+  });
+});
+
+describe("withSequence", () => {
+  it("moves a transaction to a new sequence and keeps the rest", () => {
+    const tx = signedTx(XLM, "41");
+    const moved = withSequence(tx, 77n);
+    expect(moved.sequence).toBe("77");
+    expect(moved.fee).toBe(tx.fee);
+    expect(moved.source).toBe(tx.source);
+    expect(moved.operations[0]).toEqual(tx.operations[0]);
+    expect(moved.signatures).toEqual([]);
+  });
+});

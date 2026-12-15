@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
 vi.mock("../network.js", () => ({
   RPC_URL: "https://rpc.invalid",
   NETWORK_PASSPHRASE: Networks.TESTNET,
+  NETWORK_NAME: "testnet",
   get RELAYER_SIM_SOURCE() {
     return h.simSource;
   },
