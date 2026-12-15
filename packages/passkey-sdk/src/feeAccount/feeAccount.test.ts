@@ -22,6 +22,7 @@ import {
   forgetFeeAccountRecord,
   invalidConfigReason,
   isLive,
+  feeBudgetError,
   isUsedUp,
   loadFeeAccountRecord,
   localFeeKeypair,
@@ -324,5 +325,23 @@ describe('fee account record', () => {
     forgetFeeAccountRecord(BUDGETS, C, pk, s);
     expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toBeNull();
     expect(localFeeKeypair(C, pk, s).publicKey()).toBe(a.publicKey());
+  });
+});
+
+describe('feeBudgetError', () => {
+  it("names each of the contract's error codes", () => {
+    expect(feeBudgetError(new Error('HostError: Error(Contract, #1)'))).toBe('InvalidConfig');
+    expect(feeBudgetError('simulation failed: Error(Contract, #2)')).toBe('Closed');
+    expect(feeBudgetError(new Error('Error(Contract, #3)'))).toBe('NoRefill');
+    expect(feeBudgetError(new Error('Error(Contract, #4)'))).toBe('InvalidBalance');
+    expect(feeBudgetError(new Error('Error(Contract, #5)'))).toBe('NotFound');
+    expect(feeBudgetError(new Error('Error(Contract, #6)'))).toBe('InvalidAmount');
+  });
+
+  it('returns null for an unknown code or an error that is not a contract error', () => {
+    expect(feeBudgetError(new Error('Error(Contract, #7)'))).toBeNull();
+    expect(feeBudgetError(new Error('Error(WasmVm, MissingValue)'))).toBeNull();
+    expect(feeBudgetError(new Error('timeout'))).toBeNull();
+    expect(feeBudgetError(undefined)).toBeNull();
   });
 });
