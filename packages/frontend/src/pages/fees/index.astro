@@ -70,6 +70,7 @@ import Icon from '../../components/Icon.astro';
   import { rpcFeeChain } from '../../lib/feeAccount/chain.js';
   import {
     enrollFeeAccount,
+    enrollPrf,
     ledgerDate,
     pauseFeeBudget,
     readFeeAccountView,
@@ -185,7 +186,10 @@ import Icon from '../../components/Icon.astro';
       run('Your fee account is on', () =>
         enrollFeeAccount(acct, passkey, {
           chain,
-          readPrf: () => passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt),
+          readPrf: () =>
+            enrollPrf(feeAccount.loadFeeAccountRecord(acct, passkey), () =>
+              passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt),
+            ),
           onStep: (s) => progress(STEP_TEXT[s]),
         }),
       );

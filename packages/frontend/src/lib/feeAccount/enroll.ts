@@ -23,6 +23,7 @@
 import type { Keypair } from '@stellar/stellar-sdk';
 import { feeAccount } from '@nidohq/passkey-sdk';
 import { NATIVE_SAC_ID } from '../network';
+import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
 import { FeeKeyUnavailable } from './account';
 import type { FeeChain, Payer } from './chain';
 import {
@@ -171,6 +172,21 @@ export async function createFeeAccount(
     if ((await chain.balance(fee)) === null) throw new Error('The fee account was not created.');
   }
   return { kp, source };
+}
+
+/** The PRF output the Fees page turns the fee account on with: none
+ *  (`null`), with no read, where `record` already names an F kept in this
+ *  browser or the browser must not be asked (`prfBlockedHere`; `userAgent`
+ *  and `store` default to this browser's). Otherwise `read` reads it. */
+export async function enrollPrf(
+  record: feeAccount.FeeAccountRecord | null,
+  read: () => Promise<Uint8Array | null>,
+  userAgent: string = currentUserAgent(),
+  store?: Pick<Storage, 'getItem'> | null,
+): Promise<Uint8Array | null> {
+  if (record?.source === 'local') return null;
+  if (prfBlockedHere(userAgent, store)) return null;
+  return read();
 }
 
 /**

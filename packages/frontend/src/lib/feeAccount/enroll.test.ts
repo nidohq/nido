@@ -7,6 +7,7 @@ import {
   budgetCallPayer,
   budgetState,
   enrollFeeAccount,
+  enrollPrf,
   ledgerDate,
   pauseFeeBudget,
   readFeeAccountView,
@@ -15,6 +16,7 @@ import {
 } from "./enroll";
 import { FEE_BUDGET_CONTRACT, FEE_BUDGET_TESTNET } from "./config";
 import { NATIVE_SAC_ID } from "../network";
+import { setBrowserTry } from "../pqKey/prf";
 import { feeActions, formatXlm } from "./text";
 
 const XLM = 10_000_000n;
@@ -245,6 +247,51 @@ describe("enrollFeeAccount", () => {
       enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store }),
     ).rejects.toThrow(/allowance did not reach the chain/);
     expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)?.index).toBeNull();
+  });
+});
+
+describe("enrollPrf", () => {
+  const FIREFOX_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0";
+  const CHROME_MAC =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  const read = async () => PRF;
+  const failRead = async (): Promise<Uint8Array | null> => {
+    throw new Error("no PRF prompt expected");
+  };
+  const record = (source: feeAccount.FeeKeySource) => feeAccount.feeAccountRecord(F, source, null);
+
+  it("gives none, with no prompt, in Firefox on a Mac, which would ask security keys alone", async () => {
+    expect(await enrollPrf(null, failRead, FIREFOX_MAC, memStore())).toBeNull();
+    expect(await enrollPrf(record("prf-v1"), failRead, FIREFOX_MAC, memStore())).toBeNull();
+  });
+
+  it("gives none, with no prompt, for an F already kept in this browser, so finishing keeps that F", async () => {
+    expect(await enrollPrf(record("local"), failRead, CHROME_MAC, memStore())).toBeNull();
+  });
+
+  it("reads where the browser can be asked and no F is kept in this browser", async () => {
+    expect(await enrollPrf(null, read, CHROME_MAC, memStore())).toBe(PRF);
+    expect(await enrollPrf(record("prf-v1"), read, CHROME_MAC, memStore())).toBe(PRF);
+  });
+
+  it("reads in Firefox on a Mac once the person chose to try here", async () => {
+    const store = memStore();
+    setBrowserTry("on", store);
+    expect(await enrollPrf(null, read, FIREFOX_MAC, store)).toBe(PRF);
+  });
+
+  it("finishes turning on with the browser-kept F a setup recorded, not a PRF-derived one", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    const local = (await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => null, store })).feeAccount;
+    const again = await enrollFeeAccount(ACCOUNT, PASSKEY, {
+      chain: t.chain,
+      readPrf: () => enrollPrf(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store), read, CHROME_MAC, memStore()),
+      store,
+    });
+    expect(again.feeAccount).toBe(local);
+    expect(again.feeAccount).not.toBe(F);
+    expect(again.source).toBe("local");
   });
 });
 
