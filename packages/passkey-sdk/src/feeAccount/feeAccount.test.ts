@@ -22,6 +22,7 @@ import {
   forgetFeeAccountRecord,
   invalidConfigReason,
   isLive,
+  feeBudgetError,
   isUsedUp,
   loadFeeAccountRecord,
   localFeeKeypair,
@@ -276,9 +277,8 @@ describe('budget calls', () => {
     expect(decodeCount(nativeToScVal(2, { type: 'u32' }))).toBe(2);
     expect(() => decodeStatus(xdr.ScVal.scvBool(true))).toThrow(/struct/);
     const negative = xdr.ScVal.scvMap([
-      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('checks'), val: nativeToScVal(4n, { type: 'u64' }) }),
-      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('config'), val: configToScVal(config()) }),
       new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('closed'), val: xdr.ScVal.scvBool(false) }),
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('config'), val: configToScVal(config()) }),
       new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('spent'), val: nativeToScVal(-1n, { type: 'i128' }) }),
     ]);
     expect(() => decodeStatus(negative)).toThrow(/spent/);
@@ -288,7 +288,7 @@ describe('budget calls', () => {
 describe('fee account record', () => {
   const pk = 'AB'.repeat(32);
 
-  it('round-trips per fee-budget contract, account and passkey', () => {
+  it('round-trips per account and passkey', () => {
     const s = memStore();
     const r = feeAccountRecord(F, 'prf-v1', 0);
     saveFeeAccountRecord(BUDGETS, C, pk, r, s);
@@ -297,7 +297,7 @@ describe('fee account record', () => {
     expect(loadFeeAccountRecord(BUDGETS, C, 'CD'.repeat(32), s)).toBeNull();
   });
 
-  it('reads as none under another fee-budget contract', () => {
+  it('keeps a record to the fee-budget contract it was saved for', () => {
     const s = memStore();
     const other = StrKey.encodeContract(Buffer.alloc(32, 8));
     saveFeeAccountRecord(BUDGETS, C, pk, feeAccountRecord(F, 'prf-v1', 0), s);
@@ -325,5 +325,23 @@ describe('fee account record', () => {
     forgetFeeAccountRecord(BUDGETS, C, pk, s);
     expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toBeNull();
     expect(localFeeKeypair(C, pk, s).publicKey()).toBe(a.publicKey());
+  });
+});
+
+describe('feeBudgetError', () => {
+  it("names each of the contract's error codes", () => {
+    expect(feeBudgetError(new Error('HostError: Error(Contract, #1)'))).toBe('InvalidConfig');
+    expect(feeBudgetError('simulation failed: Error(Contract, #2)')).toBe('Closed');
+    expect(feeBudgetError(new Error('Error(Contract, #3)'))).toBe('NoRefill');
+    expect(feeBudgetError(new Error('Error(Contract, #4)'))).toBe('InvalidBalance');
+    expect(feeBudgetError(new Error('Error(Contract, #5)'))).toBe('NotFound');
+    expect(feeBudgetError(new Error('Error(Contract, #6)'))).toBe('InvalidAmount');
+  });
+
+  it('returns null for an unknown code or an error that is not a contract error', () => {
+    expect(feeBudgetError(new Error('Error(Contract, #7)'))).toBeNull();
+    expect(feeBudgetError(new Error('Error(WasmVm, MissingValue)'))).toBeNull();
+    expect(feeBudgetError(new Error('timeout'))).toBeNull();
+    expect(feeBudgetError(undefined)).toBeNull();
   });
 });

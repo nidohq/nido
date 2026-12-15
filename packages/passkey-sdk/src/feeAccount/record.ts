@@ -1,9 +1,8 @@
 /**
  * What this browser keeps about an account's fee account, per fee-budget
  * contract, account and passkey: F's address, the budget entry it refills
- * from on that contract, and how its key comes back. A device without a
- * record rebuilds it at sign-in by deriving F and reading the account's
- * entries (`count`, `status`).
+ * from, and how its key comes back. A device without a record rebuilds it at
+ * sign-in by deriving F and reading the account's entries (`count`, `status`).
  *
  * A passkey with PRF needs no secret here: F is derived again at every
  * signature. A passkey without PRF gets a random F whose secret this browser

@@ -17,8 +17,9 @@ export interface EnrolledFeeAccount {
 }
 
 /** The account's enrolled fee account on this browser, or `null`: no
- *  passkey here, no record for it on this build's fee-budget contract, or
- *  enrollment not finished. */
+ *  passkey here, no record for it under this build's fee-budget contract
+ *  (a record from another instance does not count), or enrollment not
+ *  finished. */
 export function enrolledFeeAccount(
   account: string,
   store?: Pick<Storage, 'getItem'>,

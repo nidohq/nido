@@ -44,6 +44,7 @@ export function feeActions(view: FeeAccountView): FeeAction[] {
   if (!view.record) return ['turn-on'];
   // Known F, but its entry or allowance never confirmed here.
   if (view.record.index === null || !view.entry) return ['finish'];
-  // Closed or ended: renew, or close it and go back to the build's path.
+  // Ended (closed, expired or used up): renew, or stop paying from it and
+  // go back to the build's path.
   return view.entry.state === 'live' ? ['close'] : ['renew', 'close'];
 }
