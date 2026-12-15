@@ -7,8 +7,9 @@
  * chain.
  *
  * Turning it on: F's key comes from the passkey's PRF output, or from this
- * browser where the passkey has none; Friendbot creates F; the account
- * opens its entry and approves the allowance. A live entry already open for
+ * browser where there is none to use (`enrollPrf`); Friendbot creates F;
+ * the account opens its entry and approves the allowance. A live entry
+ * already open for
  * the same F (the passkey's other device, or an attempt that stopped after
  * its open landed) is adopted instead of opening another, on a renewal too.
  * The allowance is approved unless the one on chain already covers every
