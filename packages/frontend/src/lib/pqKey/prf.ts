@@ -79,7 +79,13 @@ export function prfCreateGoesToSecurityKeys(userAgent: string): boolean {
  */
 export type BrowserTry = 'on' | 'failed' | null;
 
-const BROWSER_TRY_KEY = 'nido:pq-browser-try';
+/** Per browser, so outside the `nido:` prefix: the SDK moves every
+ *  un-namespaced `nido:*` key to `nido:testnet:*` on a page's first
+ *  `nidoKey()` (`moveLegacyNidoKeys`), which once took this choice away
+ *  between "Try anyway" and the account's first signature. */
+const BROWSER_TRY_KEY = 'nido-device:pq-browser-try';
+/** Where the choice was kept before, and where that move put it. */
+const EARLIER_BROWSER_TRY_KEYS = ['nido:pq-browser-try', 'nido:testnet:pq-browser-try'];
 
 function deviceStore(): Pick<Storage, 'getItem' | 'setItem'> | null {
   try {
@@ -91,8 +97,11 @@ function deviceStore(): Pick<Storage, 'getItem' | 'setItem'> | null {
 
 export function browserTry(store: Pick<Storage, 'getItem'> | null = deviceStore()): BrowserTry {
   try {
-    const v = store?.getItem(BROWSER_TRY_KEY);
-    return v === 'on' || v === 'failed' ? v : null;
+    for (const key of [BROWSER_TRY_KEY, ...EARLIER_BROWSER_TRY_KEYS]) {
+      const v = store?.getItem(key);
+      if (v === 'on' || v === 'failed') return v;
+    }
+    return null;
   } catch {
     return null;
   }

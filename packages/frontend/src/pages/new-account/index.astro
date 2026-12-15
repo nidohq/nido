@@ -338,6 +338,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   import { publishedMlDsaVerifier, rpcFetchHash } from "../../lib/pqKey/registry";
   import {
     enrolMainKey,
+    firstReadFrom,
     planMainKey,
     PQ_BROWSER_NOTICE,
     pqBrowserNoticeUpFront,
@@ -350,7 +351,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   import { verifyHybridSetup } from "../../lib/newAccount/verifyNewAccount";
   import { FEE_BUDGET_CONTRACT, feeAccountEnabled } from "../../lib/feeAccount/config";
   import { rpcFeeChain } from "../../lib/feeAccount/chain";
-  import { feeAccountPrf, finishNewFeeAccount } from "../../lib/feeAccount/create";
+  import { confirmFeeKey, derivedFromCreate, feeAccountPrf, finishNewFeeAccount } from "../../lib/feeAccount/create";
   import { createFeeAccount } from "../../lib/feeAccount/enroll";
   import { perchDeployment } from "../../lib/recovery/deployment";
 
@@ -424,6 +425,9 @@ import { NETWORK_LABEL } from "../../lib/network";
       : Promise.resolve(null);
   // What create() said about PRF (`prf.enabled`; undefined when it said nothing).
   let prfEnabledAtCreate: boolean | undefined;
+  // The PRF output create() returned (normalised), if any: the first read
+  // (firstReadFrom). Not kept across a reload, which reads with a get().
+  let createPrf: Uint8Array | null = null;
   // The plan for this passkey: decided once before deploy, kept across retries.
   let mainKeyPlan: MainKeyPlan | null = null;
   // "Continue without it" on the first screen's browser notice: this setup
@@ -439,11 +443,14 @@ import { NETWORK_LABEL } from "../../lib/network";
   // Where the build pays fees from the user's account (testnet with
   // PUBLIC_FEE_ACCOUNT), the fee account F pays for every transaction setup
   // sends, never the relayer. F's PRF output is settled before deploy:
-  // undefined until then, null for a passkey without PRF (F is then a key
-  // kept in this browser).
+  // undefined until then, null for a passkey without PRF or once setup goes
+  // on without its post-quantum key (F is then a key kept in this browser).
   const withFeeAccount = feeAccountEnabled();
   let feePrf: Uint8Array | null | undefined;
   let feeKey: Keypair | null = null;
+  // The account's first document read F's PRF output again (confirmFeeKey):
+  // this browser no longer keeps F's key.
+  let feeKeyConfirmed = false;
 
   // --- Finalizing (funding) ---
   //
@@ -927,9 +934,11 @@ import { NETWORK_LABEL } from "../../lib/network";
 
   // Every new passkey is asked for its PRF output with `eval`: Windows hides
   // PRF support otherwise, and 1Password gives PRF only to passkeys created
-  // with it. What create() returns is never used as a key (rule 2,
-  // lib/newAccount/hybridSetup.ts). `phone` steers the browser to a phone
-  // over QR.
+  // with it. What create() returns is the first read where it gives one,
+  // with a get() only where it gives none (rule 2,
+  // lib/newAccount/hybridSetup.ts); the account's first document lands only
+  // when a get() gives the same output (rule 3). `phone` steers the browser
+  // to a phone over QR.
   function buildPasskeyCreateOptions(opts: { phone?: boolean } = {}): CredentialCreationOptions {
     const userId = new Uint8Array(16);
     crypto.getRandomValues(userId);
@@ -953,10 +962,13 @@ import { NETWORK_LABEL } from "../../lib/network";
     const reg = parseRegistration(credential as any);
     passkeyPublicKey = reg.publicKey;
     credentialIdBytes = reg.credentialId;
-    prfEnabledAtCreate = prfResult(credential.getClientExtensionResults?.()).enabled;
+    const created = prfResult(credential.getClientExtensionResults?.());
+    prfEnabledAtCreate = created.enabled;
+    createPrf = created.first;
     mainKeyPlan = null;
     feePrf = undefined;
     feeKey = null;
+    feeKeyConfirmed = false;
 
     sdkSaveCredential(contractId!, credentialIdBytes, passkeyPublicKey);
   }
@@ -1017,11 +1029,12 @@ import { NETWORK_LABEL } from "../../lib/network";
       mainKeyPlan = await planMainKey({
         verifier: await pqVerifier,
         prfEnabledAtCreate,
-        firstRead: () =>
+        firstRead: firstReadFrom(createPrf, () =>
           withPasskeySheet(() => passkeyPrfSecret(contractId!, DERIVATION_V1.prfSalt), {
             title: "Add post-quantum protection",
             sub: "Confirm with your passkey to make your Nido's post-quantum key.",
           }),
+        ),
       });
     } catch {
       // A "Try anyway" in Firefox on a Mac whose prompt failed or closed: this
@@ -1056,13 +1069,14 @@ import { NETWORK_LABEL } from "../../lib/network";
   // --- Fee account: its key, before deploy ---
 
   // Settle F's PRF output from a tap, before deploy (feeAccountPrf): the
-  // post-quantum plan's read where it made one, otherwise one more prompt.
+  // post-quantum plan's read where it made one, otherwise create()'s output
+  // or, where it gave none, one more prompt.
   // A closed prompt is tried again from the same button.
   async function settleFeePrf(): Promise<boolean> {
     if (!withFeeAccount || feePrf !== undefined) return true;
     $enrollContinueBtn.disabled = $enrollNowBtn.disabled = $pqPrimary.disabled = true;
     try {
-      feePrf = await feeAccountPrf(mainKeyPlan, prfEnabledAtCreate, readFeePrf);
+      feePrf = await feeAccountPrf(mainKeyPlan, prfEnabledAtCreate, firstReadFrom(createPrf, readFeePrf));
       return true;
     } catch {
       showError("The passkey prompt closed before your fee account was made. Try again.");
@@ -1085,7 +1099,10 @@ import { NETWORK_LABEL } from "../../lib/network";
   async function resumeFeePrf(): Promise<Uint8Array | null> {
     if (feePrf !== undefined) return feePrf;
     const record = sdkFeeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, contractId!, feePasskey());
-    feePrf = record?.source === "local" ? null : await feeAccountPrf(mainKeyPlan, prfEnabledAtCreate, readFeePrf);
+    feePrf =
+      record?.source === "local"
+        ? null
+        : await feeAccountPrf(mainKeyPlan, prfEnabledAtCreate, firstReadFrom(createPrf, readFeePrf));
     return feePrf;
   }
 
@@ -1097,9 +1114,14 @@ import { NETWORK_LABEL } from "../../lib/network";
   }
 
   // F, recorded and created by Friendbot before the first transaction it
-  // pays for.
+  // pays for. An F derived from create()'s output has its key kept here
+  // too until a get() gives that output again (lib/feeAccount/create.ts).
   async function setupFeeKey(): Promise<Keypair> {
-    feeKey ??= (await createFeeAccount(contractId!, feePasskey(), { chain: rpcFeeChain(), prf: await resumeFeePrf() })).kp;
+    if (!feeKey) {
+      const prf = await resumeFeePrf();
+      const keep = !feeKeyConfirmed && derivedFromCreate(prf, createPrf);
+      feeKey = (await createFeeAccount(contractId!, feePasskey(), { chain: rpcFeeChain(), prf, keep })).kp;
+    }
     return feeKey;
   }
 
@@ -1482,7 +1504,7 @@ import { NETWORK_LABEL } from "../../lib/network";
         mainKeyPlan = await planMainKey({
           verifier: await pqVerifier,
           prfEnabledAtCreate,
-          firstRead: () => passkeyPrfSecret(contractId!, DERIVATION_V1.prfSalt),
+          firstRead: firstReadFrom(createPrf, () => passkeyPrfSecret(contractId!, DERIVATION_V1.prfSalt)),
         });
       } catch {
         if (!(await pqTryAgain("The passkey prompt closed before your Nido's post-quantum key was made."))) {
@@ -1524,6 +1546,12 @@ import { NETWORK_LABEL } from "../../lib/network";
             }),
         });
         pqSettled = true;
+        // The get() gave the output F was derived from: F's key comes back
+        // from the passkey, so this browser stops keeping it.
+        if (withFeeAccount) {
+          confirmFeeKey(contractId!, feePasskey(), plan.firstPrf);
+          feeKeyConfirmed = true;
+        }
         renderPqCheck("done");
         return;
       } catch (err: any) {
@@ -1545,6 +1573,8 @@ import { NETWORK_LABEL } from "../../lib/network";
         );
         if (!again) {
           mainKeyPlan = { kind: "passkey-only", reason: "no-prf" };
+          feePrf = null;
+          feeKey = null;
           pqSettled = true;
           $checkPq.classList.add("hidden");
           return;

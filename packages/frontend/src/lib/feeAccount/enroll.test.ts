@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { Address, Keypair, StrKey, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { feeAccount } from "@nidohq/passkey-sdk";
+import { feeAccount, nidoKey } from "@nidohq/passkey-sdk";
+import { FeeKeyUnavailable } from "./account";
 import { allowanceLedgerKey, decodeAllowance, type FeeChain, type Payer } from "./chain";
 import {
   budgetCallPayer,
   budgetState,
   enrollFeeAccount,
   feeAccountMoveCount,
+  enrollPrf,
   ledgerDate,
   markFeeAccountMove,
   moveFeeAccount,
@@ -19,13 +21,12 @@ import {
 import { FEE_BUDGET_CONTRACT, FEE_BUDGET_TESTNET } from "./config";
 import { feeAccountToMove } from "./recovery";
 import { NATIVE_SAC_ID } from "../network";
+import { setBrowserTry } from "../pqKey/prf";
 import { feeActions, formatXlm } from "./text";
 
 const XLM = 10_000_000n;
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 7));
 const PASSKEY = "ab".repeat(32);
-/** The testnet instance pinned before the repin. */
-const PREVIOUS_BUDGETS = "CCBSCQRH2AHYNHJIDAUIJRKTR22IPOSKMGF2IS6T34T42AFKW46CR3UV";
 const PRF = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 const F = feeAccount.deriveFeeKeypair(PRF).publicKey();
 
@@ -60,6 +61,9 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     approved: null as null | { amount: bigint; expiration: number },
     /** What a call costs a key that pays for it. */
     callCost: 0n,
+    /** What a call paid by the account's fee account fails with before
+     *  anything is sent, as the signer does when F's key is not available. */
+    feeAccountFails: null as null | Error,
   };
   const payerName = (p: Payer) => (p instanceof Keypair ? p.publicKey() : p);
   const chain: FeeChain = {
@@ -74,6 +78,7 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     execute: async (account, call, payer): Promise<xdr.ScVal | undefined> => {
       expect(account).toBe(ACCOUNT);
       state.calls.push({ fn: call.fn, payer: payerName(payer) });
+      if (payer === "fee-account" && state.feeAccountFails) throw state.feeAccountFails;
       if (payer instanceof Keypair) {
         state.balances.set(payer.publicKey(), state.balances.get(payer.publicKey())! - state.callCost);
       }
@@ -250,6 +255,51 @@ describe("enrollFeeAccount", () => {
   });
 });
 
+describe("enrollPrf", () => {
+  const FIREFOX_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0";
+  const CHROME_MAC =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  const read = async () => PRF;
+  const failRead = async (): Promise<Uint8Array | null> => {
+    throw new Error("no PRF prompt expected");
+  };
+  const record = (source: feeAccount.FeeKeySource) => feeAccount.feeAccountRecord(F, source, null);
+
+  it("gives none, with no prompt, in Firefox on a Mac, which would ask security keys alone", async () => {
+    expect(await enrollPrf(null, failRead, FIREFOX_MAC, memStore())).toBeNull();
+    expect(await enrollPrf(record("prf-v1"), failRead, FIREFOX_MAC, memStore())).toBeNull();
+  });
+
+  it("gives none, with no prompt, for an F already kept in this browser, so finishing keeps that F", async () => {
+    expect(await enrollPrf(record("local"), failRead, CHROME_MAC, memStore())).toBeNull();
+  });
+
+  it("reads where the browser can be asked and no F is kept in this browser", async () => {
+    expect(await enrollPrf(null, read, CHROME_MAC, memStore())).toBe(PRF);
+    expect(await enrollPrf(record("prf-v1"), read, CHROME_MAC, memStore())).toBe(PRF);
+  });
+
+  it("reads in Firefox on a Mac once the person chose to try here", async () => {
+    const store = memStore();
+    setBrowserTry("on", store);
+    expect(await enrollPrf(null, read, FIREFOX_MAC, store)).toBe(PRF);
+  });
+
+  it("finishes turning on with the browser-kept F a setup recorded, not a PRF-derived one", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    const local = (await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => null, store })).feeAccount;
+    const again = await enrollFeeAccount(ACCOUNT, PASSKEY, {
+      chain: t.chain,
+      readPrf: () => enrollPrf(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store), read, CHROME_MAC, memStore()),
+      store,
+    });
+    expect(again.feeAccount).toBe(local);
+    expect(again.feeAccount).not.toBe(F);
+    expect(again.source).toBe("local");
+  });
+});
+
 describe("renewFeeBudget and closeFeeBudget", () => {
   function enrolled(entry: feeAccount.BudgetStatus, balance: bigint) {
     const t = fakeChain({ balances: { [F]: balance }, entries: [entry] });
@@ -355,12 +405,36 @@ describe("renewFeeBudget and closeFeeBudget", () => {
     expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toBeNull();
   });
 
-  it("forgets the record of an entry that already reads closed without sending anything", async () => {
+  it("sends nothing for an entry that already reads closed, and forgets the record", async () => {
     const { t, store } = enrolled(entryFor(F, { closed: true }), 4n * XLM);
+    t.feeAccountFails = new FeeKeyUnavailable("This passkey gave no key for the fee account, so nothing was sent.");
+    const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
+    expect(view.entry?.state).toBe("closed");
+    expect(feeActions(view)).toEqual(["renew", "close"]);
     await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
     expect(t.calls).toEqual([]);
     expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toBeNull();
-    expect(feeActions(await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store))).toEqual(["turn-on"]);
+  });
+
+  it("pays for the close from this browser's submitter when F's key cannot be produced here", async () => {
+    const { t, store } = enrolled(entryFor(F), 4n * XLM);
+    t.feeAccountFails = new FeeKeyUnavailable("This passkey gave no key for the fee account, so nothing was sent.");
+    await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(t.calls).toEqual([
+      { fn: "close", payer: "fee-account" },
+      { fn: "close", payer: "classic" },
+    ]);
+    expect(t.entries[0]!.closed).toBe(true);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toBeNull();
+  });
+
+  it("does not close a second time, and stays enrolled, when the close fails for another reason", async () => {
+    const { t, store } = enrolled(entryFor(F), 4n * XLM);
+    t.feeAccountFails = new Error("The passkey prompt was closed.");
+    await expect(closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/prompt was closed/);
+    expect(t.calls).toEqual([{ fn: "close", payer: "fee-account" }]);
+    expect(t.entries[0]!.closed).toBe(false);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).not.toBeNull();
   });
 
   it("refuses to renew or close where the account is not enrolled here", async () => {
@@ -400,13 +474,17 @@ describe("the Fees page's view", () => {
     expect(feeActions(view)).toEqual(["close"]);
   });
 
-  it("offers Turn on when the only record is for the previous fee-budget instance", async () => {
-    const t = fakeChain();
+  it("offers turning on, as not enrolled, where the record is the one kept for the previous fee-budget instance", async () => {
+    const t = fakeChain({ balances: { [F]: 3n * XLM } });
     const store = memStore();
-    feeAccount.saveFeeAccountRecord(PREVIOUS_BUDGETS, ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
+    store.setItem(
+      nidoKey(`fee-account:${ACCOUNT}:${PASSKEY}`),
+      JSON.stringify({ v: 1, feeAccount: F, source: "prf-v1", index: 0 }),
+    );
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
     expect(view).toMatchObject({ record: null, entry: null });
     expect(feeActions(view)).toEqual(["turn-on"]);
+    await expect(closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/not turned on/);
 
     const record = await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
     expect(record).toMatchObject({ feeAccount: F, index: 0 });

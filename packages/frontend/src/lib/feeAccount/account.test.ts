@@ -1,16 +1,17 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { feeAccount, saveCredential, setStorageNetwork } from "@nidohq/passkey-sdk";
+import { feeAccount, nidoKey, saveCredential, setStorageNetwork } from "@nidohq/passkey-sdk";
 
+const h = vi.hoisted(() => ({ relayer: false }));
 vi.mock("./config", async (importOriginal) => ({
   ...((await importOriginal()) as object),
   feeAccountEnabled: () => true,
 }));
 vi.mock("../relayerClient", async (importOriginal) => ({
   ...((await importOriginal()) as object),
-  relayerEnabled: () => false,
+  relayerEnabled: () => h.relayer,
 }));
 
-import { enrolledFeeAccount, feeKeypairFor, feePrfSalt, type EnrolledFeeAccount } from "./account";
+import { FeeKeyUnavailable, enrolledFeeAccount, feeKeypairFor, feePrfSalt, type EnrolledFeeAccount } from "./account";
 import { FEE_BUDGET_CONTRACT } from "./config";
 import { submitPathFor } from "../submitPath";
 
@@ -29,24 +30,6 @@ function enrolled(source: feeAccount.FeeKeySource, feeAddress = F): EnrolledFeeA
 }
 
 beforeAll(() => setStorageNetwork("testnet"));
-afterEach(() => localStorage.clear());
-
-describe("enrolledFeeAccount", () => {
-  /** The testnet instance pinned before the repin. */
-  const PREVIOUS_BUDGETS = "CCBSCQRH2AHYNHJIDAUIJRKTR22IPOSKMGF2IS6T34T42AFKW46CR3UV";
-  const record = feeAccount.feeAccountRecord(F, "prf-v1", 0);
-
-  it("leaves an account enrolled on the previous fee-budget instance not enrolled, on the build's path", () => {
-    saveCredential(ACCOUNT, new Uint8Array([1, 2, 3]), Uint8Array.from(Buffer.from(PASSKEY, "hex")));
-    feeAccount.saveFeeAccountRecord(PREVIOUS_BUDGETS, ACCOUNT, PASSKEY, record);
-    expect(enrolledFeeAccount(ACCOUNT)).toBeNull();
-    expect(submitPathFor(ACCOUNT)).toBe("classic");
-
-    feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, record);
-    expect(enrolledFeeAccount(ACCOUNT)).toEqual({ account: ACCOUNT, passkey: PASSKEY, record });
-    expect(submitPathFor(ACCOUNT)).toBe("fee-account");
-  });
-});
 
 describe("feeKeypairFor", () => {
   it("derives F from the ceremony's PRF output", () => {
@@ -71,5 +54,44 @@ describe("feeKeypairFor", () => {
     expect(feePrfSalt(fee)).toBeUndefined();
     expect(feeKeypairFor(fee, null, store).publicKey()).toBe(kept.publicKey());
     expect(() => feeKeypairFor(enrolled("local", F), null, store)).toThrow(/different fee account/);
+  });
+
+  it("says the fee account can be closed on the Fees page whenever F's key cannot be produced", () => {
+    const other = prf.slice();
+    other[0] ^= 1;
+    const failures = [
+      () => feeKeypairFor(enrolled("prf-v1"), null),
+      () => feeKeypairFor(enrolled("prf-v1"), other),
+      () => feeKeypairFor(enrolled("local", F), null, memStore()),
+    ];
+    for (const fail of failures) {
+      expect(fail).toThrow(FeeKeyUnavailable);
+      expect(fail).toThrow(/nothing was sent\..* close it on the Fees page/);
+    }
+  });
+});
+
+describe("enrolledFeeAccount", () => {
+  const record = feeAccount.feeAccountRecord(F, "prf-v1", 0);
+
+  afterEach(() => {
+    localStorage.clear();
+    h.relayer = false;
+  });
+
+  it("is the record kept for this build's fee-budget contract, and puts the account on the fee-account path", () => {
+    saveCredential(ACCOUNT, new Uint8Array([1, 2, 3]), Uint8Array.from(Buffer.from(PASSKEY, "hex")));
+    feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, record);
+    expect(enrolledFeeAccount(ACCOUNT)).toEqual({ account: ACCOUNT, passkey: PASSKEY, record });
+    expect(submitPathFor(ACCOUNT)).toBe("fee-account");
+  });
+
+  it("is none for a record kept for the previous fee-budget instance, so the account submits on the build's path", () => {
+    saveCredential(ACCOUNT, new Uint8Array([1, 2, 3]), Uint8Array.from(Buffer.from(PASSKEY, "hex")));
+    localStorage.setItem(nidoKey(`fee-account:${ACCOUNT}:${PASSKEY}`), JSON.stringify(record));
+    expect(enrolledFeeAccount(ACCOUNT)).toBeNull();
+    expect(submitPathFor(ACCOUNT)).toBe("classic");
+    h.relayer = true;
+    expect(submitPathFor(ACCOUNT)).toBe("relayer");
   });
 });

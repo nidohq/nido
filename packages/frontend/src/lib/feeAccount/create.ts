@@ -5,9 +5,14 @@
  *
  * 1. Before deploy, `feeAccountPrf` settles the PRF output F is derived
  *    from: the one the post-quantum plan already read, otherwise one more
- *    read; `null` (a key kept in this browser) where the passkey has none.
+ *    read (`create()`'s output where it gave one, `firstReadFrom`); `null`
+ *    (a key kept in this browser) where the passkey has none.
  * 2. `createFeeAccount` (enroll.ts) records F, not yet enrolled, and has
- *    Friendbot create it.
+ *    Friendbot create it. An F derived from `create()`'s output
+ *    (`derivedFromCreate`) has its key kept in this browser too, until the
+ *    account's first document confirms that output with a `get()`
+ *    (`confirmFeeKey`); a different read there leaves it kept, and setup
+ *    goes on with the same F, its key from this browser.
  * 3. F submits the factory's `create_account` (`NewAccountChain.invokeAs`)
  *    and, for a hybrid account, the account's first document.
  * 4. `finishNewFeeAccount`: F sends the account its starting balance,
@@ -20,11 +25,11 @@
  * earlier attempt opened.
  */
 
-import type { feeAccount } from '@nidohq/passkey-sdk';
+import { feeAccount } from '@nidohq/passkey-sdk';
 import type { MainKeyPlan } from '../newAccount/hybridSetup';
 import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
 import { transferOperation, type NewAccountChain } from './chain';
-import { BUDGET_CALL_FEE, BUDGET_DEFAULTS, FEE_ACCOUNT_RESERVE } from './config';
+import { BUDGET_CALL_FEE, BUDGET_DEFAULTS, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT } from './config';
 import { createFeeAccount, enrollFeeAccount } from './enroll';
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -46,6 +51,29 @@ export async function feeAccountPrf(
   if (plan?.kind === 'passkey-only' && plan.reason !== 'unavailable') return null;
   if (prfBlockedHere(userAgent, store)) return null;
   return read();
+}
+
+/** Whether F's PRF output `prf` is the one the passkey's `create()`
+ *  returned (`createPrf`), not yet confirmed by a `get()`. */
+export function derivedFromCreate(prf: Uint8Array | null, createPrf: Uint8Array | null): boolean {
+  return !!prf && !!createPrf && prf.length === createPrf.length && prf.every((b, i) => b === createPrf[i]);
+}
+
+/** A `get()` gave the PRF output `prf` that F was derived from again (the
+ *  account's first document, `enrolMainKey`): F's key comes back from the
+ *  passkey, so this browser stops keeping it. Only where this browser's
+ *  record names that F as `prf-v1`: an F recorded `local` signs with the
+ *  kept key alone, and a kept key of another F is left alone. */
+export function confirmFeeKey(
+  account: string,
+  passkey: string,
+  prf: Uint8Array,
+  store?: Pick<Storage, 'getItem' | 'removeItem'>,
+): void {
+  const fee = feeAccount.deriveFeeKeypair(prf).publicKey();
+  const record = feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store);
+  if (record?.source !== 'prf-v1' || record.feeAccount !== fee) return;
+  feeAccount.forgetKeptFeeKeypair(account, passkey, fee, store);
 }
 
 /** What F keeps when it hands the account its starting balance: its

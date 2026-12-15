@@ -7,8 +7,9 @@
  * chain.
  *
  * Turning it on: F's key comes from the passkey's PRF output, or from this
- * browser where the passkey has none; Friendbot creates F; the account
- * opens its entry and approves the allowance. A live entry already open for
+ * browser where there is none to use (`enrollPrf`); Friendbot creates F;
+ * the account opens its entry and approves the allowance. A live entry
+ * already open for
  * the same F (the passkey's other device, or an attempt that stopped after
  * its open landed) is adopted instead of opening another, on a renewal too.
  * The allowance is approved unless the one on chain already covers every
@@ -24,12 +25,15 @@
  *
  * Every one of these calls is paid by F when it can afford it above its
  * reserve and refill headroom, and otherwise by this browser's
- * Friendbot-funded submitter, never the relayer.
+ * Friendbot-funded submitter, never the relayer. A close is also paid by
+ * that submitter when F's key cannot be produced here.
  */
 
 import type { Keypair } from '@stellar/stellar-sdk';
 import { feeAccount, nidoKey } from '@nidohq/passkey-sdk';
 import { NATIVE_SAC_ID } from '../network';
+import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
+import { FeeKeyUnavailable } from './account';
 import type { FeeChain, Payer } from './chain';
 import {
   BUDGET_CALL_FEE,
@@ -175,11 +179,21 @@ async function approveAllowance(account: string, fee: string, payer: () => Promi
 export async function createFeeAccount(
   account: string,
   passkey: string,
-  deps: { chain: FeeChain; prf: Uint8Array | null; store?: Store; onStep?(step: EnrollStep): void },
+  deps: {
+    chain: FeeChain;
+    prf: Uint8Array | null;
+    /** `prf` is a passkey's `create()` output that no `get()` has confirmed
+     *  yet: keep F's key in this browser too (`keepFeeKeypair`), so F stays
+     *  usable if a later read gives another. */
+    keep?: boolean;
+    store?: Store;
+    onStep?(step: EnrollStep): void;
+  },
 ): Promise<{ kp: Keypair; source: feeAccount.FeeKeySource }> {
   const { chain, prf, store } = deps;
   const source: feeAccount.FeeKeySource = prf ? 'prf-v1' : 'local';
   const kp: Keypair = prf ? feeAccount.deriveFeeKeypair(prf) : feeAccount.localFeeKeypair(account, passkey, store);
+  if (prf && deps.keep) feeAccount.keepFeeKeypair(account, passkey, kp, store);
   const fee = kp.publicKey();
   if (feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store)?.feeAccount !== fee) {
     feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, feeAccount.feeAccountRecord(fee, source, null), store);
@@ -191,6 +205,21 @@ export async function createFeeAccount(
     if ((await chain.balance(fee)) === null) throw new Error('The fee account was not created.');
   }
   return { kp, source };
+}
+
+/** The PRF output the Fees page turns the fee account on with: none
+ *  (`null`), with no read, where `record` already names an F kept in this
+ *  browser or the browser must not be asked (`prfBlockedHere`; `userAgent`
+ *  and `store` default to this browser's). Otherwise `read` reads it. */
+export async function enrollPrf(
+  record: feeAccount.FeeAccountRecord | null,
+  read: () => Promise<Uint8Array | null>,
+  userAgent: string = currentUserAgent(),
+  store?: Pick<Storage, 'getItem'> | null,
+): Promise<Uint8Array | null> {
+  if (record?.source === 'local') return null;
+  if (prfBlockedHere(userAgent, store)) return null;
+  return read();
 }
 
 /**
@@ -346,8 +375,11 @@ export async function renewFeeBudget(
   return next;
 }
 
-/** Close the account's entry, unless it already reads closed, and stop
- *  paying from F here: the account submits through the build's path again. */
+/** Close the account's entry and stop paying from F here: the account
+ *  submits through the build's path again. The passkey authorizes the
+ *  close and F only pays for it, so where F's key cannot be produced here
+ *  (`FeeKeyUnavailable`) this browser's Friendbot-funded submitter pays.
+ *  An entry that already reads closed is not closed again: nothing is sent. */
 export async function closeFeeBudget(
   account: string,
   passkey: string,
@@ -357,11 +389,13 @@ export async function closeFeeBudget(
   const record = enrolledRecord(account, passkey, store);
   const closed = async () => (await chain.entries(account))[record.index]?.closed === true;
   if (!(await closed())) {
-    await chain.execute(
-      account,
-      feeAccount.closeCall(FEE_BUDGET_CONTRACT, account, record.index),
-      budgetCallPayer(await chain.balance(record.feeAccount)),
-    );
+    const call = feeAccount.closeCall(FEE_BUDGET_CONTRACT, account, record.index);
+    try {
+      await chain.execute(account, call, budgetCallPayer(await chain.balance(record.feeAccount)));
+    } catch (err) {
+      if (!(err instanceof FeeKeyUnavailable)) throw err;
+      await chain.execute(account, call, 'classic');
+    }
     if (!(await closed())) throw new Error("Closing the fee budget did not reach the chain.");
   }
   feeAccount.forgetFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store);

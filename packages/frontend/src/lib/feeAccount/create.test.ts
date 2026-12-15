@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Keypair, Operation, StrKey, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { feeAccount } from "@nidohq/passkey-sdk";
 import type { NewAccountChain, Payer } from "./chain";
-import { FEE_ACCOUNT_KEEPS, feeAccountPrf, finishNewFeeAccount, startingBalance } from "./create";
+import { FEE_ACCOUNT_KEEPS, confirmFeeKey, derivedFromCreate, feeAccountPrf, finishNewFeeAccount, startingBalance } from "./create";
+import { firstReadFrom } from "../newAccount/hybridSetup";
+import { feeKeypairFor } from "./account";
 import { createFeeAccount } from "./enroll";
 import { BUDGET_CALL_FEE, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT } from "./config";
 import { NATIVE_SAC_ID } from "../network";
@@ -203,6 +205,109 @@ describe("creating an account with a fee account", () => {
     expect(t.entries).toHaveLength(1);
     expect(t.entries[0]!.config).toMatchObject({ treasury: ACCOUNT, fee: local, executor: local });
     expect(t.balances.get(ACCOUNT)).toBe(10_000n * XLM - FEE_ACCOUNT_KEEPS);
+  });
+
+  it("leaves a setup that went on without its post-quantum key an F whose key needs no PRF read", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    // The hybrid plan's one PRF read made the first F; "Continue without it" drops that read.
+    await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, store });
+    const record = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store });
+
+    const enrolled = { account: ACCOUNT, passkey: PASSKEY, record };
+    expect(feeKeypairFor(enrolled, null, store).publicKey()).toBe(record.feeAccount);
+    expect(t.entries[0]!.config.fee).toBe(record.feeAccount);
+  });
+});
+
+describe("an F derived from create()'s PRF output", () => {
+  const OTHER = PRF.map((b) => b ^ 0x55);
+  const noGet = async (): Promise<Uint8Array | null> => {
+    throw new Error("no get() expected");
+  };
+
+  it("uses create()'s output with no prompt, and keeps F's key here until a get() gives it again", async () => {
+    const plan = { kind: "passkey-only", reason: "unavailable" } as MainKeyPlan;
+    const prf = await feeAccountPrf(plan, true, firstReadFrom(PRF, noGet));
+    expect(prf).toBe(PRF);
+    expect(derivedFromCreate(prf, PRF)).toBe(true);
+
+    const t = fakeChain();
+    const store = memStore();
+    const { kp } = await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf, keep: true, store });
+    expect(kp.publicKey()).toBe(F);
+    expect(feeAccount.keptFeeKeypair(ACCOUNT, PASSKEY, store)?.publicKey()).toBe(F);
+
+    // Match: the first document's get() gave the same output.
+    confirmFeeKey(ACCOUNT, PASSKEY, PRF, store);
+    expect(feeAccount.keptFeeKeypair(ACCOUNT, PASSKEY, store)).toBeNull();
+    const record = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf, store });
+    expect(record).toMatchObject({ feeAccount: F, source: "prf-v1", index: 0 });
+    const enrolled = { account: ACCOUNT, passkey: PASSKEY, record };
+    expect(feeKeypairFor(enrolled, PRF, store).publicKey()).toBe(F);
+    expect(() => feeKeypairFor(enrolled, OTHER, store)).toThrow(/different fee account/);
+  });
+
+  it("keeps the same F usable, its key from this browser, when the get() gives another output", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    const { kp } = await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, keep: true, store });
+    await t.chain.invokeAs(kp, nullCreateAccount());
+
+    // Mismatch: setup goes on without that PRF output (the page's feePrf = null).
+    const record = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store });
+
+    expect(record).toEqual({ v: 1, feeAccount: F, source: "local", index: 0 });
+    expect(t.funded).toEqual([F]);
+    expect(new Set(t.sent.map((c) => c.by))).toEqual(new Set([F]));
+    expect(t.entries[0]!.config).toMatchObject({ fee: F, executor: F });
+    expect(feeKeypairFor({ account: ACCOUNT, passkey: PASSKEY, record }, null, store).publicKey()).toBe(F);
+  });
+
+  it("leaves the kept key of an F already recorded as local when a later get() gives its output again", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, keep: true, store });
+    const record = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store });
+    expect(record).toMatchObject({ feeAccount: F, source: "local" });
+
+    confirmFeeKey(ACCOUNT, PASSKEY, PRF, store);
+
+    expect(feeAccount.keptFeeKeypair(ACCOUNT, PASSKEY, store)?.publicKey()).toBe(F);
+    expect(feeKeypairFor({ account: ACCOUNT, passkey: PASSKEY, record }, null, store).publicKey()).toBe(F);
+  });
+
+  it("signs a prf-v1 F with its kept key where a later get() gives another output or none", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, keep: true, store });
+    const enrolled = { account: ACCOUNT, passkey: PASSKEY, record: { ...feeAccount.feeAccountRecord(F, "prf-v1", 0), index: 0 } };
+    expect(feeKeypairFor(enrolled, OTHER, store).publicKey()).toBe(F);
+    expect(feeKeypairFor(enrolled, null, store).publicKey()).toBe(F);
+  });
+
+  it("keeps no key where create() gave no PRF output: the first read is a get(), as before", async () => {
+    const get = vi.fn(async () => PRF);
+    const prf = await feeAccountPrf(null, true, firstReadFrom(null, get));
+    expect(get).toHaveBeenCalledOnce();
+    expect(derivedFromCreate(prf, null)).toBe(false);
+
+    const t = fakeChain();
+    const store = memStore();
+    await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf, keep: derivedFromCreate(prf, null), store });
+    expect(feeAccount.keptFeeKeypair(ACCOUNT, PASSKEY, store)).toBeNull();
+    const enrolled = { account: ACCOUNT, passkey: PASSKEY, record: { ...feeAccount.feeAccountRecord(F, "prf-v1", 0), index: 0 } };
+    expect(() => feeKeypairFor(enrolled, OTHER, store)).toThrow(/different fee account/);
+  });
+
+  it("never replaces a key this browser already keeps for another F", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    const local = feeAccount.localFeeKeypair(ACCOUNT, PASSKEY, store);
+    await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, keep: true, store });
+    expect(feeAccount.keptFeeKeypair(ACCOUNT, PASSKEY, store)?.publicKey()).toBe(local.publicKey());
+    confirmFeeKey(ACCOUNT, PASSKEY, PRF, store);
+    expect(feeAccount.keptFeeKeypair(ACCOUNT, PASSKEY, store)?.publicKey()).toBe(local.publicKey());
   });
 });
 

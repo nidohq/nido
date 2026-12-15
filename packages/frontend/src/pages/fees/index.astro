@@ -68,10 +68,11 @@ import Icon from '../../components/Icon.astro';
   import { NETWORK_PASSPHRASE, RPC_URL } from '../../lib/network.js';
   import { fetchRegistryAddress } from '../../lib/policyChainFetch.js';
   import { passkeyPrfSecret } from '../../lib/primaryPasskeySigner.js';
-  import { feeAccountEnabled } from '../../lib/feeAccount/config.js';
+  import { FEE_BUDGET_CONTRACT, feeAccountEnabled } from '../../lib/feeAccount/config.js';
   import { rpcFeeChain } from '../../lib/feeAccount/chain.js';
   import {
     enrollFeeAccount,
+    enrollPrf,
     ledgerDate,
     moveFeeAccount,
     closeFeeBudget,
@@ -217,7 +218,10 @@ import Icon from '../../components/Icon.astro';
       run('Your fee account is on', () =>
         enrollFeeAccount(acct, passkey, {
           chain,
-          readPrf,
+          readPrf: () =>
+            enrollPrf(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, acct, passkey), () =>
+              passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt),
+            ),
           onStep: (s) => progress(STEP_TEXT[s]),
         }),
       );
