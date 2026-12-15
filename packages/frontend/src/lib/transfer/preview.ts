@@ -2,6 +2,7 @@ import { TransactionBuilder, rpc, xdr } from "@stellar/stellar-sdk";
 import { RPC_URL, RELAYER_SIM_SOURCE, NETWORK_PASSPHRASE } from "../network.js";
 import { getSubmitter } from "../primaryPasskeySigner.js";
 import { submitPathFor } from "../submitPath.js";
+import { enrolledFeeAccount } from "../feeAccount/account.js";
 
 export type PreviewResult =
   | { ok: true; resourceFee: bigint }
@@ -42,10 +43,14 @@ export async function previewOperation(args: {
         error: "Relayer misconfigured: PUBLIC_RELAYER_URL is set but PUBLIC_RELAYER_SIM_SOURCE is not.",
       };
     }
-    const submitter = path === "relayer" ? null : await getSubmitter();
-    const source = submitter
-      ? await server.getAccount(submitter.publicKey())
-      : await server.getAccount(RELAYER_SIM_SOURCE);
+    // The fee-account path simulates from the account's own fee account.
+    const source = await server.getAccount(
+      path === "relayer"
+        ? RELAYER_SIM_SOURCE
+        : path === "fee-account"
+          ? enrolledFeeAccount(args.account)!.record.feeAccount
+          : (await getSubmitter()).publicKey(),
+    );
     const tx = new TransactionBuilder(source, {
       fee: "10000000",
       networkPassphrase: NETWORK_PASSPHRASE,
