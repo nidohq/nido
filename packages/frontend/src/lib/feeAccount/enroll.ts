@@ -11,9 +11,8 @@
  * opens its entry and approves the allowance. A live entry already open for
  * the same F (the passkey's other device, or an attempt that stopped after
  * its open landed) is adopted instead of opening another, on a renewal too.
- * An entry this call opened always gets its allowance approved, so the
- * allowance lasts as long as the entry; an adopted one only when the
- * allowance is short.
+ * The allowance is approved unless the one on chain already covers every
+ * live entry, in amount and for as long as the last of them lasts.
  *
  * Every one of these calls is paid by F when it can afford it above its
  * reserve and refill headroom, and otherwise by this browser's
@@ -116,19 +115,16 @@ async function liveEntryFor(account: string, fee: string, chain: FeeChain): Prom
   );
 }
 
-/** Approve the allowance every live entry needs and read it back. After
- *  this call `opened` an entry it always approves, so the allowance lasts as
- *  long as that entry; for an adopted entry only when the account allows
- *  less than that. */
-async function approveAllowance(
-  account: string,
-  payer: () => Promise<Payer>,
-  chain: FeeChain,
-  opened: boolean,
-): Promise<void> {
+/** Approve the allowance every live entry needs and read it back, unless
+ *  the account already allows that much for that long. */
+async function approveAllowance(account: string, payer: () => Promise<Payer>, chain: FeeChain): Promise<void> {
   const need = feeAccount.allowanceFor(await chain.entries(account), await chain.latestLedger());
   if (!need) throw new Error('No live fee budget to approve.');
-  if (!opened && (await chain.allowance(account)) >= need.amount) return;
+  const covers = async () => {
+    const has = await chain.allowance(account);
+    return has.amount >= need.amount && has.expirationLedger >= need.expirationLedger;
+  };
+  if (await covers()) return;
   await chain.execute(
     account,
     feeAccount.approveCall({
@@ -140,7 +136,7 @@ async function approveAllowance(
     }),
     await payer(),
   );
-  if ((await chain.allowance(account)) < need.amount) {
+  if (!(await covers())) {
     throw new Error("The fee budget's allowance did not reach the chain.");
   }
 }
@@ -178,13 +174,12 @@ export async function enrollFeeAccount(
   const payer = async (): Promise<Payer> =>
     budgetCallPayer(await chain.balance(fee)) === 'fee-account' ? kp : 'classic';
   let index = await liveEntryFor(account, fee, chain);
-  const opened = index < 0;
-  if (opened) {
+  if (index < 0) {
     deps.onStep?.('open');
     index = await openEntry(account, fee, await payer(), chain);
   }
   deps.onStep?.('approve');
-  await approveAllowance(account, payer, chain, opened);
+  await approveAllowance(account, payer, chain);
 
   const record = { ...feeAccount.feeAccountRecord(fee, source, index), index };
   feeAccount.saveFeeAccountRecord(account, passkey, record, store);
@@ -213,9 +208,8 @@ export async function renewFeeBudget(
   }
   const payer = async () => budgetCallPayer(await chain.balance(record.feeAccount));
   let index = await liveEntryFor(account, record.feeAccount, chain);
-  const opened = index < 0;
-  if (opened) index = await openEntry(account, record.feeAccount, await payer(), chain);
-  await approveAllowance(account, payer, chain, opened);
+  if (index < 0) index = await openEntry(account, record.feeAccount, await payer(), chain);
+  await approveAllowance(account, payer, chain);
   const next = { ...feeAccount.feeAccountRecord(record.feeAccount, record.source, index), index };
   feeAccount.saveFeeAccountRecord(account, passkey, next, store);
   return next;

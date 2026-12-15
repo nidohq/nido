@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { Keypair, StrKey, nativeToScVal, scValToNative, type xdr } from "@stellar/stellar-sdk";
+import { Address, Keypair, StrKey, nativeToScVal, scValToNative, type xdr } from "@stellar/stellar-sdk";
 import { feeAccount } from "@nidohq/passkey-sdk";
-import type { FeeChain, Payer } from "./chain";
+import { allowanceLedgerKey, decodeAllowance, type FeeChain, type Payer } from "./chain";
 import {
   budgetCallPayer,
   budgetState,
@@ -43,6 +43,7 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     balances: new Map(Object.entries(opts.balances ?? {})),
     entries: [...(opts.entries ?? [])],
     allowance: 0n,
+    allowanceExpires: 0,
     calls: [] as Call[],
     funded: [] as string[],
     /** Corrupt what `open` stores, to test the read-back. */
@@ -62,7 +63,7 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
       state.balances.set(a, 10_000n * XLM);
     },
     entries: async (a) => (a === ACCOUNT ? state.entries.map((s) => ({ ...s })) : []),
-    allowance: async () => state.allowance,
+    allowance: async () => ({ amount: state.allowance, expirationLedger: state.allowanceExpires }),
     execute: async (account, call, payer): Promise<xdr.ScVal | undefined> => {
       expect(account).toBe(ACCOUNT);
       state.calls.push({ fn: call.fn, payer: payerName(payer) });
@@ -79,7 +80,10 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
         expect(call.target).toBe(NATIVE_SAC_ID);
         const amount = BigInt(scValToNative(call.fnArgs[2]!) as bigint);
         state.approved = { amount, expiration: Number(scValToNative(call.fnArgs[3]!)) };
-        if (!state.dropApprove) state.allowance = amount;
+        if (!state.dropApprove) {
+          state.allowance = amount;
+          state.allowanceExpires = state.approved.expiration;
+        }
         return undefined;
       }
       if (call.fn === "pause") {
@@ -147,11 +151,12 @@ describe("enrollFeeAccount", () => {
     expect(t.calls.map((c) => c.payer)).toEqual([kept, kept]);
   });
 
-  it("adopts a live entry already open for the same F, approving only what the allowance lacks", async () => {
+  it("adopts a live entry already open for the same F, approving nothing when the allowance covers it for as long", async () => {
     const other = Keypair.random().publicKey();
     const t = fakeChain({ balances: { [F]: 5n * XLM }, entries: [entryFor(other, { spent: 10n * XLM }), entryFor(F)] });
     // 40 XLM left on the other device's entry plus 50 on F's: already allowed.
     t.allowance = 90n * XLM;
+    t.allowanceExpires = 50_000;
     const record = await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store: memStore() });
     expect(record.index).toBe(1);
     expect(t.funded).toEqual([]);
@@ -178,13 +183,34 @@ describe("enrollFeeAccount", () => {
     ]);
   });
 
-  it("approves again after opening an entry, so an allowance already large enough lasts as long as the entry", async () => {
+  it("approves again when an allowance already large enough ends before the entry does", async () => {
     const t = fakeChain({ balances: { [F]: 5n * XLM }, entries: [entryFor(F, { paused: true })] });
     t.allowance = 50n * XLM;
+    t.allowanceExpires = 50_000;
     await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store: memStore() });
     expect(t.calls.map((c) => c.fn)).toEqual(["open", "approve"]);
     expect(t.approved).toEqual({ amount: 50n * XLM, expiration: t.entries[1]!.config.expires });
     expect(t.entries[1]!.config.expires).toBe(1000 + 3_110_399);
+  });
+
+  it("approves with the entry's expiration when finishing after an approve that failed, though the amount is already allowed", async () => {
+    const t = fakeChain({ balances: { [F]: 5n * XLM }, entries: [entryFor(F, { paused: true })] });
+    t.allowance = 50n * XLM;
+    t.allowanceExpires = 50_000;
+    t.dropApprove = true;
+    const store = memStore();
+    const enroll = () => enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
+    await expect(enroll()).rejects.toThrow(/allowance did not reach the chain/);
+    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)?.index).toBeNull();
+
+    t.dropApprove = false;
+    t.approved = null;
+    const record = await enroll();
+    expect(record.index).toBe(1);
+    expect(t.entries).toHaveLength(2);
+    expect(t.calls.map((c) => c.fn)).toEqual(["open", "approve", "approve"]);
+    expect(t.approved).toEqual({ amount: 50n * XLM, expiration: t.entries[1]!.config.expires });
+    expect(t.allowanceExpires).toBe(1000 + 3_110_399);
   });
 
   it("approves an allowance covering every live entry of the account", async () => {
@@ -243,9 +269,10 @@ describe("renewFeeBudget and pauseFeeBudget", () => {
     expect(t.calls.map((c) => c.payer)).toEqual(["classic", "classic"]);
   });
 
-  it("approves again on a renewal even when the allowance is already large enough", async () => {
+  it("approves again on a renewal when an allowance already large enough ends before the new entry does", async () => {
     const { t, store } = enrolled(entryFor(F, { paused: true }), 4n * XLM);
     t.allowance = 50n * XLM;
+    t.allowanceExpires = 50_000;
     await renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
     expect(t.calls.map((c) => c.fn)).toEqual(["open", "approve"]);
     expect(t.approved).toEqual({ amount: 50n * XLM, expiration: t.entries[1]!.config.expires });
@@ -284,6 +311,23 @@ describe("renewFeeBudget and pauseFeeBudget", () => {
     const t = fakeChain();
     await expect(renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store: memStore() })).rejects.toThrow(/not turned on/);
     await expect(pauseFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store: memStore() })).rejects.toThrow(/not turned on/);
+  });
+});
+
+describe("the allowance's ledger entry", () => {
+  it("is keyed as the stellar-asset contract's temporary Allowance(from, spender) on the native token", () => {
+    const key = allowanceLedgerKey(ACCOUNT).contractData();
+    expect(Address.fromScAddress(key.contract()).toString()).toBe(NATIVE_SAC_ID);
+    expect(key.durability().name).toBe("temporary");
+    expect(scValToNative(key.key())).toEqual(["Allowance", { from: ACCOUNT, spender: FEE_BUDGET_CONTRACT }]);
+  });
+
+  it("reads its amount and the last ledger it lasts", () => {
+    const val = nativeToScVal(
+      { amount: 50n * XLM, live_until_ledger: 3_111_399 },
+      { type: { amount: ["symbol", "i128"], live_until_ledger: ["symbol", "u32"] } },
+    );
+    expect(decodeAllowance(val)).toEqual({ amount: 50n * XLM, expirationLedger: 3_111_399 });
   });
 });
 

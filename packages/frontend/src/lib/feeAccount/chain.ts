@@ -25,6 +25,11 @@ import { FEE_BUDGET_CONTRACT } from './config';
  *  enrolled fee account), or a `SubmitterOverride`. */
 export type Payer = 'fee-account' | SubmitterOverride;
 
+export interface Allowance {
+  amount: bigint;
+  expirationLedger: number;
+}
+
 export interface FeeChain {
   latestLedger(): Promise<number>;
   /** `address`'s native balance in stroops, its reserve included, or `null`
@@ -34,8 +39,9 @@ export interface FeeChain {
   fund(address: string): Promise<void>;
   /** Every fee-budget entry of `account`, by index. */
   entries(account: string): Promise<feeAccount.BudgetStatus[]>;
-  /** What the fee-budget contract may still move out of `account`. */
-  allowance(account: string): Promise<bigint>;
+  /** What the fee-budget contract may still move out of `account`, and the
+   *  last ledger it may; zeros when the account allows nothing. */
+  allowance(account: string): Promise<Allowance>;
   /** `account.execute(call)` with one passkey approval, paid by `payer`:
    *  the call's return value once it has landed. */
   execute(account: string, call: feeAccount.AccountCall, payer: Payer): Promise<xdr.ScVal | undefined>;
@@ -57,6 +63,31 @@ async function read(server: rpc.Server, contract: string, fn: string, args: xdr.
   const retval = (sim as rpc.Api.SimulateTransactionSuccessResponse).result?.retval;
   if (!retval) throw new Error(`Reading ${fn} returned nothing.`);
   return retval;
+}
+
+/** The ledger key of the native token's allowance from `account` to the
+ *  fee-budget contract: the stellar-asset contract's temporary
+ *  `DataKey::Allowance(AllowanceDataKey { from, spender })`. */
+export function allowanceLedgerKey(account: string): xdr.LedgerKey {
+  return xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(NATIVE_SAC_ID).toScAddress(),
+      key: xdr.ScVal.scvVec([
+        xdr.ScVal.scvSymbol('Allowance'),
+        xdr.ScVal.scvMap([
+          new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('from'), val: new Address(account).toScVal() }),
+          new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('spender'), val: new Address(FEE_BUDGET_CONTRACT).toScVal() }),
+        ]),
+      ]),
+      durability: xdr.ContractDataDurability.temporary(),
+    }),
+  );
+}
+
+/** The stellar-asset contract's `AllowanceValue { amount, live_until_ledger }`. */
+export function decodeAllowance(val: xdr.ScVal): Allowance {
+  const v = scValToNative(val) as { amount: bigint; live_until_ledger: number };
+  return { amount: BigInt(v.amount), expirationLedger: Number(v.live_until_ledger) };
 }
 
 /** `account.execute(call.target, call.fn, call.fnArgs)`. */
@@ -108,11 +139,9 @@ export function rpcFeeChain(server = new rpc.Server(RPC_URL)): FeeChain {
     },
 
     async allowance(account) {
-      const v = await read(server, NATIVE_SAC_ID, 'allowance', [
-        new Address(account).toScVal(),
-        new Address(FEE_BUDGET_CONTRACT).toScVal(),
-      ]);
-      return BigInt(scValToNative(v) as bigint);
+      const { entries } = await server.getLedgerEntries(allowanceLedgerKey(account));
+      const entry = entries[0];
+      return entry ? decodeAllowance(entry.val.contractData().val()) : { amount: 0n, expirationLedger: 0 };
     },
 
     async execute(account, call, payer) {
