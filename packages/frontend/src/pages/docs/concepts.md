@@ -160,6 +160,8 @@ same capped rules preserves their spending record.
 Nido runs a relayer that pays the fees for the transactions Nido's pages
 submit. It pays out of one daily budget shared by everyone on testnet, counted
 by each transaction's fee bid rather than the fee it was finally charged.
+On a testnet build that turns the fee account on, an account can pay its own
+fees instead: see [Your own fee account](/docs/fees/#your-own-fee-account-testnet).
 
 | Step | Who pays the fee | How it's sent |
 | --- | --- | --- |
