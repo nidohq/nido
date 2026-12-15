@@ -52,10 +52,20 @@ export type FeeBudgetError = (typeof FEE_BUDGET_ERRORS)[keyof typeof FEE_BUDGET_
 /**
  * The fee-budget error a failed call reports, from the host's
  * `Error(Contract, #n)` in a simulation or submission error, or `null` when
- * there is none or its code is not one of the contract's. Only meaningful for
- * a call made to the fee-budget contract itself (F's `refill`, a `status`
- * read): a call through the account's `execute` can fail in another contract
- * with the same shape.
+ * there is none or its code is not one of the contract's.
+ *
+ * The map covers only errors the fee-budget contract raises itself: a `status`
+ * read, or the budget's own refusal. Two kinds of call can fail with the same
+ * shape in another contract, and such an error must not be read through it:
+ *
+ * - A call through the account's `execute` can fail in whichever contract it
+ *   reaches.
+ * - `refill` makes a nested token `transfer_from`, which can fail with the
+ *   token's own `Error(Contract, #n)`, in the token's numbering. Codes 1 to 6
+ *   from a `refill` are therefore ambiguous.
+ *
+ * A caller that needs certainty checks which contract failed, for example in
+ * the diagnostic events.
  */
 export function feeBudgetError(err: unknown): FeeBudgetError | null {
   const text = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
