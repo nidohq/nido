@@ -29,7 +29,7 @@ import { feeAccount } from '@nidohq/passkey-sdk';
 import type { MainKeyPlan } from '../newAccount/hybridSetup';
 import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
 import { transferOperation, type NewAccountChain } from './chain';
-import { BUDGET_CALL_FEE, BUDGET_DEFAULTS, FEE_ACCOUNT_RESERVE } from './config';
+import { BUDGET_CALL_FEE, BUDGET_DEFAULTS, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT } from './config';
 import { createFeeAccount, enrollFeeAccount } from './enroll';
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -61,15 +61,19 @@ export function derivedFromCreate(prf: Uint8Array | null, createPrf: Uint8Array 
 
 /** A `get()` gave the PRF output `prf` that F was derived from again (the
  *  account's first document, `enrolMainKey`): F's key comes back from the
- *  passkey, so this browser stops keeping it. A kept key of another F is
- *  left alone. */
+ *  passkey, so this browser stops keeping it. Only where this browser's
+ *  record names that F as `prf-v1`: an F recorded `local` signs with the
+ *  kept key alone, and a kept key of another F is left alone. */
 export function confirmFeeKey(
   account: string,
   passkey: string,
   prf: Uint8Array,
   store?: Pick<Storage, 'getItem' | 'removeItem'>,
 ): void {
-  feeAccount.forgetKeptFeeKeypair(account, passkey, feeAccount.deriveFeeKeypair(prf).publicKey(), store);
+  const fee = feeAccount.deriveFeeKeypair(prf).publicKey();
+  const record = feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store);
+  if (record?.source !== 'prf-v1' || record.feeAccount !== fee) return;
+  feeAccount.forgetKeptFeeKeypair(account, passkey, fee, store);
 }
 
 /** What F keeps when it hands the account its starting balance: its

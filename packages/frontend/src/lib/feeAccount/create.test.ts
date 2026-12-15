@@ -264,6 +264,19 @@ describe("an F derived from create()'s PRF output", () => {
     expect(feeKeypairFor({ account: ACCOUNT, passkey: PASSKEY, record }, null, store).publicKey()).toBe(F);
   });
 
+  it("leaves the kept key of an F already recorded as local when a later get() gives its output again", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, keep: true, store });
+    const record = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store });
+    expect(record).toMatchObject({ feeAccount: F, source: "local" });
+
+    confirmFeeKey(ACCOUNT, PASSKEY, PRF, store);
+
+    expect(feeAccount.keptFeeKeypair(ACCOUNT, PASSKEY, store)?.publicKey()).toBe(F);
+    expect(feeKeypairFor({ account: ACCOUNT, passkey: PASSKEY, record }, null, store).publicKey()).toBe(F);
+  });
+
   it("signs a prf-v1 F with its kept key where a later get() gives another output or none", async () => {
     const t = fakeChain();
     const store = memStore();
