@@ -1,6 +1,7 @@
 ---
 // Fees: turn the account's fee account on, see what it holds and what its
-// budget has spent, renew the budget or pause it (lib/feeAccount/enroll.ts).
+// budget has spent, renew the budget or pause it, and after a recovery move
+// it to the new passkey (lib/feeAccount/enroll.ts).
 // Only builds that turn the fee account on link here; elsewhere the page
 // says the fee account is not enabled in this build.
 import NidoLayout from '../../layouts/NidoLayout.astro';
@@ -40,6 +41,7 @@ import Icon from '../../components/Icon.astro';
         </div>
         <div id="fees-progress" class="status mut" style="margin-top:12px;font-size:12.5px;" hidden></div>
         <div class="btn-row" style="margin-top:14px;">
+          <button id="fees-move" type="button" class="btn acc" hidden>Move to this passkey</button>
           <button id="fees-turn-on" type="button" class="btn acc" hidden>Turn on</button>
           <button id="fees-finish" type="button" class="btn acc" hidden>Finish turning on</button>
           <button id="fees-renew" type="button" class="btn acc" hidden>Renew budget</button>
@@ -71,12 +73,22 @@ import Icon from '../../components/Icon.astro';
   import {
     enrollFeeAccount,
     ledgerDate,
+    moveFeeAccount,
     pauseFeeBudget,
     readFeeAccountView,
     renewFeeBudget,
     type EnrollStep,
   } from '../../lib/feeAccount/enroll.js';
-  import { STATE_TEXT, UNAVAILABLE_TEXT, feeActions, formatXlm, pausedText, payerText, type FeeAction } from '../../lib/feeAccount/text.js';
+  import {
+    MOVE_TEXT,
+    STATE_TEXT,
+    UNAVAILABLE_TEXT,
+    feeActions,
+    formatXlm,
+    pausedText,
+    payerText,
+    type FeeAction,
+  } from '../../lib/feeAccount/text.js';
   import { relayerEnabled } from '../../lib/relayerClient.js';
   import { toast } from '../../lib/toast.js';
 
@@ -120,6 +132,7 @@ import Icon from '../../components/Icon.astro';
     // or this browser's testnet key where the build has none).
     const buildPayer = (): 'relayer' | 'classic' => (relayerEnabled() ? 'relayer' : 'classic');
     const buttons: Record<FeeAction, HTMLButtonElement> = {
+      move: $('fees-move'),
       'turn-on': $('fees-turn-on'),
       finish: $('fees-finish'),
       renew: $('fees-renew'),
@@ -130,6 +143,7 @@ import Icon from '../../components/Icon.astro';
     const STEP_TEXT: Record<EnrollStep, string> = {
       key: 'Confirm with your passkey to find your fee account…',
       fund: 'Creating your fee account…',
+      pause: "Confirm with your passkey to pause the replaced passkey's budget…",
       open: 'Confirm with your passkey to open its budget…',
       approve: 'Confirm with your passkey to let the budget top it up…',
       done: 'Done.',
@@ -143,6 +157,12 @@ import Icon from '../../components/Icon.astro';
       const view = await readFeeAccountView(acct, passkey, chain);
       const actions = feeActions(view);
       for (const [a, b] of Object.entries(buttons)) b.hidden = !actions.includes(a as FeeAction);
+      if (view.toMove > 0) {
+        $('fees-state').textContent = MOVE_TEXT.state;
+        $('fees-state-detail').textContent = MOVE_TEXT.detail;
+        $('fees-details').hidden = true;
+        return;
+      }
       if (!view.record) {
         $('fees-state').textContent = payerText(buildPayer());
         $('fees-state-detail').textContent =
@@ -181,11 +201,17 @@ import Icon from '../../components/Icon.astro';
       }
     }
 
+    const readPrf = () => passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt);
+    buttons.move.addEventListener('click', () =>
+      run('Your fee account moved to this passkey', () =>
+        moveFeeAccount(acct, passkey, { chain, readPrf, onStep: (s) => progress(STEP_TEXT[s]) }),
+      ),
+    );
     const enroll = () =>
       run('Your fee account is on', () =>
         enrollFeeAccount(acct, passkey, {
           chain,
-          readPrf: () => passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt),
+          readPrf,
           onStep: (s) => progress(STEP_TEXT[s]),
         }),
       );
