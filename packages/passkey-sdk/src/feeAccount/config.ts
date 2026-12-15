@@ -7,8 +7,8 @@
  * C) to `fee` (the fee account, F) whenever F's balance is below `low`,
  * topping it up to `target`, until `spent` reaches the lifetime `cap` or the
  * ledger passes `expires`. Nothing in an entry changes after `open` except
- * `spent` and `closed`. Amounts are stroops (`i128`, never negative); `expires` is a ledger
- * sequence (`u32`).
+ * `spent` and `closed`. Amounts are stroops (`i128`, never negative);
+ * `expires` is a ledger sequence (`u32`).
  */
 
 import { Address, nativeToScVal, xdr } from '@stellar/stellar-sdk';
