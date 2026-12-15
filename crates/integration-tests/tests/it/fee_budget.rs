@@ -225,8 +225,11 @@ fn enrolled() -> (Setup, u32) {
 fn the_committed_wasm_is_the_pinned_testnet_build() {
     let hash = hex::encode(Sha256::digest(PERCH_FEE_BUDGET_WASM));
     assert_eq!(hash, PERCH_FEE_BUDGET_SHA256);
-    assert_eq!(PERCH_FEE_BUDGET_TESTNET.len(), 56);
-    assert!(PERCH_FEE_BUDGET_TESTNET.starts_with('C'));
+    let instance = Address::from_str(&Env::default(), PERCH_FEE_BUDGET_TESTNET);
+    assert!(matches!(
+        instance.to_payload(),
+        Some(soroban_sdk::address_payload::AddressPayload::ContractIdHash(_))
+    ));
 }
 
 #[test]
@@ -289,8 +292,8 @@ fn only_the_executor_can_refill() {
 #[test]
 fn a_refill_is_refused_once_the_cap_is_spent() {
     let (s, index) = enrolled();
-    // Each round moves 5 XLM (F drained to zero, topped up to 5): ten rounds
-    // reach the 50 XLM cap; the first round moves 4 from F's starting 1.
+    // F's starting 1 XLM is spent first, so each round moves 5 XLM (F drained
+    // to zero, topped up to 5): ten rounds reach the 50 XLM cap.
     s.spend_fees(xlm(1));
     for _ in 0..10 {
         assert_eq!(s.refill_as(&s.fee, index), Ok(5 * XLM));
