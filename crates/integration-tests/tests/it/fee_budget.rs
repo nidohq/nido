@@ -1,5 +1,5 @@
-//! Perch's shared fee-budget contract (stellar-registry/perch#225), as the
-//! deployed testnet wasm, against a factory-minted Nido account under
+//! Perch's shared fee-budget contract (stellar-registry/perch#225, merged in
+//! perch#227), as the deployed testnet wasm, against a factory-minted Nido account under
 //! ENFORCING authorization: the account opens an entry and approves the
 //! allowance through `execute` with its passkey, the fee account refills
 //! itself with its own authorization alone, and every refusal the wallet
@@ -26,12 +26,12 @@ use soroban_sdk::{
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
-    pub cap: u64,
+    pub cap: i128,
     pub executor: Address,
     pub expires: u32,
     pub fee: Address,
-    pub low: u64,
-    pub target: u64,
+    pub low: i128,
+    pub target: i128,
     pub token: Address,
     pub treasury: Address,
 }
@@ -40,8 +40,8 @@ pub struct Config {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
     pub config: Config,
-    pub paused: bool,
-    pub spent: u64,
+    pub closed: bool,
+    pub spent: i128,
 }
 
 #[contracterror]
@@ -49,10 +49,11 @@ pub struct Status {
 #[repr(u32)]
 pub enum BudgetError {
     InvalidConfig = 1,
-    Paused = 2,
+    Closed = 2,
     NoRefill = 3,
     InvalidBalance = 4,
     NotFound = 5,
+    InvalidAmount = 6,
 }
 
 #[allow(dead_code)]
@@ -60,16 +61,16 @@ pub enum BudgetError {
 pub trait Budget {
     fn open(e: Env, config: Config) -> Result<u32, BudgetError>;
     fn count(e: Env, treasury: Address) -> u32;
-    fn pause(e: Env, treasury: Address, index: u32) -> Result<(), BudgetError>;
-    fn refill(e: Env, treasury: Address, index: u32) -> Result<u64, BudgetError>;
+    fn close(e: Env, treasury: Address, index: u32) -> Result<(), BudgetError>;
+    fn refill(e: Env, treasury: Address, index: u32) -> Result<i128, BudgetError>;
     fn status(e: Env, treasury: Address, index: u32) -> Result<Status, BudgetError>;
 }
 
-const XLM: u64 = 10_000_000;
+const XLM: i128 = 10_000_000;
 
 /// `n` XLM as a token amount.
-fn xlm(n: u64) -> i128 {
-    i128::from(n * XLM)
+fn xlm(n: i128) -> i128 {
+    n * XLM
 }
 
 struct Setup {
@@ -142,16 +143,16 @@ impl Setup {
         self.execute(&self.token, "approve", &args)
     }
 
-    fn pause(&self, index: u32) -> Result<Val, String> {
+    fn close(&self, index: u32) -> Result<Val, String> {
         let e = &self.w.env;
         let args = vec![e, self.alice.address.into_val(e), index.into_val(e)];
-        self.execute(&self.budgets, "pause", &args)
+        self.execute(&self.budgets, "close", &args)
     }
 
     /// `refill(C, index)` with exactly `who`'s authorization of that call,
     /// and nothing else: the amount moved, or the contract error (`None` for a
     /// failure that is not one, such as missing authorization).
-    fn refill_as(&self, who: &Address, index: u32) -> Result<u64, Option<BudgetError>> {
+    fn refill_as(&self, who: &Address, index: u32) -> Result<i128, Option<BudgetError>> {
         let e = &self.w.env;
         let args: Vec<Val> = vec![e, self.alice.address.into_val(e), index.into_val(e)];
         e.mock_auths(&[MockAuth {
@@ -243,7 +244,7 @@ fn the_account_opens_and_approves_through_execute() {
         s.budget().status(&s.alice.address, &0),
         Status {
             config: config.clone(),
-            paused: false,
+            closed: false,
             spent: 0
         }
     );
@@ -312,15 +313,21 @@ fn a_refill_is_refused_after_expiry() {
 }
 
 #[test]
-fn a_refill_is_refused_after_the_account_pauses_the_entry() {
+fn a_closed_entry_never_refills_again() {
     let (s, index) = enrolled();
-    s.pause(index).expect("the account pauses its entry");
-    assert!(s.budget().status(&s.alice.address, &index).paused);
-    assert_eq!(s.refill_as(&s.fee, index), Err(Some(BudgetError::Paused)));
+    s.close(index).expect("the account closes its entry");
+    assert!(s.budget().status(&s.alice.address, &index).closed);
+    assert_eq!(s.refill_as(&s.fee, index), Err(Some(BudgetError::Closed)));
+    // Closing is for good: a second close leaves it closed, and F stays
+    // refused even when it is below low.
+    s.close(index).expect("a second close is accepted");
+    assert!(s.budget().status(&s.alice.address, &index).closed);
+    s.spend_fees(xlm(1));
+    assert_eq!(s.refill_as(&s.fee, index), Err(Some(BudgetError::Closed)));
 }
 
 #[test]
-fn a_second_party_cannot_open_or_pause_an_entry_for_the_account() {
+fn a_second_party_cannot_open_or_close_an_entry_for_the_account() {
     let (s, index) = enrolled();
     let e = &s.w.env;
     let mallory = Address::generate(e);
@@ -346,14 +353,14 @@ fn a_second_party_cannot_open_or_pause_an_entry_for_the_account() {
         address: &mallory,
         invoke: &MockAuthInvoke {
             contract: &s.budgets,
-            fn_name: "pause",
+            fn_name: "close",
             args: vec![e, s.alice.address.into_val(e), index.into_val(e)],
             sub_invokes: &[],
         },
     }]);
-    assert!(s.budget().try_pause(&s.alice.address, &index).is_err());
+    assert!(s.budget().try_close(&s.alice.address, &index).is_err());
     e.set_auths(&[]);
-    assert!(!s.budget().status(&s.alice.address, &index).paused);
+    assert!(!s.budget().status(&s.alice.address, &index).closed);
 }
 
 #[test]
@@ -370,7 +377,26 @@ fn open_refuses_a_config_the_wallet_must_not_build() {
     past.expires = s.w.ledger();
     let mut fee_is_treasury = ok.clone();
     fee_is_treasury.fee = s.alice.address.clone();
-    for bad in [low_zero, low_over_target, no_cap, past, fee_is_treasury] {
+    // Amounts are i128 on the wire; the contract refuses any that is not
+    // positive.
+    let mut cap_negative = ok.clone();
+    cap_negative.cap = -XLM;
+    let mut low_negative = ok.clone();
+    low_negative.low = -XLM;
+    // An allowance cannot outlive the network's maximum entry lifetime, so
+    // neither can the entry.
+    let mut beyond_max_ttl = ok.clone();
+    beyond_max_ttl.expires = s.w.env.ledger().max_live_until_ledger() + 1;
+    for bad in [
+        low_zero,
+        low_over_target,
+        no_cap,
+        past,
+        fee_is_treasury,
+        cap_negative,
+        low_negative,
+        beyond_max_ttl,
+    ] {
         assert!(s.open(&bad).is_err(), "{bad:?} was accepted");
     }
     assert_eq!(s.budget().count(&s.alice.address), 0);
