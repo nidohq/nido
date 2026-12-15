@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Address, Keypair, StrKey, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { feeAccount } from "@nidohq/passkey-sdk";
+import { FeeKeyUnavailable } from "./account";
 import { allowanceLedgerKey, decodeAllowance, type FeeChain, type Payer } from "./chain";
 import {
   budgetCallPayer,
@@ -53,6 +54,9 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     approved: null as null | { amount: bigint; expiration: number },
     /** What a call costs a key that pays for it. */
     callCost: 0n,
+    /** What a call paid by the account's fee account fails with before
+     *  anything is sent, as the signer does when F's key is not available. */
+    feeAccountFails: null as null | Error,
   };
   const payerName = (p: Payer) => (p instanceof Keypair ? p.publicKey() : p);
   const chain: FeeChain = {
@@ -67,6 +71,7 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     execute: async (account, call, payer): Promise<xdr.ScVal | undefined> => {
       expect(account).toBe(ACCOUNT);
       state.calls.push({ fn: call.fn, payer: payerName(payer) });
+      if (payer === "fee-account" && state.feeAccountFails) throw state.feeAccountFails;
       if (payer instanceof Keypair) {
         state.balances.set(payer.publicKey(), state.balances.get(payer.publicKey())! - state.callCost);
       }
@@ -346,6 +351,27 @@ describe("renewFeeBudget and pauseFeeBudget", () => {
     expect(t.calls).toEqual([{ fn: "pause", payer: "fee-account" }]);
     expect(t.entries[0]!.paused).toBe(true);
     expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toBeNull();
+  });
+
+  it("pays for the pause from this browser's submitter when F's key cannot be produced here", async () => {
+    const { t, store } = enrolled(entryFor(F), 4n * XLM);
+    t.feeAccountFails = new FeeKeyUnavailable("This passkey gave no key for the fee account, so nothing was sent.");
+    await pauseFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(t.calls).toEqual([
+      { fn: "pause", payer: "fee-account" },
+      { fn: "pause", payer: "classic" },
+    ]);
+    expect(t.entries[0]!.paused).toBe(true);
+    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toBeNull();
+  });
+
+  it("does not pause a second time, and stays enrolled, when the pause fails for another reason", async () => {
+    const { t, store } = enrolled(entryFor(F), 4n * XLM);
+    t.feeAccountFails = new Error("The passkey prompt was closed.");
+    await expect(pauseFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/prompt was closed/);
+    expect(t.calls).toEqual([{ fn: "pause", payer: "fee-account" }]);
+    expect(t.entries[0]!.paused).toBe(false);
+    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).not.toBeNull();
   });
 
   it("refuses to renew or pause where the account is not enrolled here", async () => {

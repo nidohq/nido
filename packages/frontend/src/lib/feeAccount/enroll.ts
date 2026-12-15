@@ -16,12 +16,14 @@
  *
  * Every one of these calls is paid by F when it can afford it above its
  * reserve and refill headroom, and otherwise by this browser's
- * Friendbot-funded submitter, never the relayer.
+ * Friendbot-funded submitter, never the relayer. A pause is also paid by
+ * that submitter when F's key cannot be produced here.
  */
 
 import type { Keypair } from '@stellar/stellar-sdk';
 import { feeAccount } from '@nidohq/passkey-sdk';
 import { NATIVE_SAC_ID } from '../network';
+import { FeeKeyUnavailable } from './account';
 import type { FeeChain, Payer } from './chain';
 import {
   BUDGET_CALL_FEE,
@@ -237,7 +239,9 @@ export async function renewFeeBudget(
 }
 
 /** Pause the account's entry and stop paying from F here: the account
- *  submits through the build's path again. */
+ *  submits through the build's path again. The passkey authorizes the
+ *  pause and F only pays for it, so where F's key cannot be produced here
+ *  (`FeeKeyUnavailable`) this browser's Friendbot-funded submitter pays. */
 export async function pauseFeeBudget(
   account: string,
   passkey: string,
@@ -245,11 +249,13 @@ export async function pauseFeeBudget(
 ): Promise<void> {
   const { chain, store } = deps;
   const record = enrolledRecord(account, passkey, store);
-  await chain.execute(
-    account,
-    feeAccount.pauseCall(FEE_BUDGET_CONTRACT, account, record.index),
-    budgetCallPayer(await chain.balance(record.feeAccount)),
-  );
+  const call = feeAccount.pauseCall(FEE_BUDGET_CONTRACT, account, record.index);
+  try {
+    await chain.execute(account, call, budgetCallPayer(await chain.balance(record.feeAccount)));
+  } catch (err) {
+    if (!(err instanceof FeeKeyUnavailable)) throw err;
+    await chain.execute(account, call, 'classic');
+  }
   if (!(await chain.entries(account))[record.index]?.paused) {
     throw new Error("The fee budget's pause did not reach the chain.");
   }

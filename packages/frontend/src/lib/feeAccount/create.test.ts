@@ -3,6 +3,7 @@ import { Keypair, Operation, StrKey, nativeToScVal, scValToNative, xdr } from "@
 import { feeAccount } from "@nidohq/passkey-sdk";
 import type { NewAccountChain, Payer } from "./chain";
 import { FEE_ACCOUNT_KEEPS, feeAccountPrf, finishNewFeeAccount, startingBalance } from "./create";
+import { feeKeypairFor } from "./account";
 import { createFeeAccount } from "./enroll";
 import { BUDGET_CALL_FEE, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT } from "./config";
 import { NATIVE_SAC_ID } from "../network";
@@ -203,6 +204,18 @@ describe("creating an account with a fee account", () => {
     expect(t.entries).toHaveLength(1);
     expect(t.entries[0]!.config).toMatchObject({ treasury: ACCOUNT, fee: local, executor: local });
     expect(t.balances.get(ACCOUNT)).toBe(10_000n * XLM - FEE_ACCOUNT_KEEPS);
+  });
+
+  it("leaves a setup that went on without its post-quantum key an F whose key needs no PRF read", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    // The hybrid plan's one PRF read made the first F; "Continue without it" drops that read.
+    await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, store });
+    const record = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store });
+
+    const enrolled = { account: ACCOUNT, passkey: PASSKEY, record };
+    expect(feeKeypairFor(enrolled, null, store).publicKey()).toBe(record.feeAccount);
+    expect(t.entries[0]!.config.fee).toBe(record.feeAccount);
   });
 });
 

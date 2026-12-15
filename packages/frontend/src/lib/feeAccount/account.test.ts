@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { feeAccount, setStorageNetwork } from "@nidohq/passkey-sdk";
-import { feeKeypairFor, feePrfSalt, type EnrolledFeeAccount } from "./account";
+import { FeeKeyUnavailable, feeKeypairFor, feePrfSalt, type EnrolledFeeAccount } from "./account";
 
 const ACCOUNT = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 const PASSKEY = "ab".repeat(32);
@@ -41,5 +41,19 @@ describe("feeKeypairFor", () => {
     expect(feePrfSalt(fee)).toBeUndefined();
     expect(feeKeypairFor(fee, null, store).publicKey()).toBe(kept.publicKey());
     expect(() => feeKeypairFor(enrolled("local", F), null, store)).toThrow(/different fee account/);
+  });
+
+  it("says the fee account can be paused on the Fees page whenever F's key cannot be produced", () => {
+    const other = prf.slice();
+    other[0] ^= 1;
+    const failures = [
+      () => feeKeypairFor(enrolled("prf-v1"), null),
+      () => feeKeypairFor(enrolled("prf-v1"), other),
+      () => feeKeypairFor(enrolled("local", F), null, memStore()),
+    ];
+    for (const fail of failures) {
+      expect(fail).toThrow(FeeKeyUnavailable);
+      expect(fail).toThrow(/nothing was sent\..* pause it on the Fees page/);
+    }
   });
 });

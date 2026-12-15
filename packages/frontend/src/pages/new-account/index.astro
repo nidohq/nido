@@ -1545,6 +1545,8 @@ import { NETWORK_LABEL } from "../../lib/network";
         );
         if (!again) {
           mainKeyPlan = { kind: "passkey-only", reason: "no-prf" };
+          feePrf = null;
+          feeKey = null;
           pqSettled = true;
           $checkPq.classList.add("hidden");
           return;
