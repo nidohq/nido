@@ -35,7 +35,7 @@ vi.mock("../network", async (importOriginal) => ({
   latestLedgerSequence: async () => h.ledger,
 }));
 
-import { FeeBudgetEnded, FeeTooHigh, feeAccountSubmitAndPoll, withSequence } from "./submit";
+import { FeeBudgetEnded, FeeRefillFailed, FeeTooHigh, feeAccountSubmitAndPoll, withSequence } from "./submit";
 import type { EnrolledFeeAccount } from "./account";
 
 function fnOf(tx: Transaction): string {
@@ -65,7 +65,14 @@ const config: feeAccount.BudgetConfig = {
 };
 
 /** A stub RPC: F's balances in the order they are read, its entry, its sequence. */
-function server(opts: { balances: bigint[]; spent?: bigint; paused?: boolean; sequence?: string }) {
+function server(opts: {
+  balances: bigint[];
+  spent?: bigint;
+  paused?: boolean;
+  sequence?: string;
+  /** The refill's simulation error, when the account cannot fund it. */
+  refillError?: string;
+}) {
   const balances = [...opts.balances];
   const status = xdr.ScVal.scvMap([
     new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("config"), val: feeAccount.configToScVal(config) }),
@@ -86,6 +93,7 @@ function server(opts: { balances: bigint[]; spent?: bigint; paused?: boolean; se
       const fn = fnOf(tx);
       if (fn === "balance") return success(nativeToScVal(balances.shift()!, { type: "i128" }));
       if (fn === "status") return success(status);
+      if (fn === "refill" && opts.refillError) return { _parsed: true, latestLedger: h.ledger, error: opts.refillError };
       return success(xdr.ScVal.scvVoid());
     },
   } as unknown as rpc.Server;
@@ -153,6 +161,29 @@ describe("feeAccountSubmitAndPoll", () => {
     ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(FeeBudgetEnded);
     expect((err as FeeBudgetEnded).reason).toBe(reason);
+    expect(h.submitted).toEqual([]);
+  });
+
+  it("sends without a refill when the account cannot fund it and the fee fits", async () => {
+    await feeAccountSubmitAndPoll(
+      signedTx(XLM / 20n),
+      kp,
+      fee,
+      server({ balances: [XLM + (XLM * 9n) / 10n], refillError: "HostError: balance is not sufficient" }),
+    );
+    expect(h.submitted).toEqual([{ fn: "transfer", sequence: "501", signer: F }]);
+  });
+
+  it("refuses a fee that does not fit when the account cannot fund the refill", async () => {
+    const err = await feeAccountSubmitAndPoll(
+      signedTx(XLM / 10n),
+      kp,
+      fee,
+      server({ balances: [XLM], refillError: "HostError: balance is not sufficient" }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FeeRefillFailed);
+    expect((err as FeeRefillFailed).cause).toBe("HostError: balance is not sufficient");
+    expect((err as FeeRefillFailed).message).not.toContain("HostError");
     expect(h.submitted).toEqual([]);
   });
 
