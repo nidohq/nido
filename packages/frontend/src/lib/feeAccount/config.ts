@@ -29,3 +29,8 @@ export const FEE_ACCOUNT_RESERVE = 10_000_000n;
 /** The inclusion fee a fee-account transaction bids, in stroops (0.01 XLM).
  *  F holds a few XLM, so it cannot bid the 1 XLM the relayer path does. */
 export const FEE_ACCOUNT_INCLUSION_FEE = 100_000;
+
+/** What F keeps above its reserve when it pays without a refill, in stroops
+ *  (0.05 XLM), so its next refill always fits: on testnet a refill costs
+ *  about 0.0016 XLM plus F's 0.01 XLM inclusion bid. */
+export const REFILL_HEADROOM = 500_000n;

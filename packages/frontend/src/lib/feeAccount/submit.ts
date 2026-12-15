@@ -15,7 +15,7 @@ import { Address, Contract, Keypair, Transaction, TransactionBuilder, rpc, scVal
 import { feeAccount } from '@nidohq/passkey-sdk';
 import { NATIVE_SAC_ID, NETWORK_PASSPHRASE, latestLedgerSequence } from '../network';
 import { classicSubmitAndPoll } from '../signing/submit';
-import { FEE_ACCOUNT_INCLUSION_FEE, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT } from './config';
+import { FEE_ACCOUNT_INCLUSION_FEE, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT, REFILL_HEADROOM } from './config';
 import type { EnrolledFeeAccount } from './account';
 
 /** F cannot pay this fee and the account's entry can no longer refill it. */
@@ -41,6 +41,14 @@ export class FeeRefillFailed extends Error {
       { cause },
     );
     this.name = 'FeeRefillFailed';
+  }
+}
+
+/** F cannot pay this fee, nor the fee of its own refill. */
+export class FeeAccountTooLow extends Error {
+  constructor() {
+    super("Your Nido's fee account is too low to top itself up or to pay this action's network fee, so nothing was sent.");
+    this.name = 'FeeAccountTooLow';
   }
 }
 
@@ -111,14 +119,15 @@ export function withSequence(tx: Transaction, sequence: bigint): Transaction {
 
 /**
  * F's `refill(C, index)`, submitted and confirmed. Returns the failure,
- * with nothing sent, when the account cannot fund it (simulation fails).
+ * with nothing sent, when the account cannot fund it (simulation fails) or
+ * F cannot pay the refill's fee out of `balance`.
  */
 async function refill(
   server: rpc.Server,
   kp: Keypair,
   fee: EnrolledFeeAccount,
-  checkFee: (fee: bigint) => void,
-): Promise<FeeRefillFailed | null> {
+  balance: bigint,
+): Promise<FeeRefillFailed | FeeAccountTooLow | null> {
   const simTx = new TransactionBuilder(await server.getAccount(kp.publicKey()), {
     fee: String(FEE_ACCOUNT_INCLUSION_FEE),
     networkPassphrase: NETWORK_PASSPHRASE,
@@ -130,16 +139,26 @@ async function refill(
   if (rpc.Api.isSimulationError(sim)) {
     return new FeeRefillFailed((sim as rpc.Api.SimulateTransactionErrorResponse).error);
   }
-  await classicSubmitAndPoll(rpc.assembleTransaction(simTx, sim).build(), kp, server, checkFee);
+  const tooLow = new FeeAccountTooLow();
+  try {
+    await classicSubmitAndPoll(rpc.assembleTransaction(simTx, sim).build(), kp, server, (refitted) => {
+      if (refitted > balance - FEE_ACCOUNT_RESERVE) throw tooLow;
+    });
+  } catch (e) {
+    if (e === tooLow) return tooLow;
+    throw e;
+  }
   return null;
 }
 
+type Unfunded = FeeBudgetEnded | FeeRefillFailed | FeeAccountTooLow;
+
 /**
- * Refuses a fee above what F can spend out of `balance`, with `unfunded`
- * when F went without a refill.
+ * Refuses a fee above what F can spend out of `balance`. When F went without
+ * a refill it also keeps `REFILL_HEADROOM`, and the refusal is `unfunded`.
  */
-function feeFits(balance: bigint, unfunded: FeeBudgetEnded | FeeRefillFailed | null): (fee: bigint) => void {
-  const spendable = balance - FEE_ACCOUNT_RESERVE;
+function feeFits(balance: bigint, unfunded: Unfunded | null): (fee: bigint) => void {
+  const spendable = balance - FEE_ACCOUNT_RESERVE - (unfunded ? REFILL_HEADROOM : 0n);
   return (fee) => {
     if (fee <= spendable) return;
     throw unfunded ?? new FeeTooHigh(fee, spendable);
@@ -150,11 +169,12 @@ function feeFits(balance: bigint, unfunded: FeeBudgetEnded | FeeRefillFailed | n
  * Submit `assembledTx` (built with F as its source, the account's
  * authorization already injected) from F: refill F first when it is below
  * `low` and its entry is live, then re-simulate, sign and send
- * (`classicSubmitAndPoll`). An ended entry is not refilled, nor is one the
- * account cannot fund, and F still pays while it can. Every fee F pays is
- * checked as refitted, before F signs: one that does not fit is refused, as
- * `FeeBudgetEnded` when the entry has ended and `FeeRefillFailed` when the
- * account could not fund the refill.
+ * (`classicSubmitAndPoll`). F goes without a refill when the entry has
+ * ended, the account cannot fund it, or F cannot pay the refill's fee; it
+ * then still pays while the fee leaves it `REFILL_HEADROOM` above its
+ * reserve, so a later refill fits. Every fee F pays is checked as refitted,
+ * before F signs: one that does not fit is refused, as `FeeBudgetEnded`,
+ * `FeeRefillFailed` or `FeeAccountTooLow` when F went without a refill.
  */
 export async function feeAccountSubmitAndPoll(
   assembledTx: Transaction,
@@ -165,13 +185,13 @@ export async function feeAccountSubmitAndPoll(
   const f = kp.publicKey();
   let balance = await feeAccountBalance(server, f);
   const status = await budgetStatus(server, f, fee.account, fee.record.index);
-  let unfunded: FeeBudgetEnded | FeeRefillFailed | null = null;
+  let unfunded: Unfunded | null = null;
   if (balance < status.config.low) {
     const refusal = feeAccount.refillRefusal(status, balance, await latestLedgerSequence(server));
     if (refusal && refusal !== 'not-needed') {
       unfunded = new FeeBudgetEnded(refusal);
     } else {
-      unfunded = await refill(server, kp, fee, feeFits(balance, null));
+      unfunded = await refill(server, kp, fee, balance);
       if (!unfunded) balance = await feeAccountBalance(server, f);
     }
   }
