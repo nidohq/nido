@@ -208,7 +208,10 @@ import Icon from '../../components/Icon.astro';
       }
     }
 
-    const readPrf = () => passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt);
+    const readPrf = () =>
+      enrollPrf(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, acct, passkey), () =>
+        passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt),
+      );
     buttons.move.addEventListener('click', () =>
       run('Your fee account moved to this passkey', () =>
         moveFeeAccount(acct, passkey, { chain, readPrf, onStep: (s) => progress(STEP_TEXT[s]) }),
@@ -216,14 +219,7 @@ import Icon from '../../components/Icon.astro';
     );
     const enroll = () =>
       run('Your fee account is on', () =>
-        enrollFeeAccount(acct, passkey, {
-          chain,
-          readPrf: () =>
-            enrollPrf(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, acct, passkey), () =>
-              passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt),
-            ),
-          onStep: (s) => progress(STEP_TEXT[s]),
-        }),
+        enrollFeeAccount(acct, passkey, { chain, readPrf, onStep: (s) => progress(STEP_TEXT[s]) }),
       );
     buttons['turn-on'].addEventListener('click', enroll);
     buttons.finish.addEventListener('click', enroll);
