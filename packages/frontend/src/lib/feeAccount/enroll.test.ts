@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Address, Keypair, StrKey, nativeToScVal, scValToNative, type xdr } from "@stellar/stellar-sdk";
+import { Address, Keypair, StrKey, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { feeAccount } from "@nidohq/passkey-sdk";
 import { allowanceLedgerKey, decodeAllowance, type FeeChain, type Payer } from "./chain";
 import {
@@ -316,10 +316,10 @@ describe("renewFeeBudget and pauseFeeBudget", () => {
 
 describe("the allowance's ledger entry", () => {
   it("is keyed as the stellar-asset contract's temporary Allowance(from, spender) on the native token", () => {
-    const key = allowanceLedgerKey(ACCOUNT).contractData();
-    expect(Address.fromScAddress(key.contract()).toString()).toBe(NATIVE_SAC_ID);
-    expect(key.durability().name).toBe("temporary");
-    expect(scValToNative(key.key())).toEqual(["Allowance", { from: ACCOUNT, spender: FEE_BUDGET_CONTRACT }]);
+    const key = xdr.expectUnionVariant(allowanceLedgerKey(ACCOUNT), "contractData").contractData;
+    expect(Address.fromScAddress(key.contract).toString()).toBe(NATIVE_SAC_ID);
+    expect(key.durability).toBe(xdr.ContractDataDurability.temporary);
+    expect(scValToNative(key.key)).toEqual(["Allowance", { from: ACCOUNT, spender: FEE_BUDGET_CONTRACT }]);
   });
 
   it("reads its amount and the last ledger it lasts", () => {

@@ -27,15 +27,17 @@ import Icon from '../../components/Icon.astro';
         <div id="fees-unavailable-text" style="flex:1;">Fees are paid for you on this network.</div>
       </div>
 
-      <section id="fees-card" class="card" hidden>
+      <section id="fees-card" class="card" style="padding:16px;" hidden>
         <div id="fees-state" style="font-weight:700;font-size:14.5px;">Loading…</div>
         <div id="fees-state-detail" class="mut" style="font-size:12.5px;margin-top:4px;line-height:1.5;"></div>
-        <dl id="fees-details" hidden style="margin:14px 0 0;display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px;">
-          <dt class="mut">Fee account</dt><dd id="fees-address" style="margin:0;word-break:break-all;font-family:var(--mono, monospace);"></dd>
-          <dt class="mut">Balance</dt><dd id="fees-balance" style="margin:0;"></dd>
-          <dt class="mut">Budget spent</dt><dd id="fees-spent" style="margin:0;"></dd>
-          <dt class="mut">Budget ends</dt><dd id="fees-expires" style="margin:0;"></dd>
-        </dl>
+        <div id="fees-details" hidden>
+          <dl style="margin:14px 0 0;display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px;">
+            <dt class="mut">Fee account</dt><dd id="fees-address" style="margin:0;word-break:break-all;font-family:var(--mono, monospace);"></dd>
+            <dt class="mut">Balance</dt><dd id="fees-balance" style="margin:0;"></dd>
+            <dt class="mut">Budget spent</dt><dd id="fees-spent" style="margin:0;"></dd>
+            <dt class="mut">Budget ends</dt><dd id="fees-expires" style="margin:0;"></dd>
+          </dl>
+        </div>
         <div id="fees-progress" class="status mut" style="margin-top:12px;font-size:12.5px;" hidden></div>
         <div class="btn-row" style="margin-top:14px;">
           <button id="fees-turn-on" type="button" class="btn acc" hidden>Turn on</button>

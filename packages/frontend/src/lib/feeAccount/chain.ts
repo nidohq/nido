@@ -79,7 +79,7 @@ export function allowanceLedgerKey(account: string): xdr.LedgerKey {
           new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('spender'), val: new Address(FEE_BUDGET_CONTRACT).toScVal() }),
         ]),
       ]),
-      durability: xdr.ContractDataDurability.temporary(),
+      durability: xdr.ContractDataDurability.temporary,
     }),
   );
 }
@@ -141,7 +141,7 @@ export function rpcFeeChain(server = new rpc.Server(RPC_URL)): FeeChain {
     async allowance(account) {
       const { entries } = await server.getLedgerEntries(allowanceLedgerKey(account));
       const entry = entries[0];
-      return entry ? decodeAllowance(entry.val.contractData().val()) : { amount: 0n, expirationLedger: 0 };
+      return entry ? decodeAllowance(xdr.expectUnionVariant(entry.val, 'contractData').contractData.val) : { amount: 0n, expirationLedger: 0 };
     },
 
     async execute(account, call, payer) {
