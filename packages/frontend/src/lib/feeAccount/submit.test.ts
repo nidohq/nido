@@ -17,14 +17,17 @@ import { feeAccount } from "@nidohq/passkey-sdk";
 const h = vi.hoisted(() => ({
   submitted: [] as { fn: string; sequence: string; signer: string }[],
   ledger: 1000,
-  /** What the enforce-mode refit adds to a transaction's fee. */
+  /** What the enforce-mode refit adds to an action's fee. */
   refitExtra: 0n,
+  /** What it adds to a refill's fee. */
+  refillExtra: 0n,
 }));
 
 vi.mock("../signing/submit", () => ({
   classicSubmitAndPoll: async (tx: Transaction, kp: Keypair, _server: unknown, checkFee?: (fee: bigint) => void) => {
-    checkFee?.(BigInt(tx.fee) + h.refitExtra);
-    h.submitted.push({ fn: fnOf(tx), sequence: tx.sequence, signer: kp.publicKey() });
+    const fn = fnOf(tx);
+    checkFee?.(BigInt(tx.fee) + (fn === "refill" ? h.refillExtra : h.refitExtra));
+    h.submitted.push({ fn, sequence: tx.sequence, signer: kp.publicKey() });
     return { status: "PENDING", hash: "h" };
   },
 }));
@@ -35,7 +38,7 @@ vi.mock("../network", async (importOriginal) => ({
   latestLedgerSequence: async () => h.ledger,
 }));
 
-import { FeeBudgetEnded, FeeRefillFailed, FeeTooHigh, feeAccountSubmitAndPoll, withSequence } from "./submit";
+import { FeeAccountTooLow, FeeBudgetEnded, FeeRefillFailed, FeeTooHigh, feeAccountSubmitAndPoll, withSequence } from "./submit";
 import type { EnrolledFeeAccount } from "./account";
 
 function fnOf(tx: Transaction): string {
@@ -114,6 +117,7 @@ beforeEach(() => {
   h.submitted = [];
   h.ledger = 1000;
   h.refitExtra = 0n;
+  h.refillExtra = 0n;
 });
 
 describe("feeAccountSubmitAndPoll", () => {
@@ -161,6 +165,30 @@ describe("feeAccountSubmitAndPoll", () => {
     ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(FeeBudgetEnded);
     expect((err as FeeBudgetEnded).reason).toBe(reason);
+    expect(h.submitted).toEqual([]);
+  });
+
+  it.each(ENDED)("refuses a fee that would not leave room for a refill when the entry is %s", async (reason, entry, ledger) => {
+    h.ledger = ledger;
+    const err = await feeAccountSubmitAndPoll(
+      signedTx((XLM * 8n) / 100n),
+      kp,
+      fee,
+      server({ balances: [XLM + XLM / 10n], ...entry }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FeeBudgetEnded);
+    expect((err as FeeBudgetEnded).reason).toBe(reason);
+    expect(h.submitted).toEqual([]);
+  });
+
+  it("refuses a fee that would not leave room for a refill when the account cannot fund it", async () => {
+    const err = await feeAccountSubmitAndPoll(
+      signedTx((XLM * 8n) / 100n),
+      kp,
+      fee,
+      server({ balances: [XLM + XLM / 10n], refillError: "HostError: balance is not sufficient" }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FeeRefillFailed);
     expect(h.submitted).toEqual([]);
   });
 
@@ -215,16 +243,33 @@ describe("feeAccountSubmitAndPoll: the fee F pays", () => {
     expect(h.submitted).toEqual([]);
   });
 
-  it("refuses a refill whose fee F cannot pay above its reserve", async () => {
-    h.refitExtra = XLM;
+  it("sends without a refill when F cannot pay the refill's fee and the action's fee fits", async () => {
+    h.refillExtra = XLM;
+    await feeAccountSubmitAndPoll(signedTx(XLM / 10n), kp, fee, server({ balances: [XLM + XLM / 2n] }));
+    expect(h.submitted).toEqual([{ fn: "transfer", sequence: "501", signer: F }]);
+  });
+
+  it("refuses when F can pay neither the refill's fee nor the action's", async () => {
+    h.refillExtra = XLM;
     const err = await feeAccountSubmitAndPoll(
       signedTx(XLM / 10n),
       kp,
       fee,
-      server({ balances: [XLM + XLM / 2n, 5n * XLM] }),
+      server({ balances: [XLM + XLM / 50n] }),
     ).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(FeeTooHigh);
-    expect((err as FeeTooHigh).spendable).toBe(XLM / 2n);
+    expect(err).toBeInstanceOf(FeeAccountTooLow);
+    expect(h.submitted).toEqual([]);
+  });
+
+  it("keeps room for a refill when F cannot pay the refill's fee", async () => {
+    h.refillExtra = XLM;
+    const err = await feeAccountSubmitAndPoll(
+      signedTx((XLM * 8n) / 100n),
+      kp,
+      fee,
+      server({ balances: [XLM + XLM / 10n] }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FeeAccountTooLow);
     expect(h.submitted).toEqual([]);
   });
 });
