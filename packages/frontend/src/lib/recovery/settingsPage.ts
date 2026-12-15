@@ -14,6 +14,14 @@
  * working there; `moveCard` offers the switch to the deployment's stack
  * with every setting kept. The switch is a reconfiguration the controller
  * being left evaluates, so under `protected` the helpers approve it there.
+ *
+ * Only an account running the deployment's account code is offered the
+ * switch. An account on earlier code may install a recovery rule through
+ * hooks the deployment's controller doesn't have: an October mainnet
+ * account calls `install`, which the current controller lacks, so its
+ * `apply_doc` fails in simulation (nidohq/nido#442). Its recovery keeps
+ * working at its own controller; moving to the current stack means a new
+ * account.
  */
 
 import { docHash, perch, type PolicyDoc } from '@nidohq/passkey-sdk';
@@ -21,6 +29,7 @@ import { esc } from '../html.js';
 import { toast } from '../toast.js';
 import { markBackupSetUp } from '../recoveryBackupPrompt.js';
 import {
+  accountWasmHash,
   applyDoc,
   currentOrFirstDoc,
   latestLedger,
@@ -82,19 +91,33 @@ export async function mountRecoverySettings(root: HTMLElement, account: string |
   if (state.gate?.authorized_attempt != null) root.append(attemptCard(account, state));
   // Nothing reconfigures while an attempt is authorized (Perch spec §10).
   else if (state.summary) {
-    const move = moveCard(account, state);
+    const move = await moveCard(account, state);
     if (move) root.append(move);
   }
   root.append(configureCard(account, state));
 }
 
 /** The owner's switch of recovery from an earlier controller (and pool) to
- *  the deployment's, keeping every setting and the published baseline. */
-function moveCard(account: string, state: RecoveryState): HTMLElement | undefined {
+ *  the deployment's, keeping every setting and the published baseline.
+ *  An account on earlier account code is told its recovery stays where it
+ *  is instead (see the file comment). */
+async function moveCard(account: string, state: RecoveryState): Promise<HTMLElement | undefined> {
   const deployment = requireDeployment();
   const current = perch.recoveryFromWire(state.doc!.recovery!);
   const drift = perch.recoveryStackDrift(deployment, current);
   if (!drift.controller && !drift.zk) return undefined;
+  // A failed read offers nothing: the move is optional, and a wrong offer
+  // leaves the owner holding a recovery kit that was never enrolled.
+  const code = await accountWasmHash(account).catch(() => undefined);
+  if (code === undefined) return undefined;
+  if (code !== deployment.accountWasmHash) {
+    return card(
+      'Recovery service',
+      `<p style="margin:0;font-size:13.5px;">Your recovery runs at an earlier recovery service ` +
+        `(<code class="mono" style="word-break:break-all;">${esc(current.controller)}</code>), and keeps working there. ` +
+        'This Nido can’t move it to the one Nido sets up today. Your recovery kit and settings stay as they are.</p>',
+    );
+  }
   const c = card(
     'Move recovery to the current service',
     `<p style="margin:0;font-size:13.5px;">Your recovery runs at an earlier recovery service ` +
@@ -137,7 +160,16 @@ function moveCard(account: string, state: RecoveryState): HTMLElement | undefine
       // The restore point stays: read it at the controller being left, and
       // publish the same bytes at the new one once the account adopts it.
       const baseline = moved.baseline ? await recoveryClient().baseline(account) : undefined;
-      await apply(account, state, perch.withRecovery(state.doc!, moved), status);
+      try {
+        await apply(account, state, perch.withRecovery(state.doc!, moved), status);
+      } catch (e) {
+        // `apply_doc` is all-or-nothing: say so, so the owner keeps the kit
+        // that still works rather than the new one.
+        throw new Error(
+          `${errorText(e)} Nothing changed: your recovery stays where it is` +
+            (newKit ? ', your current recovery kit still works, and the new one was not enrolled.' : '.'),
+        );
+      }
       if (baseline) {
         status.textContent = 'Saving your restore point at the new service…';
         const op = await recoveryClient().publishBaseline(account, baseline);
