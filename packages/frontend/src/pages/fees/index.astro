@@ -153,8 +153,14 @@ import Icon from '../../components/Icon.astro';
       $('fees-progress').textContent = text ?? '';
     };
 
+    let entryClosed = false;
+
     async function render(): Promise<void> {
       const view = await readFeeAccountView(acct, passkey, chain);
+      entryClosed = view.entry?.state === 'closed';
+      buttons.close.textContent = entryClosed
+        ? 'Stop paying from your fee account'
+        : 'End the budget for good and stop paying from it';
       const actions = feeActions(view);
       for (const [a, b] of Object.entries(buttons)) b.hidden = !actions.includes(a as FeeAction);
       if (view.toMove > 0) {
@@ -222,7 +228,7 @@ import Icon from '../../components/Icon.astro';
       return run('Your fee budget is renewed', () => renewFeeBudget(acct, passkey, { chain }));
     });
     buttons.close.addEventListener('click', () => {
-      progress('Confirm ending the budget with your passkey…');
+      if (!entryClosed) progress('Confirm ending the budget with your passkey…');
       return run(closedText(buildPayer()), () => closeFeeBudget(acct, passkey, { chain }));
     });
 

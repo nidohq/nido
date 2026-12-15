@@ -12,8 +12,11 @@ import { NETWORK_NAME } from '../network';
 export const FEE_ACCOUNT_FLAG: boolean = import.meta.env.PUBLIC_FEE_ACCOUNT === 'true';
 
 /** Perch's shared fee-budget contract on testnet (stellar-registry/perch#225),
- *  wasm sha256 81d286a92e490c28d6eee6c902cd1f18e0f6588ba7966ddf3ffd7251ef89c22e.
- *  No other network has one. */
+ *  wasm sha256 81d286a92e490c28d6eee6c902cd1f18e0f6588ba7966ddf3ffd7251ef89c22e:
+ *  an instance built from Perch main's source (83d1143, perch#227) and
+ *  deployed for testnet. It moves to the address Perch publishes in
+ *  `vendor/perch/deployments/testnet.json` once the fee budget is published
+ *  through Perch's release path. No other network has one. */
 export const FEE_BUDGET_TESTNET = 'CAYP32PVC7JX6IAF3W7UEYQOCBQ2YVSTTPWHEU4E3YVPTVX7SHG4GZBL';
 
 /** This build's fee-budget contract, or `''` where there is none. */

@@ -355,6 +355,14 @@ describe("renewFeeBudget and closeFeeBudget", () => {
     expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toBeNull();
   });
 
+  it("forgets the record of an entry that already reads closed without sending anything", async () => {
+    const { t, store } = enrolled(entryFor(F, { closed: true }), 4n * XLM);
+    await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(t.calls).toEqual([]);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toBeNull();
+    expect(feeActions(await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store))).toEqual(["turn-on"]);
+  });
+
   it("refuses to renew or close where the account is not enrolled here", async () => {
     const t = fakeChain();
     await expect(renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store: memStore() })).rejects.toThrow(/not turned on/);
@@ -435,7 +443,7 @@ describe("the Fees page's view", () => {
       ledger: 1000,
       toMove: 0,
     });
-    expect(feeActions(view("closed"))).toEqual(["renew"]);
+    expect(feeActions(view("closed"))).toEqual(["renew", "close"]);
     expect(feeActions(view("expired"))).toEqual(["renew", "close"]);
   });
 
