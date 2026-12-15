@@ -143,6 +143,8 @@ describe('budget config', () => {
     expect(keys).toEqual([...keys].sort());
     expect(keys).toEqual(['cap', 'executor', 'expires', 'fee', 'low', 'target', 'token', 'treasury']);
     expect(entries[0]!.val.type).toBe('scvI128');
+    expect(entries[4]!.val.type).toBe('scvI128');
+    expect(entries[5]!.val.type).toBe('scvI128');
     expect(entries[2]!.val.type).toBe('scvU32');
     expect(configFromNative(scValToNative(v))).toEqual(config());
   });
