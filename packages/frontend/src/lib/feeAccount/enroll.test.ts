@@ -484,6 +484,21 @@ describe("moving the fee account after a recovery", () => {
     expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
   });
 
+  it("has the move pending while the read at completion has not returned", async () => {
+    const store = memStore();
+    const c = fakeChain({ entries: [entryFor(OLD)] });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const entries = c.chain.entries;
+    const slow: FeeChain = { ...c.chain, entries: async (a) => (await held, entries(a)) };
+    const reading = feeAccountToMove(ACCOUNT, slow, store);
+    // The page is left here: the Fees page still offers the move.
+    expect(feeActions(await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store))).toEqual(["move"]);
+    release();
+    expect(await reading).toBe(true);
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBe(1);
+  });
+
   it("still offers the move on the Fees page when the read at completion fails", async () => {
     const store = memStore();
     const c = fakeChain({ entries: [entryFor(OLD)] });
