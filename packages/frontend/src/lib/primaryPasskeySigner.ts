@@ -124,7 +124,8 @@ async function prepareInvocation(
   //    Relayer path: no ephemeral G is created or funded — recording-mode
   //    simulation just needs SOME existing on-chain source account, so we use
   //    the relayer's (public) fund address. It never signs and never pays here.
-  //    Classic path: friendbot-funded ephemeral G as before.
+  //    Classic path: friendbot-funded ephemeral G as before, or the key the
+  //    caller holds when that is the override.
   //    Fee-account path: the account's own fee account, F, which signs and
   //    pays once its key is back from the ceremony.
   const submitter = override instanceof Keypair ? override : path === 'classic' ? await getSubmitter() : null;

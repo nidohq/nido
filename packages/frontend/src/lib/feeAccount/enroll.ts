@@ -235,7 +235,7 @@ export async function pauseFeeBudget(
   feeAccount.forgetFeeAccountRecord(account, passkey, store);
 }
 
-/** Roughly when `ledger` closes, from `now` and the latest ledger, at
+/** Roughly when ledger `target` closes, from `now` and the latest ledger, at
  *  testnet's 5 seconds a ledger. */
 export function ledgerDate(target: number, latest: number, now = Date.now()): Date {
   return new Date(now + (target - latest) * 5_000);
