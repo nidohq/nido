@@ -228,8 +228,8 @@ export async function renewFeeBudget(
   return next;
 }
 
-/** Close the account's entry and stop paying from F here: the account
- *  submits through the build's path again. */
+/** Close the account's entry, unless it already reads closed, and stop
+ *  paying from F here: the account submits through the build's path again. */
 export async function closeFeeBudget(
   account: string,
   passkey: string,
@@ -237,13 +237,14 @@ export async function closeFeeBudget(
 ): Promise<void> {
   const { chain, store } = deps;
   const record = enrolledRecord(account, passkey, store);
-  await chain.execute(
-    account,
-    feeAccount.closeCall(FEE_BUDGET_CONTRACT, account, record.index),
-    budgetCallPayer(await chain.balance(record.feeAccount)),
-  );
-  if (!(await chain.entries(account))[record.index]?.closed) {
-    throw new Error("Closing the fee budget did not reach the chain.");
+  const closed = async () => (await chain.entries(account))[record.index]?.closed === true;
+  if (!(await closed())) {
+    await chain.execute(
+      account,
+      feeAccount.closeCall(FEE_BUDGET_CONTRACT, account, record.index),
+      budgetCallPayer(await chain.balance(record.feeAccount)),
+    );
+    if (!(await closed())) throw new Error("Closing the fee budget did not reach the chain.");
   }
   feeAccount.forgetFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store);
 }
