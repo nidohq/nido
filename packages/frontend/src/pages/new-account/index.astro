@@ -348,7 +348,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   } from "../../lib/newAccount/hybridSetup";
   import { browserTry, prfBlockedHere, prfCreateGoesToSecurityKeys, setBrowserTry } from "../../lib/pqKey/prf";
   import { verifyHybridSetup } from "../../lib/newAccount/verifyNewAccount";
-  import { feeAccountEnabled } from "../../lib/feeAccount/config";
+  import { FEE_BUDGET_CONTRACT, feeAccountEnabled } from "../../lib/feeAccount/config";
   import { rpcFeeChain } from "../../lib/feeAccount/chain";
   import { feeAccountPrf, finishNewFeeAccount } from "../../lib/feeAccount/create";
   import { createFeeAccount } from "../../lib/feeAccount/enroll";
@@ -1084,7 +1084,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   // reload, otherwise one prompt.
   async function resumeFeePrf(): Promise<Uint8Array | null> {
     if (feePrf !== undefined) return feePrf;
-    const record = sdkFeeAccount.loadFeeAccountRecord(contractId!, feePasskey());
+    const record = sdkFeeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, contractId!, feePasskey());
     feePrf = record?.source === "local" ? null : await feeAccountPrf(mainKeyPlan, prfEnabledAtCreate, readFeePrf);
     return feePrf;
   }
