@@ -83,24 +83,30 @@ export const TESTNET: PerchDeployment = {
 
 /** Perch's mainnet release (`vendor/perch/deployments/mainnet.json`, at the
  *  submodule's pin) and Nido's factory, as its record (`factory.mainnet.json`,
- *  written by `scripts/deploy-factory.sh`) names it. Built from the same
- *  source commit as `TESTNET` (`c135aca2`), so every pinned address differs
- *  only where mainnet's deploy is necessarily distinct (the factory and the
- *  stateless registry). */
+ *  written by `scripts/deploy-factory.sh`) names it.
+ *
+ *  The current stack (perch-account 0.6.0, perch/verifiers, the ML-DSA
+ *  verifier) as stellar-registry/perch#223 and #224 deployed it: the stack
+ *  under `perch/constructorless` (`CC236AK2…`), the verifiers under mainnet
+ *  `perch/verifiers` (`CCDCKRUV…`). `factory` is the one
+ *  `just deploy-factory theahaco mainnet` deployed on 2026-12-14. */
 export const MAINNET: PerchDeployment = {
   network: 'Public Global Stellar Network ; September 2015',
-  factory: 'CBHERM3IKL2QLLJWNPBTATIHVFNT3FLFZKPFG4L2X7CHUPRLJHGC3FAC',
-  webauthnVerifier: 'CCTFLCCC5DK4BM5DVUK3RYF2YVPB4QTGRKFGGOGN2WKG5IJMWEH3LTGJ',
+  factory: 'CA4EB7Z2QFF37KPOSERA5JKOQUG7EOO7HNEVSEUAS7XLERUUSN6AL22A',
+  webauthnVerifier: 'CAJYT3CE5LZ65BXR4E5EHVLXX3BAYKS6XJL5AQU25FOBRDXXBLS6TTP7',
+  webauthnVerifierName: 'perch-webauthn-verifier@0.1.3',
+  mldsaVerifier: 'CC6SP5ILCHK27IBDSNRL5Q5GYYHJU3UYWHBFQX4YOGCE6QWPDAG3BYCG',
+  mldsaVerifierName: 'perch-mldsa-verifier@0.2.0',
   statelessRegistry: 'CC236AK2RX7MUO7BV7JYDDW5KHZ3X7YYJOJKCVDC543BQBNNSUCZB7NN',
-  docCompiler: 'CB65ACZRA777XHGEKVX46LEU2ZSUAL2UQY2PKMVDL7KJTDHRTX5MTBQD',
-  interpreter: 'CCLU4UY5D7JLAQJCHBHEFN7ACFZXDPHCQXA7L6MT5ALIHRPQ7BGIVMTC',
-  spendingLimit: 'CAD75KDQREQCGN3HIKMAVYKZWRGOFQYDZSXB4ILFSR6OHKTJ5UDNSOKU',
-  recoveryController: 'CD67NUU74YA5UTPD2DDBDGKTMWHBYZVLO2K3PUEC362A6WN2OKJ5I7ZN',
-  zkPool: 'CB762AC3OEH7AYDMU3YH6SCUKKWUXNXI6WLVKK4MC2NGJBX2DJSWEFHJ',
-  zkAdapter: 'CB3KP2O7E6IDNNO23F7GVCAPZGFA6XGERYY633PIGQMASYPY2XRRLXS3',
+  docCompiler: 'CA7RFDJ23YGZK42RBHM74SOA6PGXRPLBAA62CF3RUYWQEDJXKPABG7AF',
+  interpreter: 'CDVUDDLJXZF7XJAFFKO5BDKYVWRXKMO2XZGXUH2D4NFOW5Q52C2T2ERH',
+  spendingLimit: 'CCTVLB2DIOUL6AZVSWCK7R5M6RQPB3AK7VQSHVEXCJXXR4TLDGLHKKOP',
+  recoveryController: 'CBTQBCCMOO3OP6KZDJ72T2CSUEEJEVN2NVDXU2FTVE564H6HN2P4FOPV',
+  zkPool: 'CA6YOJYFRAJWM2D5E5K6GUHQEIBOHQX6H3BM3EEBEH5C3KI373M5GFRC',
+  zkAdapter: 'CBYB46MEDIOAPFGFGT5XUF6VXK2AO2KKHM5ZKPBB7WGUII7TLUYU2FV7',
   circuitId: '9e39c41f4f35aad43e64b255dfe3ba13f10e8c9d36d6f56fce23c2d97c0a0b4a',
   treeDepth: 32,
-  accountWasmHash: '2c976bfd98678f3b6fcf5514420a81ef5e5b9fc1c5b6c60ec6f2dd64448479d5',
+  accountWasmHash: 'b7cbceb23296d8fb4ee06f1aa4fbf05ca2b92479019e498c2f610ecf2581215c',
 };
 
 /** A Perch deployment manifest (`deployments/<network>.json`), the fields
