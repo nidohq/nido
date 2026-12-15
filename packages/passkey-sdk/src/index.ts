@@ -134,6 +134,6 @@ export * from './friendSigning.js';
 export * as perch from './perch/index.js';
 
 /** The fee account: F's key from the passkey, its fee-budget entry and the
- *  calls that open, approve, refill and pause it, and this browser's record
+ *  calls that open, approve, refill and close it, and this browser's record
  *  of it. */
 export * as feeAccount from './feeAccount/index.js';

@@ -25,7 +25,7 @@ import {
   loadFeeAccountRecord,
   localFeeKeypair,
   openCall,
-  pauseCall,
+  closeCall,
   planRefill,
   refillOperation,
   refillRefusal,
@@ -34,6 +34,7 @@ import {
   statusArgs,
   type BudgetConfig,
   type BudgetStatus,
+  feeBudgetError,
 } from './index.js';
 
 const XLM = 10_000_000n;
@@ -58,7 +59,7 @@ function config(over: Partial<BudgetConfig> = {}): BudgetConfig {
 }
 
 function status(over: Partial<BudgetStatus> = {}, cfg: Partial<BudgetConfig> = {}): BudgetStatus {
-  return { config: config(cfg), spent: 0n, paused: false, ...over };
+  return { config: config(cfg), spent: 0n, closed: false, ...over };
 }
 
 function memStore() {
@@ -140,7 +141,7 @@ describe('budget config', () => {
     const keys = entries.map((e) => xdr.expectUnionVariant(e.key, 'scvSymbol').sym.toString());
     expect(keys).toEqual([...keys].sort());
     expect(keys).toEqual(['cap', 'executor', 'expires', 'fee', 'low', 'target', 'token', 'treasury']);
-    expect(entries[0]!.val.type).toBe('scvU64');
+    expect(entries[0]!.val.type).toBe('scvI128');
     expect(entries[2]!.val.type).toBe('scvU32');
     expect(configFromNative(scValToNative(v))).toEqual(config());
   });
@@ -156,6 +157,7 @@ describe('budget config', () => {
     expect(() => configFromNative({ ...config(), cap: 5 })).toThrow(/cap/);
     expect(() => configFromNative({ ...config(), fee: 'nope' })).toThrow(/fee/);
     expect(() => configFromNative({ ...config(), expires: -1 })).toThrow(/expires/);
+    expect(() => configFromNative({ ...config(), cap: -1n })).toThrow(/cap/);
   });
 });
 
@@ -180,7 +182,7 @@ describe('planRefill (perch-fee-budget-core plan)', () => {
 describe('refillRefusal', () => {
   it('names why an entry ended', () => {
     expect(refillRefusal(status(), 1n * XLM, 500)).toBeNull();
-    expect(refillRefusal(status({ paused: true }), 1n * XLM, 500)).toBe('paused');
+    expect(refillRefusal(status({ closed: true }), 1n * XLM, 500)).toBe('closed');
     expect(refillRefusal(status(), 1n * XLM, 1_001)).toBe('expired');
     expect(refillRefusal(status({ spent: 48n * XLM }), 1n * XLM, 500)).toBe('cap-spent');
     expect(refillRefusal(status(), 3n * XLM, 500)).toBe('not-needed');
@@ -192,26 +194,26 @@ describe('refillRefusal', () => {
     const entries = [
       status({ spent: 10n * XLM }),
       status({}, { expires: 2_000 }),
-      status({ paused: true }, { expires: 9_000 }),
+      status({ closed: true }, { expires: 9_000 }),
       status({}, { expires: 400 }),
     ];
     expect(allowanceFor(entries, 500)).toEqual({ amount: 90n * XLM, expirationLedger: 2_000 });
-    expect(allowanceFor([status({ paused: true })], 500)).toBeNull();
+    expect(allowanceFor([status({ closed: true })], 500)).toBeNull();
   });
 });
 
 describe('budget calls', () => {
-  it('opens and pauses through the account', () => {
+  it('opens and closes through the account', () => {
     const open = openCall(BUDGETS, config());
     expect(open.target).toBe(BUDGETS);
     expect(open.fn).toBe('open');
     expect(open.fnArgs).toHaveLength(1);
     expect(configFromNative(scValToNative(open.fnArgs[0]!))).toEqual(config());
 
-    const pause = pauseCall(BUDGETS, C, 3);
-    expect(pause).toMatchObject({ target: BUDGETS, fn: 'pause' });
-    expect(pause.fnArgs.map((a) => scValToNative(a))).toEqual([C, 3]);
-    expect(pause.fnArgs[1]!.type).toBe('scvU32');
+    const close = closeCall(BUDGETS, C, 3);
+    expect(close).toMatchObject({ target: BUDGETS, fn: 'close' });
+    expect(close.fnArgs.map((a) => scValToNative(a))).toEqual([C, 3]);
+    expect(close.fnArgs[1]!.type).toBe('scvU32');
   });
 
   it('approves the budgets contract as spender', () => {
@@ -240,12 +242,18 @@ describe('budget calls', () => {
     const v = xdr.ScVal.scvMap([
       new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('checks'), val: nativeToScVal(4n, { type: 'u64' }) }),
       new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('config'), val: configToScVal(config()) }),
-      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('paused'), val: xdr.ScVal.scvBool(false) }),
-      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('spent'), val: nativeToScVal(12n * XLM, { type: 'u64' }) }),
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('closed'), val: xdr.ScVal.scvBool(false) }),
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('spent'), val: nativeToScVal(12n * XLM, { type: 'i128' }) }),
     ]);
-    expect(decodeStatus(v)).toEqual({ config: config(), spent: 12n * XLM, paused: false });
+    expect(decodeStatus(v)).toEqual({ config: config(), spent: 12n * XLM, closed: false });
     expect(decodeCount(nativeToScVal(2, { type: 'u32' }))).toBe(2);
     expect(() => decodeStatus(xdr.ScVal.scvBool(true))).toThrow(/struct/);
+    const negative = xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('closed'), val: xdr.ScVal.scvBool(false) }),
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('config'), val: configToScVal(config()) }),
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('spent'), val: nativeToScVal(-1n, { type: 'i128' }) }),
+    ]);
+    expect(() => decodeStatus(negative)).toThrow(/spent/);
   });
 });
 
@@ -255,20 +263,29 @@ describe('fee account record', () => {
   it('round-trips per account and passkey', () => {
     const s = memStore();
     const r = feeAccountRecord(F, 'prf-v1', 0);
-    saveFeeAccountRecord(C, pk, r, s);
-    expect(loadFeeAccountRecord(C, pk, s)).toEqual(r);
-    expect(loadFeeAccountRecord(C, pk.toLowerCase(), s)).toEqual(r);
-    expect(loadFeeAccountRecord(C, 'CD'.repeat(32), s)).toBeNull();
+    saveFeeAccountRecord(BUDGETS, C, pk, r, s);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toEqual(r);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk.toLowerCase(), s)).toEqual(r);
+    expect(loadFeeAccountRecord(BUDGETS, C, 'CD'.repeat(32), s)).toBeNull();
+  });
+
+  it('keeps a record to the fee-budget contract it was saved for', () => {
+    const s = memStore();
+    const other = StrKey.encodeContract(Buffer.alloc(32, 8));
+    saveFeeAccountRecord(BUDGETS, C, pk, feeAccountRecord(F, 'prf-v1', 0), s);
+    expect(loadFeeAccountRecord(other, C, pk, s)).toBeNull();
+    forgetFeeAccountRecord(other, C, pk, s);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toEqual(feeAccountRecord(F, 'prf-v1', 0));
   });
 
   it('refuses a malformed record', () => {
     const s = memStore();
-    saveFeeAccountRecord(C, pk, { v: 1, feeAccount: 'nope', source: 'prf-v1', index: null }, s);
-    expect(loadFeeAccountRecord(C, pk, s)).toBeNull();
-    saveFeeAccountRecord(C, pk, { v: 1, feeAccount: F, source: 'other' as 'local', index: null }, s);
-    expect(loadFeeAccountRecord(C, pk, s)).toBeNull();
-    saveFeeAccountRecord(C, pk, { v: 1, feeAccount: F, source: 'local', index: -1 }, s);
-    expect(loadFeeAccountRecord(C, pk, s)).toBeNull();
+    saveFeeAccountRecord(BUDGETS, C, pk, { v: 1, feeAccount: 'nope', source: 'prf-v1', index: null }, s);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toBeNull();
+    saveFeeAccountRecord(BUDGETS, C, pk, { v: 1, feeAccount: F, source: 'other' as 'local', index: null }, s);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toBeNull();
+    saveFeeAccountRecord(BUDGETS, C, pk, { v: 1, feeAccount: F, source: 'local', index: -1 }, s);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toBeNull();
     expect(() => feeAccountRecord(C, 'prf-v1', null)).toThrow(/G address/);
   });
 
@@ -276,9 +293,27 @@ describe('fee account record', () => {
     const s = memStore();
     const a = localFeeKeypair(C, pk, s);
     expect(localFeeKeypair(C, pk, s).publicKey()).toBe(a.publicKey());
-    saveFeeAccountRecord(C, pk, feeAccountRecord(a.publicKey(), 'local', null), s);
-    forgetFeeAccountRecord(C, pk, s);
-    expect(loadFeeAccountRecord(C, pk, s)).toBeNull();
+    saveFeeAccountRecord(BUDGETS, C, pk, feeAccountRecord(a.publicKey(), 'local', null), s);
+    forgetFeeAccountRecord(BUDGETS, C, pk, s);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toBeNull();
     expect(localFeeKeypair(C, pk, s).publicKey()).toBe(a.publicKey());
+  });
+});
+
+describe('feeBudgetError', () => {
+  it("names each of the contract's error codes", () => {
+    expect(feeBudgetError(new Error('HostError: Error(Contract, #1)'))).toBe('InvalidConfig');
+    expect(feeBudgetError('simulation failed: Error(Contract, #2)')).toBe('Closed');
+    expect(feeBudgetError(new Error('Error(Contract, #3)'))).toBe('NoRefill');
+    expect(feeBudgetError(new Error('Error(Contract, #4)'))).toBe('InvalidBalance');
+    expect(feeBudgetError(new Error('Error(Contract, #5)'))).toBe('NotFound');
+    expect(feeBudgetError(new Error('Error(Contract, #6)'))).toBe('InvalidAmount');
+  });
+
+  it('returns null for an unknown code or an error that is not a contract error', () => {
+    expect(feeBudgetError(new Error('Error(Contract, #7)'))).toBeNull();
+    expect(feeBudgetError(new Error('Error(WasmVm, MissingValue)'))).toBeNull();
+    expect(feeBudgetError(new Error('timeout'))).toBeNull();
+    expect(feeBudgetError(undefined)).toBeNull();
   });
 });

@@ -7,9 +7,10 @@
  *
  * - `open(config) -> u32`, authorized by the treasury: C calls it through
  *   `C.execute(budgets, open, [config])`.
- * - `refill(treasury, index) -> u64`, authorized by the entry's executor: F
+ * - `refill(treasury, index) -> i128`, authorized by the entry's executor: F
  *   submits it as the transaction source, so no passkey prompt.
- * - `pause(treasury, index)`, authorized by the treasury. Irreversible.
+ * - `close(treasury, index)`, authorized by the treasury. Ends the entry for
+ *   good: every later refill fails and nothing reopens it.
  * - `status(treasury, index)` and `count(treasury)`, so a wallet lists an
  *   account's entries from its address alone (after a recovery, when the old
  *   F can no longer be derived).
@@ -22,7 +23,56 @@
  */
 
 import { Address, Operation, nativeToScVal, scValToNative, type xdr } from '@stellar/stellar-sdk';
-import { configFromNative, configToScVal, u64Field, type BudgetConfig } from './config.js';
+import { configFromNative, configToScVal, amountField, type BudgetConfig } from './config.js';
+
+/**
+ * The fee-budget contract's errors, by the code its `Result`s carry
+ * (`perch-fee-budget` `Error`, stellar-registry/perch#227):
+ *
+ * - `InvalidConfig` (1): `open` refused the configuration.
+ * - `Closed` (2): the entry was closed; it never refills again.
+ * - `NoRefill` (3): the planner declined: F not below `low`, the entry
+ *   expired, or what is left of the cap does not cover the top-up.
+ * - `InvalidBalance` (4): the token reported a negative balance for F.
+ * - `NotFound` (5): no entry at `(treasury, index)`.
+ * - `InvalidAmount` (6): an amount did not convert between the token's
+ *   `i128` and the contract's arithmetic.
+ */
+export const FEE_BUDGET_ERRORS = {
+  1: 'InvalidConfig',
+  2: 'Closed',
+  3: 'NoRefill',
+  4: 'InvalidBalance',
+  5: 'NotFound',
+  6: 'InvalidAmount',
+} as const;
+
+export type FeeBudgetError = (typeof FEE_BUDGET_ERRORS)[keyof typeof FEE_BUDGET_ERRORS];
+
+/**
+ * The fee-budget error a failed call reports, from the host's
+ * `Error(Contract, #n)` in a simulation or submission error, or `null` when
+ * there is none or its code is not one of the contract's.
+ *
+ * The map covers only errors the fee-budget contract raises itself: a `status`
+ * read, or the budget's own refusal. Two kinds of call can fail with the same
+ * shape in another contract, and such an error must not be read through it:
+ *
+ * - A call through the account's `execute` can fail in whichever contract it
+ *   reaches.
+ * - `refill` makes a nested token `transfer_from`, which can fail with the
+ *   token's own `Error(Contract, #n)`, in the token's numbering. Codes 1 to 6
+ *   from a `refill` are therefore ambiguous.
+ *
+ * A caller that needs certainty checks which contract failed, for example in
+ * the diagnostic events.
+ */
+export function feeBudgetError(err: unknown): FeeBudgetError | null {
+  const text = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const m = /Error\(Contract, #(\d+)\)/.exec(text);
+  if (!m) return null;
+  return (FEE_BUDGET_ERRORS as Record<number, FeeBudgetError | undefined>)[Number(m[1])] ?? null;
+}
 
 /** A call the account makes through `execute`. */
 export interface AccountCall {
@@ -66,10 +116,10 @@ export function approveCall(args: {
   };
 }
 
-/** `C.execute(budgets, pause, [C, index])`. */
-export function pauseCall(budgets: string, account: string, index: number): AccountCall {
+/** `C.execute(budgets, close, [C, index])`. */
+export function closeCall(budgets: string, account: string, index: number): AccountCall {
   checkU32(index, 'index');
-  return { target: budgets, fn: 'pause', fnArgs: [addr(account), u32(index)] };
+  return { target: budgets, fn: 'close', fnArgs: [addr(account), u32(index)] };
 }
 
 /** `budgets.refill(C, index)`, for F to submit as the transaction source. */
@@ -98,7 +148,8 @@ export interface BudgetStatus {
   config: BudgetConfig;
   /** What refills have moved so far, in stroops. */
   spent: bigint;
-  paused: boolean;
+  /** Set once by `close`; never cleared. */
+  closed: boolean;
 }
 
 /** `status`'s return value, decoded. Fields the wallet does not read are
@@ -107,8 +158,8 @@ export function decodeStatus(v: xdr.ScVal): BudgetStatus {
   const n = scValToNative(v) as unknown;
   if (typeof n !== 'object' || n === null) throw new Error('fee budget: status is not a struct');
   const o = n as Record<string, unknown>;
-  if (typeof o.paused !== 'boolean') throw new Error('fee budget: paused is not a bool');
-  return { config: configFromNative(o.config), spent: u64Field(o, 'spent'), paused: o.paused };
+  if (typeof o.closed !== 'boolean') throw new Error('fee budget: closed is not a bool');
+  return { config: configFromNative(o.config), spent: amountField(o, 'spent'), closed: o.closed };
 }
 
 /** `count`'s return value, decoded. */
@@ -135,20 +186,20 @@ export function planRefill(
 /** Why a refill would be refused, from the wallet's point of view:
  *  `not-needed` while F is at or above `low`; the others end the entry, and
  *  the wallet offers renewal. `null` when a refill would go through. */
-export type RefillRefusal = 'paused' | 'expired' | 'cap-spent' | 'not-needed';
+export type RefillRefusal = 'closed' | 'expired' | 'cap-spent' | 'not-needed';
 
 export function refillRefusal(s: BudgetStatus, balance: bigint, ledger: number): RefillRefusal | null {
-  if (s.paused) return 'paused';
+  if (s.closed) return 'closed';
   if (ledger > s.config.expires) return 'expired';
   if (balance >= s.config.low) return 'not-needed';
   const plan = planRefill({ ...s.config, spent: s.spent }, balance, ledger);
   return plan ? null : 'cap-spent';
 }
 
-/** Whether an entry can still refill at `ledger`: not paused, not expired,
+/** Whether an entry can still refill at `ledger`: not closed, not expired,
  *  and with more than nothing left of its cap. */
 export function isLive(s: BudgetStatus, ledger: number): boolean {
-  return !s.paused && ledger <= s.config.expires && s.spent < s.config.cap;
+  return !s.closed && ledger <= s.config.expires && s.spent < s.config.cap;
 }
 
 /**

@@ -1,8 +1,8 @@
 /**
- * What this browser keeps about an account's fee account, per account and
- * passkey: F's address, the budget entry it refills from, and how its key
- * comes back. A device without a record rebuilds it at sign-in by deriving F
- * and reading the account's entries (`count`, `status`).
+ * What this browser keeps about an account's fee account, per fee-budget
+ * contract, account and passkey: F's address, the budget entry it refills
+ * from, and how its key comes back. A device without a record rebuilds it at
+ * sign-in by deriving F and reading the account's entries (`count`, `status`).
  *
  * A passkey with PRF needs no secret here: F is derived again at every
  * signature. A passkey without PRF gets a random F whose secret this browser
@@ -35,19 +35,21 @@ function defaultStore(): Store {
   return localStorage;
 }
 
-const recordKey = (account: string, passkey: string) => nidoKey(`fee-account:${account}:${passkey.toLowerCase()}`);
+const recordKey = (budgets: string, account: string, passkey: string) =>
+  nidoKey(`fee-account:${budgets}:${account}:${passkey.toLowerCase()}`);
 const secretKey = (account: string, passkey: string) =>
   nidoKey(`fee-account-secret:${account}:${passkey.toLowerCase()}`);
 
 const G_ADDRESS = /^G[A-Z2-7]{55}$/;
 
 export function loadFeeAccountRecord(
+  budgets: string,
   account: string,
   passkey: string,
   store: Pick<Store, 'getItem'> = defaultStore(),
 ): FeeAccountRecord | null {
   try {
-    const raw = store.getItem(recordKey(account, passkey));
+    const raw = store.getItem(recordKey(budgets, account, passkey));
     if (!raw) return null;
     const r = JSON.parse(raw) as Partial<FeeAccountRecord>;
     if (r.v !== 1 || typeof r.feeAccount !== 'string' || !G_ADDRESS.test(r.feeAccount)) return null;
@@ -61,21 +63,23 @@ export function loadFeeAccountRecord(
 }
 
 export function saveFeeAccountRecord(
+  budgets: string,
   account: string,
   passkey: string,
   record: FeeAccountRecord,
   store: Pick<Store, 'setItem'> = defaultStore(),
 ): void {
-  store.setItem(recordKey(account, passkey), JSON.stringify(record));
+  store.setItem(recordKey(budgets, account, passkey), JSON.stringify(record));
 }
 
 export function forgetFeeAccountRecord(
+  budgets: string,
   account: string,
   passkey: string,
   store: Pick<Store, 'removeItem'> = defaultStore(),
 ): void {
   // A browser-kept secret stays: its F may still hold XLM.
-  store.removeItem(recordKey(account, passkey));
+  store.removeItem(recordKey(budgets, account, passkey));
 }
 
 /** The browser-kept F of a passkey without PRF, made on first use. Its
