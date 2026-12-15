@@ -353,6 +353,17 @@ describe("renewFeeBudget and pauseFeeBudget", () => {
     expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toBeNull();
   });
 
+  it("sends nothing for an entry that already reads paused, and forgets the record", async () => {
+    const { t, store } = enrolled(entryFor(F, { paused: true }), 4n * XLM);
+    t.feeAccountFails = new FeeKeyUnavailable("This passkey gave no key for the fee account, so nothing was sent.");
+    const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
+    expect(view.entry?.state).toBe("paused");
+    expect(feeActions(view)).toEqual(["renew", "pause"]);
+    await pauseFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(t.calls).toEqual([]);
+    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toBeNull();
+  });
+
   it("pays for the pause from this browser's submitter when F's key cannot be produced here", async () => {
     const { t, store } = enrolled(entryFor(F), 4n * XLM);
     t.feeAccountFails = new FeeKeyUnavailable("This passkey gave no key for the fee account, so nothing was sent.");
@@ -439,7 +450,7 @@ describe("the Fees page's view", () => {
       entry: { index: 0, status: entryFor(F), state },
       ledger: 1000,
     });
-    expect(feeActions(view("paused"))).toEqual(["renew"]);
+    expect(feeActions(view("paused"))).toEqual(["renew", "pause"]);
     expect(feeActions(view("expired"))).toEqual(["renew", "pause"]);
   });
 

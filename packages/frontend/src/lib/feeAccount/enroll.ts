@@ -241,7 +241,8 @@ export async function renewFeeBudget(
 /** Pause the account's entry and stop paying from F here: the account
  *  submits through the build's path again. The passkey authorizes the
  *  pause and F only pays for it, so where F's key cannot be produced here
- *  (`FeeKeyUnavailable`) this browser's Friendbot-funded submitter pays. */
+ *  (`FeeKeyUnavailable`) this browser's Friendbot-funded submitter pays.
+ *  An entry that already reads paused is not paused again: nothing is sent. */
 export async function pauseFeeBudget(
   account: string,
   passkey: string,
@@ -249,15 +250,16 @@ export async function pauseFeeBudget(
 ): Promise<void> {
   const { chain, store } = deps;
   const record = enrolledRecord(account, passkey, store);
-  const call = feeAccount.pauseCall(FEE_BUDGET_CONTRACT, account, record.index);
-  try {
-    await chain.execute(account, call, budgetCallPayer(await chain.balance(record.feeAccount)));
-  } catch (err) {
-    if (!(err instanceof FeeKeyUnavailable)) throw err;
-    await chain.execute(account, call, 'classic');
-  }
-  if (!(await chain.entries(account))[record.index]?.paused) {
-    throw new Error("The fee budget's pause did not reach the chain.");
+  const paused = async () => (await chain.entries(account))[record.index]?.paused === true;
+  if (!(await paused())) {
+    const call = feeAccount.pauseCall(FEE_BUDGET_CONTRACT, account, record.index);
+    try {
+      await chain.execute(account, call, budgetCallPayer(await chain.balance(record.feeAccount)));
+    } catch (err) {
+      if (!(err instanceof FeeKeyUnavailable)) throw err;
+      await chain.execute(account, call, 'classic');
+    }
+    if (!(await paused())) throw new Error("The fee budget's pause did not reach the chain.");
   }
   feeAccount.forgetFeeAccountRecord(account, passkey, store);
 }

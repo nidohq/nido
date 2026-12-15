@@ -44,13 +44,6 @@ export function feeActions(view: FeeAccountView): FeeAction[] {
   if (!view.record) return ['turn-on'];
   // Known F, but its entry or allowance never confirmed here.
   if (view.record.index === null || !view.entry) return ['finish'];
-  switch (view.entry.state) {
-    case 'live':
-      return ['pause'];
-    case 'paused':
-      return ['renew'];
-    default:
-      // Ended: renew, or pause it and go back to the build's path.
-      return ['renew', 'pause'];
-  }
+  // Paused or ended: renew, or pause it and go back to the build's path.
+  return view.entry.state === 'live' ? ['pause'] : ['renew', 'pause'];
 }
