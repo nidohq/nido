@@ -48,6 +48,10 @@ jobs:
       - name: Build frontend
         env:
           PUBLIC_STELLAR_NETWORK: testnet
+          # The fee account (#432): accounts can turn on paying their own
+          # fees from the Fees page. Testnet previews only; production and
+          # mainnet deploys leave it off.
+          PUBLIC_FEE_ACCOUNT: "true"
           # Gas abstraction via the self-hosted OZ Relayer (#72). SIM_SOURCE is
           # the relayer's public fund address (simulation-only tx source).
           PUBLIC_RELAYER_URL: https://nido.fly.dev
