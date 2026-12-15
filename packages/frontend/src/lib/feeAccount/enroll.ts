@@ -148,6 +148,29 @@ async function approveAllowance(account: string, fee: string, payer: () => Promi
   }
 }
 
+/** F for `account` and `passkey`: derived from the passkey's PRF output, or
+ *  a key kept in this browser where it has none. F is recorded before
+ *  anything is on chain, not yet enrolled, so a reload finds the same F, and
+ *  Friendbot creates it if it does not exist. */
+export async function createFeeAccount(
+  account: string,
+  passkey: string,
+  deps: { chain: FeeChain; prf: Uint8Array | null; store?: Store; onStep?(step: EnrollStep): void },
+): Promise<{ kp: Keypair; source: feeAccount.FeeKeySource }> {
+  const { chain, prf, store } = deps;
+  const source: feeAccount.FeeKeySource = prf ? 'prf-v1' : 'local';
+  const kp: Keypair = prf ? feeAccount.deriveFeeKeypair(prf) : feeAccount.localFeeKeypair(account, passkey, store);
+  const fee = kp.publicKey();
+  feeAccount.saveFeeAccountRecord(account, passkey, feeAccount.feeAccountRecord(fee, source, null), store);
+
+  if ((await chain.balance(fee)) === null) {
+    deps.onStep?.('fund');
+    await chain.fund(fee);
+    if ((await chain.balance(fee)) === null) throw new Error('The fee account was not created.');
+  }
+  return { kp, source };
+}
+
 /**
  * Turn the fee account on for `account` and this browser's passkey
  * (`passkey`, hex). `readPrf` runs the passkey ceremony that returns the
@@ -166,17 +189,8 @@ export async function enrollFeeAccount(
   const { chain, store } = deps;
   deps.onStep?.('key');
   const prf = await deps.readPrf();
-  const source: feeAccount.FeeKeySource = prf ? 'prf-v1' : 'local';
-  const kp: Keypair = prf ? feeAccount.deriveFeeKeypair(prf) : feeAccount.localFeeKeypair(account, passkey, store);
+  const { kp, source } = await createFeeAccount(account, passkey, { chain, prf, store, onStep: deps.onStep });
   const fee = kp.publicKey();
-  // Known before anything is on chain, so a reload finds the same F.
-  feeAccount.saveFeeAccountRecord(account, passkey, feeAccount.feeAccountRecord(fee, source, null), store);
-
-  if ((await chain.balance(fee)) === null) {
-    deps.onStep?.('fund');
-    await chain.fund(fee);
-    if ((await chain.balance(fee)) === null) throw new Error('The fee account was not created.');
-  }
 
   const payer = async (): Promise<Payer> =>
     budgetCallPayer(await chain.balance(fee)) === 'fee-account' ? kp : 'classic';

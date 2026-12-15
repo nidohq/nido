@@ -1,0 +1,195 @@
+import { describe, expect, it } from "vitest";
+import { Keypair, Operation, StrKey, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { feeAccount } from "@nidohq/passkey-sdk";
+import type { NewAccountChain, Payer } from "./chain";
+import { FEE_ACCOUNT_KEEPS, feeAccountPrf, finishNewFeeAccount, startingBalance, type CreateStep } from "./create";
+import { createFeeAccount } from "./enroll";
+import { BUDGET_CALL_FEE, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT } from "./config";
+import { NATIVE_SAC_ID } from "../network";
+import type { MainKeyPlan } from "../newAccount/hybridSetup";
+import { invokeContractOf } from "../testXdr";
+
+const XLM = 10_000_000n;
+const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 9));
+const PASSKEY = "cd".repeat(32);
+const PRF = Uint8Array.from({ length: 32 }, (_, i) => 200 - i);
+const F = feeAccount.deriveFeeKeypair(PRF).publicKey();
+
+function memStore() {
+  const m = new Map<string, string>();
+  return {
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => void m.set(k, v),
+    removeItem: (k: string) => void m.delete(k),
+  };
+}
+
+/** An in-memory chain that records who sent what: account calls (`execute`)
+ *  and F's own calls (`invokeAs`). Each call costs its payer `callCost`. */
+function fakeChain(opts: { balances?: Record<string, bigint> } = {}) {
+  const state = {
+    ledger: 2000,
+    balances: new Map(Object.entries(opts.balances ?? {})),
+    entries: [] as feeAccount.BudgetStatus[],
+    allowance: 0n,
+    allowanceExpires: 0,
+    funded: [] as string[],
+    sent: [] as { by: string; fn: string }[],
+    callCost: 6_000_000n,
+  };
+  const charge = (who: string) => state.balances.set(who, state.balances.get(who)! - state.callCost);
+  const payerName = (p: Payer) => (p instanceof Keypair ? p.publicKey() : p);
+  const chain: NewAccountChain = {
+    latestLedger: async () => state.ledger,
+    balance: async (a) => state.balances.get(a) ?? null,
+    fund: async (a) => {
+      state.funded.push(a);
+      state.balances.set(a, 10_000n * XLM);
+    },
+    entries: async (a) => (a === ACCOUNT ? state.entries.map((s) => ({ ...s })) : []),
+    allowance: async () => ({ amount: state.allowance, expirationLedger: state.allowanceExpires }),
+    execute: async (account, call, payer): Promise<xdr.ScVal | undefined> => {
+      expect(account).toBe(ACCOUNT);
+      state.sent.push({ by: payerName(payer), fn: call.fn });
+      if (payer instanceof Keypair) charge(payer.publicKey());
+      if (call.fn === "open") {
+        expect(call.target).toBe(FEE_BUDGET_CONTRACT);
+        state.entries.push({ config: feeAccount.configFromNative(scValToNative(call.fnArgs[0]!)), spent: 0n, paused: false });
+        return nativeToScVal(state.entries.length - 1, { type: "u32" });
+      }
+      if (call.fn === "approve") {
+        state.allowance = BigInt(scValToNative(call.fnArgs[2]!) as bigint);
+        state.allowanceExpires = Number(scValToNative(call.fnArgs[3]!));
+        return undefined;
+      }
+      throw new Error(`unexpected ${call.fn}`);
+    },
+    invokeAs: async (fee, operation) => {
+      const args = invokeContractOf(operation);
+      const fn = args.functionName.toString();
+      state.sent.push({ by: fee.publicKey(), fn });
+      charge(fee.publicKey());
+      if (fn === "transfer") {
+        const [from, to, amount] = args.args.map((a) => scValToNative(a));
+        expect(from).toBe(fee.publicKey());
+        state.balances.set(from as string, state.balances.get(from as string)! - (amount as bigint));
+        state.balances.set(to as string, (state.balances.get(to as string) ?? 0n) + (amount as bigint));
+      }
+      return "hash";
+    },
+  };
+  return Object.assign(state, { chain });
+}
+
+describe("feeAccountPrf", () => {
+  const read = async () => PRF;
+  const failRead = async (): Promise<Uint8Array | null> => {
+    throw new Error("no second prompt expected");
+  };
+
+  it("reuses the post-quantum plan's PRF read: one prompt serves both keys", async () => {
+    const plan = { kind: "hybrid", firstPrf: PRF } as unknown as MainKeyPlan;
+    expect(await feeAccountPrf(plan, true, failRead)).toBe(PRF);
+  });
+
+  it("reads once more where no plan read it (no ML-DSA verifier on this network)", async () => {
+    expect(await feeAccountPrf({ kind: "passkey-only", reason: "unavailable" }, undefined, read)).toBe(PRF);
+    expect(await feeAccountPrf(null, true, read)).toBe(PRF);
+  });
+
+  it("gives none, with no prompt, for a passkey without PRF or a browser that was not asked", async () => {
+    expect(await feeAccountPrf(null, false, failRead)).toBeNull();
+    expect(await feeAccountPrf({ kind: "passkey-only", reason: "no-prf" }, undefined, failRead)).toBeNull();
+    expect(await feeAccountPrf({ kind: "passkey-only", reason: "browser" }, undefined, failRead)).toBeNull();
+  });
+});
+
+describe("startingBalance", () => {
+  it("hands the account everything above F's reserve, target and one call's fee", () => {
+    expect(FEE_ACCOUNT_KEEPS).toBe(FEE_ACCOUNT_RESERVE + 5n * XLM + BUDGET_CALL_FEE);
+    expect(startingBalance(10_000n * XLM)).toBe(10_000n * XLM - FEE_ACCOUNT_KEEPS);
+  });
+
+  it("sends nothing once F is down to what it keeps, so a landed transfer is not repeated", () => {
+    expect(startingBalance(FEE_ACCOUNT_KEEPS + BUDGET_CALL_FEE - 1n)).toBe(0n);
+    expect(startingBalance(FEE_ACCOUNT_KEEPS)).toBe(0n);
+    expect(startingBalance(null)).toBe(0n);
+  });
+});
+
+describe("creating an account with a fee account", () => {
+  it("creates F before the account, then F funds the account and pays its budget calls: never the relayer", async () => {
+    const t = fakeChain();
+    const store = memStore();
+
+    // Before deploy: F is recorded, not enrolled, and created by Friendbot.
+    const { kp } = await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, store });
+    expect(kp.publicKey()).toBe(F);
+    expect(t.funded).toEqual([F]);
+    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toEqual({ v: 1, feeAccount: F, source: "prf-v1", index: null });
+
+    // F submits create_account (the page does, through invokeAs).
+    await t.chain.invokeAs(kp, nullCreateAccount());
+
+    const steps: CreateStep[] = [];
+    const { record, sent } = await finishNewFeeAccount(ACCOUNT, PASSKEY, {
+      chain: t.chain,
+      prf: PRF,
+      store,
+      onStep: (s) => steps.push(s),
+    });
+
+    expect(t.funded).toEqual([F]);
+    expect(record).toEqual({ v: 1, feeAccount: F, source: "prf-v1", index: 0 });
+    expect(t.sent).toEqual([
+      { by: F, fn: "create_account" },
+      { by: F, fn: "transfer" },
+      { by: F, fn: "open" },
+      { by: F, fn: "approve" },
+    ]);
+    // The account got everything above what F keeps; F paid the budget
+    // calls out of that and still sits above `low`.
+    expect(t.balances.get(ACCOUNT)).toBe(sent);
+    expect(sent).toBe(10_000n * XLM - 6_000_000n - FEE_ACCOUNT_KEEPS);
+    expect(t.balances.get(F)!).toBeGreaterThan(2n * XLM);
+    expect(t.entries[0]!.config).toMatchObject({ treasury: ACCOUNT, fee: F, executor: F, token: NATIVE_SAC_ID });
+    expect(t.allowance).toBe(50n * XLM);
+    expect(steps).toEqual(["balance", "key", "open", "approve", "done"]);
+  });
+
+  it("finishes again after an interruption without sending the balance twice or opening a second entry", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, store });
+    const first = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, store });
+    const accountBalance = t.balances.get(ACCOUNT);
+
+    const again = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, store });
+    expect(again.sent).toBe(0n);
+    expect(again.record).toEqual(first.record);
+    expect(t.balances.get(ACCOUNT)).toBe(accountBalance);
+    expect(t.entries).toHaveLength(1);
+    expect(t.sent.filter((c) => c.fn === "transfer")).toHaveLength(1);
+    expect(t.sent.filter((c) => c.fn === "open")).toHaveLength(1);
+  });
+
+  it("gives a passkey without PRF an F kept in this browser, the same one at every step", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    const { kp } = await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store });
+    const { record } = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store });
+    expect(record).toMatchObject({ feeAccount: kp.publicKey(), source: "local", index: 0 });
+    expect(t.funded).toEqual([kp.publicKey()]);
+    expect(new Set(t.sent.map((c) => c.by))).toEqual(new Set([kp.publicKey()]));
+  });
+});
+
+/** A stand-in for the factory's create_account: its name is all the fake
+ *  chain looks at. */
+function nullCreateAccount(): xdr.Operation {
+  return Operation.invokeContractFunction({
+    contract: StrKey.encodeContract(Buffer.alloc(32, 1)),
+    function: "create_account",
+    args: [],
+  });
+}

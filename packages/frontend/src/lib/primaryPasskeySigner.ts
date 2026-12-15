@@ -426,6 +426,9 @@ export async function applyDocWithPasskey(args: {
   /** Also ask the signing ceremony for a PRF output (on a rule without the
    *  derived key: a hybrid rule's ceremony already asks for its own). */
   prf?: PrfRequest;
+  /** Who submits and pays, in place of the account's submit path: a new
+   *  account's fee account before it is enrolled. */
+  submitter?: SubmitterOverride;
 }): Promise<{ hash: string; revision: bigint }> {
   const cred = loadCredential(args.account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
@@ -457,7 +460,7 @@ export async function applyDocWithPasskey(args: {
         approvalValidUntil,
         expectedRevision,
       });
-      const prepared = await prepareInvocation(tx.operations[0]!, account);
+      const prepared = await prepareInvocation(tx.operations[0]!, account, args.submitter);
       preparedPayer = prepared;
       return {
         signaturePayload: prepared.signaturePayload,
