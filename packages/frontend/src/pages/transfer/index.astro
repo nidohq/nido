@@ -549,7 +549,7 @@ import Icon from "../../components/Icon.astro";
       });
 
       // Validate + price the transfer before prompting for the passkey.
-      const preview = await previewOperation({ operation });
+      const preview = await previewOperation({ operation, account: contractId });
       if (!preview.ok) {
         showError(`This transfer can't go through: ${preview.error}`);
         return;
