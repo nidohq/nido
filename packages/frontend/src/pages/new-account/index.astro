@@ -1527,6 +1527,8 @@ import { NETWORK_LABEL } from "../../lib/network";
       } catch (err: any) {
         if (err instanceof PrfMismatch || err instanceof NoPrf) {
           mainKeyPlan = { kind: "passkey-only", reason: "no-prf" };
+          feePrf = null;
+          feeKey = null;
           pqSettled = true;
           $checkPq.classList.add("hidden");
           $pqSkippedNote.textContent = err.message;

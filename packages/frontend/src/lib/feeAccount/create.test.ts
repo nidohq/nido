@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Keypair, Operation, StrKey, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { feeAccount } from "@nidohq/passkey-sdk";
 import type { NewAccountChain, Payer } from "./chain";
-import { FEE_ACCOUNT_KEEPS, feeAccountPrf, finishNewFeeAccount, startingBalance, type CreateStep } from "./create";
+import { FEE_ACCOUNT_KEEPS, feeAccountPrf, finishNewFeeAccount, startingBalance } from "./create";
 import { createFeeAccount } from "./enroll";
 import { BUDGET_CALL_FEE, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT } from "./config";
 import { NATIVE_SAC_ID } from "../network";
@@ -102,6 +102,13 @@ describe("feeAccountPrf", () => {
     expect(await feeAccountPrf({ kind: "passkey-only", reason: "no-prf" }, undefined, failRead)).toBeNull();
     expect(await feeAccountPrf({ kind: "passkey-only", reason: "browser" }, undefined, failRead)).toBeNull();
   });
+
+  it("gives none, with no prompt, on a browser that must not be asked, whatever the plan's reason", async () => {
+    const FIREFOX_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0";
+    const unavailable: MainKeyPlan = { kind: "passkey-only", reason: "unavailable" };
+    expect(await feeAccountPrf(unavailable, undefined, failRead, FIREFOX_MAC, memStore())).toBeNull();
+    expect(await feeAccountPrf(null, true, failRead, FIREFOX_MAC, memStore())).toBeNull();
+  });
 });
 
 describe("startingBalance", () => {
@@ -131,13 +138,7 @@ describe("creating an account with a fee account", () => {
     // F submits create_account (the page does, through invokeAs).
     await t.chain.invokeAs(kp, nullCreateAccount());
 
-    const steps: CreateStep[] = [];
-    const { record, sent } = await finishNewFeeAccount(ACCOUNT, PASSKEY, {
-      chain: t.chain,
-      prf: PRF,
-      store,
-      onStep: (s) => steps.push(s),
-    });
+    const record = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, store });
 
     expect(t.funded).toEqual([F]);
     expect(record).toEqual({ v: 1, feeAccount: F, source: "prf-v1", index: 0 });
@@ -149,12 +150,10 @@ describe("creating an account with a fee account", () => {
     ]);
     // The account got everything above what F keeps; F paid the budget
     // calls out of that and still sits above `low`.
-    expect(t.balances.get(ACCOUNT)).toBe(sent);
-    expect(sent).toBe(10_000n * XLM - 6_000_000n - FEE_ACCOUNT_KEEPS);
+    expect(t.balances.get(ACCOUNT)).toBe(10_000n * XLM - 6_000_000n - FEE_ACCOUNT_KEEPS);
     expect(t.balances.get(F)!).toBeGreaterThan(2n * XLM);
     expect(t.entries[0]!.config).toMatchObject({ treasury: ACCOUNT, fee: F, executor: F, token: NATIVE_SAC_ID });
     expect(t.allowance).toBe(50n * XLM);
-    expect(steps).toEqual(["balance", "key", "open", "approve", "done"]);
   });
 
   it("finishes again after an interruption without sending the balance twice or opening a second entry", async () => {
@@ -165,8 +164,7 @@ describe("creating an account with a fee account", () => {
     const accountBalance = t.balances.get(ACCOUNT);
 
     const again = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, store });
-    expect(again.sent).toBe(0n);
-    expect(again.record).toEqual(first.record);
+    expect(again).toEqual(first);
     expect(t.balances.get(ACCOUNT)).toBe(accountBalance);
     expect(t.entries).toHaveLength(1);
     expect(t.sent.filter((c) => c.fn === "transfer")).toHaveLength(1);
@@ -177,10 +175,34 @@ describe("creating an account with a fee account", () => {
     const t = fakeChain();
     const store = memStore();
     const { kp } = await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store });
-    const { record } = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store });
+    const record = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store });
     expect(record).toMatchObject({ feeAccount: kp.publicKey(), source: "local", index: 0 });
     expect(t.funded).toEqual([kp.publicKey()]);
     expect(new Set(t.sent.map((c) => c.by))).toEqual(new Set([kp.publicKey()]));
+  });
+
+  it("ends with an F kept in this browser when the PRF that made the first F turned out unusable", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    const { kp } = await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, store });
+    await t.chain.invokeAs(kp, nullCreateAccount());
+
+    const record = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store });
+
+    const local = record.feeAccount;
+    expect(local).not.toBe(F);
+    expect(record).toEqual({ v: 1, feeAccount: local, source: "local", index: 0 });
+    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toEqual(record);
+    expect(t.funded).toEqual([F, local]);
+    expect(t.sent).toEqual([
+      { by: F, fn: "create_account" },
+      { by: local, fn: "transfer" },
+      { by: local, fn: "open" },
+      { by: local, fn: "approve" },
+    ]);
+    expect(t.entries).toHaveLength(1);
+    expect(t.entries[0]!.config).toMatchObject({ treasury: ACCOUNT, fee: local, executor: local });
+    expect(t.balances.get(ACCOUNT)).toBe(10_000n * XLM - FEE_ACCOUNT_KEEPS);
   });
 });
 
