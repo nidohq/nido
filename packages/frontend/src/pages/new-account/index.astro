@@ -511,7 +511,9 @@ import { NETWORK_LABEL } from "../../lib/network";
   // Animated "Setting up your Nido" checklist — full-sized boxed checkbox cards.
   // Each step is one of: "pending" (dim box) · "active" (spinner) · "done" (teal
   // checkmark). "Finalizing your wallet" is backed by a relayer-funded treasury
-  // transfer (see finalizeWallet / lib/newAccount/fundWallet.ts), run after deploy and never surfaced as a detail.
+  // transfer (lib/newAccount/fundWallet.ts), or by the fee account's starting
+  // balance and enrollment (lib/feeAccount/create.ts); see finalizeWallet. Run
+  // after deploy and never surfaced as a detail.
   const CHECK_LABELS = ["check-0", "check-1", "check-2", "check-3", "check-4", "check-5"];
 
   function renderCheck(i: number, state: "pending" | "active" | "done") {
@@ -1581,6 +1583,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   // of redeploying; fundWallet waits on a top-up already sent (fundingProgress)
   // and then re-asks the relayer, whose once-per-destination record
   // (infra/relayer/plugins/funder/fundOnce.ts) is what stops a second payment.
+  // With a fee account, finishNewFeeAccount's own steps each run once.
   function finalizeWallet(): Promise<void> {
     finalizing ??= runFinalizeWallet().finally(() => {
       finalizing = null;
