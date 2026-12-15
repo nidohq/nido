@@ -439,8 +439,8 @@ import { NETWORK_LABEL } from "../../lib/network";
   // Where the build pays fees from the user's account (testnet with
   // PUBLIC_FEE_ACCOUNT), the fee account F pays for every transaction setup
   // sends, never the relayer. F's PRF output is settled before deploy:
-  // undefined until then, null for a passkey without PRF (F is then a key
-  // kept in this browser).
+  // undefined until then, null for a passkey without PRF or once setup goes
+  // on without its post-quantum key (F is then a key kept in this browser).
   const withFeeAccount = feeAccountEnabled();
   let feePrf: Uint8Array | null | undefined;
   let feeKey: Keypair | null = null;
