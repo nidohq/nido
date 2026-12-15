@@ -22,24 +22,29 @@
 
 import type { feeAccount } from '@nidohq/passkey-sdk';
 import type { MainKeyPlan } from '../newAccount/hybridSetup';
+import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
 import { transferOperation, type NewAccountChain } from './chain';
 import { BUDGET_CALL_FEE, BUDGET_DEFAULTS, FEE_ACCOUNT_RESERVE } from './config';
-import { createFeeAccount, enrollFeeAccount, type EnrollStep } from './enroll';
+import { createFeeAccount, enrollFeeAccount } from './enroll';
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 /** The PRF output F is derived from, settled before deploy. A hybrid plan
- *  already read it; a passkey that reported no PRF at `create()`, or a plan
- *  that found none or was not asked here, has none (`null`). Otherwise
- *  `read` makes one more read. */
+ *  already read it; a passkey that reported no PRF at `create()`, a plan
+ *  that found none or was not asked here, or a browser that must not be
+ *  asked (`prfBlockedHere`; `userAgent` and `store` default to this
+ *  browser's), has none (`null`). Otherwise `read` makes one more read. */
 export async function feeAccountPrf(
   plan: MainKeyPlan | null,
   prfEnabledAtCreate: boolean | undefined,
   read: () => Promise<Uint8Array | null>,
+  userAgent: string = currentUserAgent(),
+  store?: Pick<Storage, 'getItem'> | null,
 ): Promise<Uint8Array | null> {
   if (plan?.kind === 'hybrid') return plan.firstPrf;
   if (prfEnabledAtCreate === false) return null;
   if (plan?.kind === 'passkey-only' && plan.reason !== 'unavailable') return null;
+  if (prfBlockedHere(userAgent, store)) return null;
   return read();
 }
 
@@ -57,11 +62,9 @@ export function startingBalance(feeBalance: bigint | null): bigint {
   return amount >= BUDGET_CALL_FEE ? amount : 0n;
 }
 
-export type CreateStep = EnrollStep | 'balance';
-
 /** After the account exists: F sends it its starting balance, then the
  *  account opens its entry and approves its allowance, paid by F. Returns
- *  the enrolled record and what F sent. */
+ *  the enrolled record. */
 export async function finishNewFeeAccount(
   account: string,
   passkey: string,
@@ -69,24 +72,14 @@ export async function finishNewFeeAccount(
     chain: NewAccountChain;
     prf: Uint8Array | null;
     store?: Store;
-    onStep?(step: CreateStep): void;
   },
-): Promise<{ record: feeAccount.FeeAccountRecord & { index: number }; sent: bigint }> {
+): Promise<feeAccount.FeeAccountRecord & { index: number }> {
   const { chain, prf, store } = deps;
-  const { kp } = await createFeeAccount(account, passkey, { chain, prf, store, onStep: deps.onStep });
+  const { kp } = await createFeeAccount(account, passkey, { chain, prf, store });
   const fee = kp.publicKey();
 
-  const sent = startingBalance(await chain.balance(fee));
-  if (sent > 0n) {
-    deps.onStep?.('balance');
-    await chain.invokeAs(kp, transferOperation(fee, account, sent));
-  }
+  const amount = startingBalance(await chain.balance(fee));
+  if (amount > 0n) await chain.invokeAs(kp, transferOperation(fee, account, amount));
 
-  const record = await enrollFeeAccount(account, passkey, {
-    chain,
-    readPrf: async () => prf,
-    store,
-    onStep: deps.onStep,
-  });
-  return { record, sent };
+  return enrollFeeAccount(account, passkey, { chain, readPrf: async () => prf, store });
 }
