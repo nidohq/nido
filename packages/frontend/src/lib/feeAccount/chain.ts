@@ -5,21 +5,19 @@
  */
 
 import {
-  Account,
   Address,
-  Contract,
   Operation,
-  TransactionBuilder,
   nativeToScVal,
   rpc,
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
 import { feeAccount } from '@nidohq/passkey-sdk';
-import { NATIVE_SAC_ID, NETWORK_PASSPHRASE, RPC_URL, latestLedgerSequence } from '../network';
+import { NATIVE_SAC_ID, RPC_URL, latestLedgerSequence } from '../network';
 import { DUMMY_SOURCE } from '../simulateRead';
 import { FRIENDBOT_URL, signAndSubmit, type SubmitterOverride } from '../primaryPasskeySigner';
 import { FEE_BUDGET_CONTRACT } from './config';
+import { read } from './submit';
 
 /** Who pays for an account call: the account's own submit path (its
  *  enrolled fee account), or a `SubmitterOverride`. */
@@ -45,24 +43,6 @@ export interface FeeChain {
   /** `account.execute(call)` with one passkey approval, paid by `payer`:
    *  the call's return value once it has landed. */
   execute(account: string, call: feeAccount.AccountCall, payer: Payer): Promise<xdr.ScVal | undefined>;
-}
-
-/** A read-only call's raw return value; throws when the simulation fails. */
-async function read(server: rpc.Server, contract: string, fn: string, args: xdr.ScVal[]): Promise<xdr.ScVal> {
-  const tx = new TransactionBuilder(new Account(DUMMY_SOURCE, '0'), {
-    fee: '100',
-    networkPassphrase: NETWORK_PASSPHRASE,
-  })
-    .addOperation(new Contract(contract).call(fn, ...args))
-    .setTimeout(0)
-    .build();
-  const sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) {
-    throw new Error(`Reading ${fn} failed: ${(sim as rpc.Api.SimulateTransactionErrorResponse).error}`);
-  }
-  const retval = (sim as rpc.Api.SimulateTransactionSuccessResponse).result?.retval;
-  if (!retval) throw new Error(`Reading ${fn} returned nothing.`);
-  return retval;
 }
 
 /** The ledger key of the native token's allowance from `account` to the
@@ -117,7 +97,7 @@ export function rpcFeeChain(server = new rpc.Server(RPC_URL)): FeeChain {
 
     async balance(address) {
       if (!(await exists(address))) return null;
-      const v = await read(server, NATIVE_SAC_ID, 'balance', [new Address(address).toScVal()]);
+      const v = await read(server, DUMMY_SOURCE, NATIVE_SAC_ID, 'balance', [new Address(address).toScVal()]);
       return BigInt(scValToNative(v) as bigint);
     },
 
@@ -130,10 +110,10 @@ export function rpcFeeChain(server = new rpc.Server(RPC_URL)): FeeChain {
     },
 
     async entries(account) {
-      const n = feeAccount.decodeCount(await read(server, FEE_BUDGET_CONTRACT, 'count', feeAccount.countArgs(account)));
+      const n = feeAccount.decodeCount(await read(server, DUMMY_SOURCE, FEE_BUDGET_CONTRACT, 'count', feeAccount.countArgs(account)));
       const out: feeAccount.BudgetStatus[] = [];
       for (let i = 0; i < n; i++) {
-        out.push(feeAccount.decodeStatus(await read(server, FEE_BUDGET_CONTRACT, 'status', feeAccount.statusArgs(account, i))));
+        out.push(feeAccount.decodeStatus(await read(server, DUMMY_SOURCE, FEE_BUDGET_CONTRACT, 'status', feeAccount.statusArgs(account, i))));
       }
       return out;
     },

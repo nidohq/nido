@@ -293,6 +293,20 @@ describe("renewFeeBudget and pauseFeeBudget", () => {
     expect(t.allowance).toBe(50n * XLM);
   });
 
+  it("opens the next entry once what is left of the cap is too little for any refill", async () => {
+    const { t, store } = enrolled(entryFor(F, { spent: 48n * XLM }), 4n * XLM);
+    const record = await renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(record.index).toBe(1);
+    expect(t.calls.map((c) => c.fn)).toEqual(["open", "approve"]);
+    expect(t.approved?.amount).toBe(50n * XLM);
+  });
+
+  it("refuses to renew an entry a refill still fits in", async () => {
+    const { t, store } = enrolled(entryFor(F, { spent: 46n * XLM }), 4n * XLM);
+    await expect(renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/still live/);
+    expect(t.calls).toEqual([]);
+  });
+
   it("refuses to renew a live entry", async () => {
     const { t, store } = enrolled(entryFor(F), 4n * XLM);
     await expect(renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/still live/);
@@ -342,6 +356,23 @@ describe("the Fees page's view", () => {
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
     expect(view).toMatchObject({ balance: 3n * XLM, entry: { index: 0, state: "live" }, ledger: 1000 });
     expect(feeActions(view)).toEqual(["pause"]);
+  });
+
+  it("offers renewal for an entry no refill fits in, though its cap is not spent to the last stroop", async () => {
+    const t = fakeChain({ balances: { [F]: 3n * XLM }, entries: [entryFor(F, { spent: 48n * XLM })] });
+    const store = memStore();
+    feeAccount.saveFeeAccountRecord(ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
+    const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
+    expect(view.entry?.state).toBe("cap-spent");
+    expect(feeActions(view)).toEqual(["renew", "pause"]);
+    expect(budgetState(entryFor(F, { spent: 46n * XLM }), 1000)).toBe("live");
+  });
+
+  it("does not adopt an entry no refill fits in when turning on", async () => {
+    const t = fakeChain({ balances: { [F]: 4n * XLM }, entries: [entryFor(F, { spent: 48n * XLM })] });
+    const record = await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store: memStore() });
+    expect(record.index).toBe(1);
+    expect(t.approved?.amount).toBe(50n * XLM);
   });
 
   it("names each entry state and what the page offers for it", () => {

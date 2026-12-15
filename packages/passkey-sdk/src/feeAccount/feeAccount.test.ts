@@ -22,6 +22,7 @@ import {
   forgetFeeAccountRecord,
   invalidConfigReason,
   isLive,
+  isUsedUp,
   loadFeeAccountRecord,
   localFeeKeypair,
   openCall,
@@ -189,6 +190,21 @@ describe('refillRefusal', () => {
   it('counts only live entries in the allowance', () => {
     expect(isLive(status(), 1_000)).toBe(true);
     expect(isLive(status({ spent: 50n * XLM }), 500)).toBe(false);
+    expect(allowanceFor([status({ spent: 48n * XLM })], 500)).toBeNull();
+  });
+
+  it('ends an entry once no refill fits what is left of its cap', () => {
+    expect(isUsedUp(status({ spent: 46n * XLM }))).toBe(false);
+    expect(isLive(status({ spent: 46n * XLM }), 500)).toBe(true);
+    expect(refillRefusal(status({ spent: 46n * XLM }), 1n * XLM, 500)).toBeNull();
+    for (const spent of [47n * XLM, 48n * XLM, 50n * XLM]) {
+      expect(isUsedUp(status({ spent }))).toBe(true);
+      expect(isLive(status({ spent }), 500)).toBe(false);
+      expect(refillRefusal(status({ spent }), 2n * XLM - 1n, 500)).toBe('cap-spent');
+    }
+  });
+
+  it('sums what live entries may still move', () => {
     const entries = [
       status({ spent: 10n * XLM }),
       status({}, { expires: 2_000 }),

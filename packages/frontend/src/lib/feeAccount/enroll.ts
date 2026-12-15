@@ -40,7 +40,7 @@ export type BudgetState = 'live' | 'paused' | 'expired' | 'cap-spent';
 export function budgetState(s: feeAccount.BudgetStatus, ledger: number): BudgetState {
   if (s.paused) return 'paused';
   if (ledger > s.config.expires) return 'expired';
-  if (s.spent >= s.config.cap) return 'cap-spent';
+  if (feeAccount.isUsedUp(s)) return 'cap-spent';
   return 'live';
 }
 

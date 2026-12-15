@@ -11,12 +11,13 @@
  * their own nonces and are unaffected.
  */
 
-import { Address, Contract, Keypair, Transaction, TransactionBuilder, rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
+import { Account, Address, Contract, Keypair, Transaction, TransactionBuilder, rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
 import { feeAccount } from '@nidohq/passkey-sdk';
 import { NATIVE_SAC_ID, NETWORK_PASSPHRASE, latestLedgerSequence } from '../network';
 import { classicSubmitAndPoll } from '../signing/submit';
 import { FEE_ACCOUNT_INCLUSION_FEE, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT, REFILL_HEADROOM } from './config';
 import type { EnrolledFeeAccount } from './account';
+import { formatXlm } from './text';
 
 /** F cannot pay this fee and the account's entry can no longer refill it. */
 export class FeeBudgetEnded extends Error {
@@ -59,22 +60,17 @@ export class FeeTooHigh extends Error {
     readonly spendable: bigint,
   ) {
     super(
-      `This action's network fee (${xlm(fee)} XLM) is more than your fee account can pay ` +
-        `(${xlm(spendable)} XLM), so nothing was sent. Try again when the network is less busy.`,
+      `This action's network fee (${formatXlm(fee)} XLM) is more than your fee account can pay ` +
+        `(${formatXlm(spendable)} XLM), so nothing was sent. Try again when the network is less busy.`,
     );
     this.name = 'FeeTooHigh';
   }
 }
 
-function xlm(stroops: bigint): string {
-  const whole = stroops / 10_000_000n;
-  const frac = (stroops % 10_000_000n).toString().padStart(7, '0').replace(/0+$/, '');
-  return frac ? `${whole}.${frac}` : `${whole}`;
-}
-
-/** What a read-only call returns, simulated from F. */
-async function read(server: rpc.Server, source: string, contract: string, fn: string, args: xdr.ScVal[]): Promise<xdr.ScVal> {
-  const tx = new TransactionBuilder(await server.getAccount(source), {
+/** A read-only call's raw return value, simulated from `source`; throws
+ *  when the simulation fails. */
+export async function read(server: rpc.Server, source: string, contract: string, fn: string, args: xdr.ScVal[]): Promise<xdr.ScVal> {
+  const tx = new TransactionBuilder(new Account(source, '0'), {
     fee: '100',
     networkPassphrase: NETWORK_PASSPHRASE,
   })
