@@ -54,7 +54,7 @@ function fakeChain(opts: { balances?: Record<string, bigint> } = {}) {
       if (payer instanceof Keypair) charge(payer.publicKey());
       if (call.fn === "open") {
         expect(call.target).toBe(FEE_BUDGET_CONTRACT);
-        state.entries.push({ config: feeAccount.configFromNative(scValToNative(call.fnArgs[0]!)), spent: 0n, paused: false });
+        state.entries.push({ config: feeAccount.configFromNative(scValToNative(call.fnArgs[0]!)), spent: 0n, closed: false });
         return nativeToScVal(state.entries.length - 1, { type: "u32" });
       }
       if (call.fn === "approve") {

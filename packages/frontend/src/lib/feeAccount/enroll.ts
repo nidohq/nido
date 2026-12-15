@@ -1,5 +1,5 @@
 /**
- * Turning an account's fee account on, renewing its budget and pausing it,
+ * Turning an account's fee account on, renewing its budget and closing it,
  * as the Fees page runs them. Every write is `account.execute(...)` with one
  * passkey approval (`FeeChain.execute`); the wallet approves an allowance
  * only for an entry it opened and read back, and marks the account enrolled
@@ -15,7 +15,7 @@
  * live entry, in amount and for as long as the last of them lasts.
  *
  * After a recovery the account has a new passkey, so a new F: moving the
- * fee account pauses every entry of another F that was opened before the
+ * fee account closes every entry of another F that was opened before the
  * recovery completed and could still refill it, then turns the fee account
  * on for the new F as above. The recovery page marks the move pending here
  * with how many entries the account had when it completed, and the Fees
@@ -42,12 +42,12 @@ import {
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
-export type BudgetState = 'live' | 'paused' | 'expired' | 'cap-spent';
+export type BudgetState = 'live' | 'closed' | 'expired' | 'cap-spent';
 
 /** Where an entry stands at `ledger`, for its fee account's `balance`
  *  (`null` before F exists). */
 export function budgetState(s: feeAccount.BudgetStatus, ledger: number, balance: bigint | null): BudgetState {
-  if (s.paused) return 'paused';
+  if (s.closed) return 'closed';
   if (ledger > s.config.expires) return 'expired';
   if (feeAccount.isUsedUp(s, balance)) return 'cap-spent';
   return 'live';
@@ -70,7 +70,7 @@ export interface FeeAccountView {
   balance: bigint | null;
   entry: { index: number; status: feeAccount.BudgetStatus; state: BudgetState } | null;
   ledger: number;
-  /** How many entries a pending move after a recovery still has to pause. */
+  /** How many entries a pending move after a recovery still has to close. */
   toMove: number;
 }
 
@@ -103,7 +103,7 @@ export async function readFeeAccountView(
   };
 }
 
-export type EnrollStep = 'key' | 'fund' | 'pause' | 'open' | 'approve' | 'done';
+export type EnrollStep = 'key' | 'fund' | 'close' | 'open' | 'approve' | 'done';
 
 /** Open an entry for `fee` and read it back: its index, once the contract
  *  reports exactly the config the wallet asked for. */
@@ -120,7 +120,7 @@ async function openEntry(account: string, fee: string, payer: Payer, chain: FeeC
   if (!ret) throw new Error('Opening the fee budget returned no entry, so nothing was approved.');
   const index = feeAccount.decodeCount(ret);
   const read = (await chain.entries(account))[index];
-  if (!read || !feeAccount.sameConfig(read.config, config) || read.paused || read.spent !== 0n) {
+  if (!read || !feeAccount.sameConfig(read.config, config) || read.closed || read.spent !== 0n) {
     throw new Error('The fee budget on chain is not the one this wallet opened, so nothing was approved.');
   }
   return index;
@@ -279,14 +279,14 @@ export function replacedEntries(
   count: number,
 ): number[] {
   return entries.flatMap((s, i) =>
-    i < count && s.config.fee !== fee && !s.paused && ledger <= s.config.expires ? [i] : [],
+    i < count && s.config.fee !== fee && !s.closed && ledger <= s.config.expires ? [i] : [],
   );
 }
 
 /**
  * After a recovery, move the fee account to this browser's passkey
- * (`passkey`, hex): pause each entry {@link replacedEntries} names for the
- * count the move was marked with, reading every pause back before anything
+ * (`passkey`, hex): close each entry {@link replacedEntries} names for the
+ * count the move was marked with, reading every close back before anything
  * is opened, then turn the fee account on for the new passkey's F, adopting
  * its live entry if an earlier attempt opened one.
  */
@@ -309,10 +309,10 @@ export async function moveFeeAccount(
   const payer = feePayer(kp, chain);
   const stale = replacedEntries(await chain.entries(account), kp.publicKey(), await chain.latestLedger(), marked);
   for (const index of stale) {
-    deps.onStep?.('pause');
-    await chain.execute(account, feeAccount.pauseCall(FEE_BUDGET_CONTRACT, account, index), await payer());
-    if (!(await chain.entries(account))[index]?.paused) {
-      throw new Error("The replaced passkey's fee budget was not paused, so no new one was opened.");
+    deps.onStep?.('close');
+    await chain.execute(account, feeAccount.closeCall(FEE_BUDGET_CONTRACT, account, index), await payer());
+    if (!(await chain.entries(account))[index]?.closed) {
+      throw new Error("The replaced passkey's fee budget was not closed, so no new one was opened.");
     }
   }
   return openAndApprove(account, passkey, kp, source, deps);
@@ -346,9 +346,9 @@ export async function renewFeeBudget(
   return next;
 }
 
-/** Pause the account's entry and stop paying from F here: the account
+/** Close the account's entry and stop paying from F here: the account
  *  submits through the build's path again. */
-export async function pauseFeeBudget(
+export async function closeFeeBudget(
   account: string,
   passkey: string,
   deps: { chain: FeeChain; store?: Store },
@@ -357,11 +357,11 @@ export async function pauseFeeBudget(
   const record = enrolledRecord(account, passkey, store);
   await chain.execute(
     account,
-    feeAccount.pauseCall(FEE_BUDGET_CONTRACT, account, record.index),
+    feeAccount.closeCall(FEE_BUDGET_CONTRACT, account, record.index),
     budgetCallPayer(await chain.balance(record.feeAccount)),
   );
-  if (!(await chain.entries(account))[record.index]?.paused) {
-    throw new Error("The fee budget's pause did not reach the chain.");
+  if (!(await chain.entries(account))[record.index]?.closed) {
+    throw new Error("Closing the fee budget did not reach the chain.");
   }
   feeAccount.forgetFeeAccountRecord(account, passkey, store);
 }

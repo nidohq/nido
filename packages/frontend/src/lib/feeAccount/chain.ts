@@ -1,5 +1,5 @@
 /**
- * What enrolling, renewing and pausing a fee account read and write on
+ * What enrolling, renewing and closing a fee account read and write on
  * chain (`FeeChain`), what creating an account with one adds
  * (`NewAccountChain`), and their implementation over RPC (`rpcFeeChain`).
  * `enroll.ts` and `create.ts` take these, so their rules run against a stub

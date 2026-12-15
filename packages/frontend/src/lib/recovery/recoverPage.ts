@@ -19,7 +19,7 @@
  * 5. On a build with the fee account, the replaced passkey's fee account
  *    may still have budget entries that can refill it: if so the page
  *    marks a move pending and sends the owner to the Fees page, which
- *    pauses them and opens one for the new passkey
+ *    closes them and opens one for the new passkey
  *    (`lib/feeAccount/enroll.ts`).
  *
  * `compromise` (my passkey was stolen) is the same with the enrolled

@@ -7,9 +7,10 @@
  *
  * - `open(config) -> u32`, authorized by the treasury: C calls it through
  *   `C.execute(budgets, open, [config])`.
- * - `refill(treasury, index) -> u64`, authorized by the entry's executor: F
+ * - `refill(treasury, index) -> i128`, authorized by the entry's executor: F
  *   submits it as the transaction source, so no passkey prompt.
- * - `pause(treasury, index)`, authorized by the treasury. Irreversible.
+ * - `close(treasury, index)`, authorized by the treasury. Ends the entry for
+ *   good: every later refill fails and nothing reopens it.
  * - `status(treasury, index)` and `count(treasury)`, so a wallet lists an
  *   account's entries from its address alone (after a recovery, when the old
  *   F can no longer be derived).
@@ -22,7 +23,7 @@
  */
 
 import { Address, Operation, nativeToScVal, scValToNative, type xdr } from '@stellar/stellar-sdk';
-import { configFromNative, configToScVal, u64Field, type BudgetConfig } from './config.js';
+import { configFromNative, configToScVal, amountField, type BudgetConfig } from './config.js';
 
 /** A call the account makes through `execute`. */
 export interface AccountCall {
@@ -66,10 +67,10 @@ export function approveCall(args: {
   };
 }
 
-/** `C.execute(budgets, pause, [C, index])`. */
-export function pauseCall(budgets: string, account: string, index: number): AccountCall {
+/** `C.execute(budgets, close, [C, index])`. */
+export function closeCall(budgets: string, account: string, index: number): AccountCall {
   checkU32(index, 'index');
-  return { target: budgets, fn: 'pause', fnArgs: [addr(account), u32(index)] };
+  return { target: budgets, fn: 'close', fnArgs: [addr(account), u32(index)] };
 }
 
 /** `budgets.refill(C, index)`, for F to submit as the transaction source. */
@@ -98,7 +99,8 @@ export interface BudgetStatus {
   config: BudgetConfig;
   /** What refills have moved so far, in stroops. */
   spent: bigint;
-  paused: boolean;
+  /** Set once by `close`; never cleared. */
+  closed: boolean;
 }
 
 /** `status`'s return value, decoded. Fields the wallet does not read are
@@ -107,8 +109,8 @@ export function decodeStatus(v: xdr.ScVal): BudgetStatus {
   const n = scValToNative(v) as unknown;
   if (typeof n !== 'object' || n === null) throw new Error('fee budget: status is not a struct');
   const o = n as Record<string, unknown>;
-  if (typeof o.paused !== 'boolean') throw new Error('fee budget: paused is not a bool');
-  return { config: configFromNative(o.config), spent: u64Field(o, 'spent'), paused: o.paused };
+  if (typeof o.closed !== 'boolean') throw new Error('fee budget: closed is not a bool');
+  return { config: configFromNative(o.config), spent: amountField(o, 'spent'), closed: o.closed };
 }
 
 /** `count`'s return value, decoded. */
@@ -135,10 +137,10 @@ export function planRefill(
 /** Why a refill would be refused, from the wallet's point of view:
  *  `not-needed` while F is at or above `low`; the others end the entry, and
  *  the wallet offers renewal. `null` when a refill would go through. */
-export type RefillRefusal = 'paused' | 'expired' | 'cap-spent' | 'not-needed';
+export type RefillRefusal = 'closed' | 'expired' | 'cap-spent' | 'not-needed';
 
 export function refillRefusal(s: BudgetStatus, balance: bigint, ledger: number): RefillRefusal | null {
-  if (s.paused) return 'paused';
+  if (s.closed) return 'closed';
   if (ledger > s.config.expires) return 'expired';
   if (balance >= s.config.low) return 'not-needed';
   const plan = planRefill({ ...s.config, spent: s.spent }, balance, ledger);
@@ -155,11 +157,11 @@ export function isUsedUp(s: BudgetStatus, balance?: bigint | null): boolean {
   return balance != null && balance < s.config.low && s.config.target - balance > left;
 }
 
-/** Whether an entry can still refill at `ledger`: not paused, not expired,
+/** Whether an entry can still refill at `ledger`: not closed, not expired,
  *  and with room left in its cap for a refill, the one F needs at `balance`
  *  when that is known. */
 export function isLive(s: BudgetStatus, ledger: number, balance?: bigint | null): boolean {
-  return !s.paused && ledger <= s.config.expires && !isUsedUp(s, balance);
+  return !s.closed && ledger <= s.config.expires && !isUsedUp(s, balance);
 }
 
 /**
