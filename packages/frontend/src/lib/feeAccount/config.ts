@@ -1,10 +1,9 @@
 /**
  * Whether and against what this build pays fees from an account's fee
  * account (`@nidohq/passkey-sdk`'s `feeAccount`): the build flag, Perch's
- * fee-budget instance, and the entry sizes.
+ * fee-budget instance, and what F bids and must keep.
  */
 
-import { feeAccount } from '@nidohq/passkey-sdk';
 import { NETWORK_NAME } from '../network';
 
 /** `PUBLIC_FEE_ACCOUNT=true` turns the fee account on for this build. */
@@ -22,9 +21,6 @@ export const FEE_BUDGET_CONTRACT: string = NETWORK_NAME === 'testnet' ? FEE_BUDG
 export function feeAccountEnabled(): boolean {
   return FEE_ACCOUNT_FLAG && FEE_BUDGET_CONTRACT !== '';
 }
-
-/** How big an entry the wallet opens. */
-export const BUDGET_DEFAULTS: feeAccount.BudgetDefaults = feeAccount.TESTNET_BUDGET_DEFAULTS;
 
 /** What a fee account with no subentries can never spend: the 2 x 0.5 XLM
  *  base reserve, which the native token's `balance` includes. */

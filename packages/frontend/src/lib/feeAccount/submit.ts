@@ -18,15 +18,16 @@ import { classicSubmitAndPoll } from '../signing/submit';
 import { FEE_ACCOUNT_INCLUSION_FEE, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT } from './config';
 import type { EnrolledFeeAccount } from './account';
 
-/** The account's entry can no longer refill F: the wallet offers renewal. */
+/** F cannot pay this fee and the account's entry can no longer refill it. */
 export class FeeBudgetEnded extends Error {
   constructor(readonly reason: Exclude<feeAccount.RefillRefusal, 'not-needed'>) {
     super(
-      reason === 'paused'
-        ? "Your Nido's fee budget is paused, so its fee account can't be topped up. Renew it on the Fees page."
+      (reason === 'paused'
+        ? "Your Nido's fee budget is paused"
         : reason === 'expired'
-          ? "Your Nido's fee budget has expired, so its fee account can't be topped up. Renew it on the Fees page."
-          : "Your Nido's fee budget is used up, so its fee account can't be topped up. Renew it on the Fees page.",
+          ? "Your Nido's fee budget has expired"
+          : "Your Nido's fee budget is used up") +
+        ", and its fee account can't pay this action's network fee, so nothing was sent. Renew it on the Fees page.",
     );
     this.name = 'FeeBudgetEnded';
   }
@@ -98,7 +99,7 @@ export function withSequence(tx: Transaction, sequence: bigint): Transaction {
 }
 
 /** F's `refill(C, index)`, submitted and confirmed. */
-async function refill(server: rpc.Server, kp: Keypair, fee: EnrolledFeeAccount): Promise<void> {
+async function refill(server: rpc.Server, kp: Keypair, fee: EnrolledFeeAccount, checkFee: (fee: bigint) => void): Promise<void> {
   const simTx = new TransactionBuilder(await server.getAccount(kp.publicKey()), {
     fee: String(FEE_ACCOUNT_INCLUSION_FEE),
     networkPassphrase: NETWORK_PASSPHRASE,
@@ -110,14 +111,26 @@ async function refill(server: rpc.Server, kp: Keypair, fee: EnrolledFeeAccount):
   if (rpc.Api.isSimulationError(sim)) {
     throw new Error(`Topping up the fee account failed: ${(sim as rpc.Api.SimulateTransactionErrorResponse).error}`);
   }
-  await classicSubmitAndPoll(rpc.assembleTransaction(simTx, sim).build(), kp, server);
+  await classicSubmitAndPoll(rpc.assembleTransaction(simTx, sim).build(), kp, server, checkFee);
+}
+
+/** Refuses a fee above what F can spend out of `balance`. */
+function feeFits(balance: bigint, ended: FeeBudgetEnded['reason'] | null): (fee: bigint) => void {
+  const spendable = balance - FEE_ACCOUNT_RESERVE;
+  return (fee) => {
+    if (fee <= spendable) return;
+    throw ended ? new FeeBudgetEnded(ended) : new FeeTooHigh(fee, spendable);
+  };
 }
 
 /**
  * Submit `assembledTx` (built with F as its source, the account's
  * authorization already injected) from F: refill F first when it is below
- * `low`, refuse when the entry has ended or the fee does not fit, then
- * re-simulate, sign and send (`classicSubmitAndPoll`).
+ * `low` and its entry is live, then re-simulate, sign and send
+ * (`classicSubmitAndPoll`). An ended entry is not refilled, and F still pays
+ * while it can. Every fee F pays is checked as refitted, before F signs:
+ * one that does not fit is refused, as `FeeBudgetEnded` when the entry has
+ * ended.
  */
 export async function feeAccountSubmitAndPoll(
   assembledTx: Transaction,
@@ -128,15 +141,17 @@ export async function feeAccountSubmitAndPoll(
   const f = kp.publicKey();
   let balance = await feeAccountBalance(server, f);
   const status = await budgetStatus(server, f, fee.account, fee.record.index);
+  let ended: FeeBudgetEnded['reason'] | null = null;
   if (balance < status.config.low) {
     const refusal = feeAccount.refillRefusal(status, balance, await latestLedgerSequence(server));
-    if (refusal && refusal !== 'not-needed') throw new FeeBudgetEnded(refusal);
-    await refill(server, kp, fee);
-    balance = await feeAccountBalance(server, f);
+    if (refusal && refusal !== 'not-needed') {
+      ended = refusal;
+    } else {
+      await refill(server, kp, fee, feeFits(balance, null));
+      balance = await feeAccountBalance(server, f);
+    }
   }
-  const spendable = balance - FEE_ACCOUNT_RESERVE;
-  if (BigInt(assembledTx.fee) > spendable) throw new FeeTooHigh(BigInt(assembledTx.fee), spendable);
 
   const next = BigInt((await server.getAccount(f)).sequenceNumber()) + 1n;
-  return classicSubmitAndPoll(withSequence(assembledTx, next), kp, server);
+  return classicSubmitAndPoll(withSequence(assembledTx, next), kp, server, feeFits(balance, ended));
 }
