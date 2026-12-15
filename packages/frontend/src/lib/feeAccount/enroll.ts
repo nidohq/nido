@@ -7,14 +7,17 @@
  * chain.
  *
  * Turning it on: F's key comes from the passkey's PRF output, or from this
- * browser where the passkey has none; Friendbot creates F; F opens the
- * account's entry and approves the allowance, paying for both. A live entry
- * already open for the same F (the passkey's other device) is adopted
- * instead of opening another.
+ * browser where the passkey has none; Friendbot creates F; the account
+ * opens its entry and approves the allowance. A live entry already open for
+ * the same F (the passkey's other device, or an attempt that stopped after
+ * its open landed) is adopted instead of opening another, on a renewal too.
+ * An entry this call opened always gets its allowance approved, so the
+ * allowance lasts as long as the entry; an adopted one only when the
+ * allowance is short.
  *
- * Renewing and pausing pay from F when it can afford them above its reserve
- * and refill headroom, and otherwise from this browser's Friendbot-funded
- * submitter, never the relayer.
+ * Every one of these calls is paid by F when it can afford it above its
+ * reserve and refill headroom, and otherwise by this browser's
+ * Friendbot-funded submitter, never the relayer.
  */
 
 import type { Keypair } from '@stellar/stellar-sdk';
@@ -42,7 +45,7 @@ export function budgetState(s: feeAccount.BudgetStatus, ledger: number): BudgetS
   return 'live';
 }
 
-/** Who pays for a renewal or a pause: F, when it can spend `BUDGET_CALL_FEE`
+/** Who pays for a budget call: F, when it can spend `BUDGET_CALL_FEE`
  *  above its reserve and refill headroom; this browser's Friendbot-funded
  *  submitter otherwise. */
 export function budgetCallPayer(feeBalance: bigint | null): Payer {
@@ -104,12 +107,28 @@ async function openEntry(account: string, fee: string, payer: Payer, chain: FeeC
   return index;
 }
 
-/** Approve the allowance every live entry needs, unless the account already
- *  allows at least that, and read it back. */
-async function approveAllowance(account: string, payer: () => Promise<Payer>, chain: FeeChain): Promise<void> {
+/** The index of `account`'s live entry whose fee account and executor are
+ *  both `fee`, or -1. */
+async function liveEntryFor(account: string, fee: string, chain: FeeChain): Promise<number> {
+  const ledger = await chain.latestLedger();
+  return (await chain.entries(account)).findIndex(
+    (s) => s.config.fee === fee && s.config.executor === fee && feeAccount.isLive(s, ledger),
+  );
+}
+
+/** Approve the allowance every live entry needs and read it back. After
+ *  this call `opened` an entry it always approves, so the allowance lasts as
+ *  long as that entry; for an adopted entry only when the account allows
+ *  less than that. */
+async function approveAllowance(
+  account: string,
+  payer: () => Promise<Payer>,
+  chain: FeeChain,
+  opened: boolean,
+): Promise<void> {
   const need = feeAccount.allowanceFor(await chain.entries(account), await chain.latestLedger());
   if (!need) throw new Error('No live fee budget to approve.');
-  if ((await chain.allowance(account)) >= need.amount) return;
+  if (!opened && (await chain.allowance(account)) >= need.amount) return;
   await chain.execute(
     account,
     feeAccount.approveCall({
@@ -156,16 +175,16 @@ export async function enrollFeeAccount(
     if ((await chain.balance(fee)) === null) throw new Error('The fee account was not created.');
   }
 
-  const ledger = await chain.latestLedger();
-  let index = (await chain.entries(account)).findIndex(
-    (s) => s.config.fee === fee && s.config.executor === fee && feeAccount.isLive(s, ledger),
-  );
-  if (index < 0) {
+  const payer = async (): Promise<Payer> =>
+    budgetCallPayer(await chain.balance(fee)) === 'fee-account' ? kp : 'classic';
+  let index = await liveEntryFor(account, fee, chain);
+  const opened = index < 0;
+  if (opened) {
     deps.onStep?.('open');
-    index = await openEntry(account, fee, kp, chain);
+    index = await openEntry(account, fee, await payer(), chain);
   }
   deps.onStep?.('approve');
-  await approveAllowance(account, async () => kp, chain);
+  await approveAllowance(account, payer, chain, opened);
 
   const record = { ...feeAccount.feeAccountRecord(fee, source, index), index };
   feeAccount.saveFeeAccountRecord(account, passkey, record, store);
@@ -179,8 +198,8 @@ function enrolledRecord(account: string, passkey: string, store?: Store) {
   return { ...record, index: record.index };
 }
 
-/** Open the next entry for the same F once the current one has ended, and
- *  approve its allowance. */
+/** Open the next entry for the same F once the current one has ended, or
+ *  adopt the live one an earlier attempt opened, and approve its allowance. */
 export async function renewFeeBudget(
   account: string,
   passkey: string,
@@ -193,8 +212,10 @@ export async function renewFeeBudget(
     throw new Error("This Nido's fee budget is still live.");
   }
   const payer = async () => budgetCallPayer(await chain.balance(record.feeAccount));
-  const index = await openEntry(account, record.feeAccount, await payer(), chain);
-  await approveAllowance(account, payer, chain);
+  let index = await liveEntryFor(account, record.feeAccount, chain);
+  const opened = index < 0;
+  if (opened) index = await openEntry(account, record.feeAccount, await payer(), chain);
+  await approveAllowance(account, payer, chain, opened);
   const next = { ...feeAccount.feeAccountRecord(record.feeAccount, record.source, index), index };
   feeAccount.saveFeeAccountRecord(account, passkey, next, store);
   return next;

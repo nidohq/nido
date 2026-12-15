@@ -49,7 +49,7 @@ export const BUDGET_DEFAULTS: feeAccount.BudgetDefaults = feeAccount.TESTNET_BUD
 export const MAX_ENTRY_TTL = 3_110_400;
 
 /** What F must be able to spend, above its reserve and `REFILL_HEADROOM`,
- *  to pay for a renewal or a pause itself (1 XLM): opening an entry cost
+ *  to pay for a budget call itself (1 XLM): opening an entry cost
  *  0.59 XLM on testnet, for the new persistent entry. Below it the wallet's
  *  Friendbot-funded submitter pays instead. */
 export const BUDGET_CALL_FEE = 10_000_000n;

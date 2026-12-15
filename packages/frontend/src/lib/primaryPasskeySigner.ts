@@ -100,6 +100,13 @@ interface PreparedInvocation {
  *  browser's Friendbot-funded submitter. Both submit over RPC. */
 export type SubmitterOverride = Keypair | 'classic';
 
+/** The inclusion fee an invocation bids, in stroops. A fee account holds a
+ *  few XLM, so it bids less than the 1 XLM this browser's Friendbot-funded
+ *  submitter does, on its own path and when its key is the override. */
+export function inclusionBid(path: SubmitPath, override?: SubmitterOverride): string {
+  return path === 'fee-account' || override instanceof Keypair ? String(FEE_ACCOUNT_INCLUSION_FEE) : '10000000';
+}
+
 /** Simulate `operation` against `account` (recording mode, which learns the
  *  account's auth entry) and assemble it, for submission by the account's
  *  submit path (`submitPathFor`, asked once here) or by `override`. */
@@ -142,8 +149,7 @@ async function prepareInvocation(
   // mutate the caller's operation.
   const opClone = operationWithoutAuth(operation);
   const simTx = new TransactionBuilder(sourceAccount, {
-    // F holds a few XLM, so it bids a smaller inclusion fee.
-    fee: path === 'fee-account' ? String(FEE_ACCOUNT_INCLUSION_FEE) : '10000000',
+    fee: inclusionBid(path, override),
     networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(opClone)
