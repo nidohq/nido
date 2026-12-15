@@ -139,8 +139,10 @@ export async function classicSubmitAndPoll(
   const newResourceFee = newSorobanData.resourceFee;
   const ext = xdr.expectUnionVariant(assembledTx.toEnvelope(), "envelopeTypeTx").v1.tx.ext;
   const classicFee = BigInt(assembledTx.fee) - (ext.type === "sorobanData" ? ext.sorobanData.resourceFee : 0n);
+  // build() adds sorobanData's resource fee to `fee` itself, so `fee` is
+  // the inclusion fee alone: the refitted total is classicFee + newResourceFee.
   const refittedBuilder = TransactionBuilder.cloneFrom(assembledTx, {
-    fee: (classicFee + newResourceFee).toString(),
+    fee: classicFee.toString(),
     sorobanData: newSorobanData,
     networkPassphrase: NETWORK_PASSPHRASE,
   });
