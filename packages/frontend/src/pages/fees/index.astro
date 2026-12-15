@@ -2,7 +2,7 @@
 // Fees: turn the account's fee account on, see what it holds and what its
 // budget has spent, renew the budget or pause it (lib/feeAccount/enroll.ts).
 // Only builds that turn the fee account on link here; elsewhere the page
-// says the network pays through the relayer.
+// says the fee account is not enabled in this build.
 import NidoLayout from '../../layouts/NidoLayout.astro';
 import Toast from '../../components/Toast.astro';
 import Icon from '../../components/Icon.astro';
@@ -24,7 +24,7 @@ import Icon from '../../components/Icon.astro';
 
       <div id="fees-unavailable" class="alert warn" hidden>
         <Icon name="info" size={18} class="alert-ico" />
-        <div id="fees-unavailable-text" style="flex:1;">Fees are paid for you on this network.</div>
+        <div id="fees-unavailable-text" style="flex:1;">The fee account is not enabled in this build, so there is nothing to set up here.</div>
       </div>
 
       <section id="fees-card" class="card" style="padding:16px;" hidden>
@@ -76,7 +76,8 @@ import Icon from '../../components/Icon.astro';
     renewFeeBudget,
     type EnrollStep,
   } from '../../lib/feeAccount/enroll.js';
-  import { STATE_TEXT, feeActions, formatXlm, type FeeAction } from '../../lib/feeAccount/text.js';
+  import { STATE_TEXT, UNAVAILABLE_TEXT, feeActions, formatXlm, pausedText, payerText, type FeeAction } from '../../lib/feeAccount/text.js';
+  import { relayerEnabled } from '../../lib/relayerClient.js';
   import { toast } from '../../lib/toast.js';
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -106,15 +107,18 @@ import Icon from '../../components/Icon.astro';
 
   const cred = account ? loadCredential(account) : null;
   if (!feeAccountEnabled()) {
-    unavailable('Network fees are paid for you on this network, so there is nothing to set up.');
+    unavailable(UNAVAILABLE_TEXT['not-enabled']);
   } else if (!account) {
-    unavailable('Open this page from your Nido to set up its fees.');
+    unavailable(UNAVAILABLE_TEXT['no-account']);
   } else if (!cred) {
-    unavailable('This device has no passkey for this Nido, so it cannot set up its fees.');
+    unavailable(UNAVAILABLE_TEXT['no-passkey']);
   } else {
     const acct = account;
     const passkey = cred.publicKey;
     const chain = rpcFeeChain(new rpc.Server(RPC_URL));
+    // Who pays while the fee account is off: the build's path (the relayer,
+    // or this browser's testnet key where the build has none).
+    const buildPayer = (): 'relayer' | 'classic' => (relayerEnabled() ? 'relayer' : 'classic');
     const buttons: Record<FeeAction, HTMLButtonElement> = {
       'turn-on': $('fees-turn-on'),
       finish: $('fees-finish'),
@@ -140,7 +144,7 @@ import Icon from '../../components/Icon.astro';
       const actions = feeActions(view);
       for (const [a, b] of Object.entries(buttons)) b.hidden = !actions.includes(a as FeeAction);
       if (!view.record) {
-        $('fees-state').textContent = 'Fees are paid for you today.';
+        $('fees-state').textContent = payerText(buildPayer());
         $('fees-state-detail').textContent =
           'Turn on your fee account to pay them from your Nido instead. It takes three passkey confirmations.';
         $('fees-details').hidden = true;
@@ -193,7 +197,7 @@ import Icon from '../../components/Icon.astro';
     });
     buttons.pause.addEventListener('click', () => {
       progress('Confirm the pause with your passkey…');
-      return run('Fees are paid for you again', () => pauseFeeBudget(acct, passkey, { chain }));
+      return run(pausedText(buildPayer()), () => pauseFeeBudget(acct, passkey, { chain }));
     });
 
     await render().catch((err) => {

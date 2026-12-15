@@ -17,6 +17,26 @@ export const STATE_TEXT: Record<BudgetState, string> = {
   'cap-spent': 'Used up: your fee account no longer tops itself up. Renew to keep paying from it.',
 };
 
+/** Why the Fees page has nothing to set up. */
+export type FeesUnavailable = 'not-enabled' | 'no-account' | 'no-passkey';
+
+export const UNAVAILABLE_TEXT: Record<FeesUnavailable, string> = {
+  'not-enabled': 'The fee account is not enabled in this build, so there is nothing to set up here.',
+  'no-account': 'Open this page from your Nido to set up its fees.',
+  'no-passkey': 'This device has no passkey for this Nido, so it cannot set up its fees.',
+};
+
+/** Who pays an account's fees while its fee account is off: the relayer,
+ *  or this browser's own testnet key on a build without one. */
+export function payerText(path: 'relayer' | 'classic'): string {
+  return path === 'relayer' ? 'Fees are paid for you today.' : "Fees are paid from this browser's testnet key today.";
+}
+
+/** The toast once a pause has sent the account back to `path`. */
+export function pausedText(path: 'relayer' | 'classic'): string {
+  return path === 'relayer' ? 'Fees are paid for you again' : "Fees are paid from this browser's testnet key again";
+}
+
 /** What the page offers for `view`. */
 export type FeeAction = 'turn-on' | 'finish' | 'renew' | 'pause';
 
