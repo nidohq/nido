@@ -92,9 +92,9 @@ describe('MAINNET', () => {
     expect(fromPerchManifest(mainnetManifest, MAINNET.factory)).toEqual(MAINNET);
   });
 
-  it('names no ML-DSA verifier, so mainnet accounts stay passkey-only', () => {
-    expect(MAINNET.mldsaVerifier).toBeUndefined();
-    expect(MAINNET.mldsaVerifierName).toBeUndefined();
+  it('names the ML-DSA verifier, so new mainnet accounts are hybrid', () => {
+    expect(MAINNET.mldsaVerifier).toBeDefined();
+    expect(MAINNET.mldsaVerifierName).toBe('perch-mldsa-verifier@0.2.0');
   });
 });
 
