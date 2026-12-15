@@ -221,24 +221,42 @@ describe('settings page: moving recovery to the current controller', () => {
 
   // nidohq/nido#442: an October mainnet account calls `install` on its
   // recovery controller, which the current one doesn't have.
-  it('offers no move to an account on earlier account code, and says recovery stays', async () => {
+  it('offers an account on earlier account code no move and no settings, and says recovery stays', async () => {
     page.code = 'bb'.repeat(32);
     at(enrolled(EARLIER, { mode: 'zk-only', zk: { enrollmentId: new Uint8Array(32).fill(5), commitment: new Uint8Array(32).fill(6) } }));
     const root = await mount();
     expect(root.textContent).not.toMatch(/Move recovery/);
-    expect(button(root, /Move my recovery/)).toBeUndefined();
-    expect(button(root, /Create my new recovery kit/)).toBeUndefined();
+    expect(root.textContent).not.toMatch(/Change recovery/);
+    expect(root.querySelectorAll('button')).toHaveLength(0);
     expect(root.textContent).toContain(EARLIER.recoveryController);
     expect(root.textContent).toMatch(/keeps working there/);
-    expect(root.textContent).toMatch(/can’t move it/);
+    expect(root.textContent).toMatch(/create a new Nido and move your funds/);
+    expect(applyDoc).not.toHaveBeenCalled();
   });
 
-  it('offers no move when the account’s code can’t be read', async () => {
+  it('offers no recovery setup to an account on earlier account code without recovery', async () => {
+    page.code = 'bb'.repeat(32);
+    page.state = {
+      doc: undefined,
+      revision: 0n,
+      summary: undefined,
+      wiring: { controller: deployment.recoveryController, adopted: false },
+      gate: undefined,
+      epoch: 0n,
+    };
+    const root = await mount();
+    expect(root.textContent).not.toMatch(/Set up recovery|Turn on recovery/);
+    expect(root.querySelectorAll('button')).toHaveLength(0);
+    expect(root.textContent).toMatch(/recovery can’t be set up for it here/);
+  });
+
+  it('offers no move, but keeps the settings, when the account’s code can’t be read', async () => {
     page.code = new Error('rpc down');
     at(enrolled(EARLIER, {}));
     const root = await mount();
     expect(button(root, /Move my recovery/)).toBeUndefined();
-    expect(root.textContent).not.toMatch(/can’t move it/);
+    expect(root.textContent).toMatch(/Change recovery/);
+    expect(root.textContent).not.toMatch(/earlier version of Nido/);
   });
 
   it('says nothing changed, and the old kit still works, when the move fails', async () => {

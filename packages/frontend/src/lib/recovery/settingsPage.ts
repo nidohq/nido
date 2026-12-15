@@ -16,12 +16,14 @@
  * being left evaluates, so under `protected` the helpers approve it there.
  *
  * Only an account running the deployment's account code is offered the
- * switch. An account on earlier code may install a recovery rule through
- * hooks the deployment's controller doesn't have: an October mainnet
- * account calls `install`, which the current controller lacks, so its
- * `apply_doc` fails in simulation (nidohq/nido#442). Its recovery keeps
- * working at its own controller; moving to the current stack means a new
- * account.
+ * switch or the settings. An account on earlier code may install a recovery
+ * rule through hooks the deployment's controller doesn't have: an October
+ * mainnet account calls `install`, which the current controller lacks, so
+ * any `apply_doc` that names it fails in simulation (nidohq/nido#442). Every
+ * change the settings make names the deployment's controller
+ * (`perch.recoverySpec`), so such an account gets `earlierCodeCard` instead.
+ * Its recovery keeps working at its own controller; moving to the current
+ * stack means a new account.
  */
 
 import { docHash, perch, type PolicyDoc } from '@nidohq/passkey-sdk';
@@ -86,38 +88,52 @@ export async function mountRecoverySettings(root: HTMLElement, account: string |
     root.innerHTML = `<p class="mut">Couldn't read this Nido's recovery: ${esc(errorText(e))}</p>`;
     return;
   }
+  // Whether the account runs the deployment's account code (see the file
+  // comment). `undefined` when the read failed: no move is offered then, but
+  // the settings stay, so an RPC blip doesn't hide them from a current account.
+  const deployment = requireDeployment();
+  const onCurrentCode = await accountWasmHash(account).then(
+    (hash) => hash === deployment.accountWasmHash,
+    () => undefined,
+  );
   root.innerHTML = '';
   root.append(statusCard(state));
   if (state.gate?.authorized_attempt != null) root.append(attemptCard(account, state));
   // Nothing reconfigures while an attempt is authorized (Perch spec §10).
-  else if (state.summary) {
-    const move = await moveCard(account, state);
-    if (move) root.append(move);
+  else if (onCurrentCode === false) root.append(earlierCodeCard(state));
+  else {
+    if (state.summary && onCurrentCode) {
+      const move = moveCard(account, state);
+      if (move) root.append(move);
+    }
+    root.append(configureCard(account, state));
   }
-  root.append(configureCard(account, state));
+}
+
+/** What an account on earlier account code gets instead of the move and the
+ *  settings: its recovery stays as it is, and the current stack needs a new
+ *  Nido (nidohq/nido#442). */
+function earlierCodeCard(state: RecoveryState): HTMLElement {
+  const where = state.summary
+    ? `Your recovery runs at an earlier recovery service ` +
+      `(<code class="mono" style="word-break:break-all;">${esc(state.wiring.controller)}</code>), and keeps working there. ` +
+      'This Nido was made with an earlier version of Nido, so its recovery can’t be changed or moved to the service Nido sets up today. ' +
+      'Your recovery kit and settings stay as they are.'
+    : 'This Nido was made with an earlier version of Nido, so recovery can’t be set up for it here.';
+  return card(
+    'Recovery on this Nido',
+    `<p style="margin:0;font-size:13.5px;">${where} To use today’s recovery, create a new Nido and move your funds to it.</p>`,
+  );
 }
 
 /** The owner's switch of recovery from an earlier controller (and pool) to
- *  the deployment's, keeping every setting and the published baseline.
- *  An account on earlier account code is told its recovery stays where it
- *  is instead (see the file comment). */
-async function moveCard(account: string, state: RecoveryState): Promise<HTMLElement | undefined> {
+ *  the deployment's, keeping every setting and the published baseline. Only
+ *  for an account on the deployment's account code (see the file comment). */
+function moveCard(account: string, state: RecoveryState): HTMLElement | undefined {
   const deployment = requireDeployment();
   const current = perch.recoveryFromWire(state.doc!.recovery!);
   const drift = perch.recoveryStackDrift(deployment, current);
   if (!drift.controller && !drift.zk) return undefined;
-  // A failed read offers nothing: the move is optional, and a wrong offer
-  // leaves the owner holding a recovery kit that was never enrolled.
-  const code = await accountWasmHash(account).catch(() => undefined);
-  if (code === undefined) return undefined;
-  if (code !== deployment.accountWasmHash) {
-    return card(
-      'Recovery service',
-      `<p style="margin:0;font-size:13.5px;">Your recovery runs at an earlier recovery service ` +
-        `(<code class="mono" style="word-break:break-all;">${esc(current.controller)}</code>), and keeps working there. ` +
-        'This Nido can’t move it to the one Nido sets up today. Your recovery kit and settings stay as they are.</p>',
-    );
-  }
   const c = card(
     'Move recovery to the current service',
     `<p style="margin:0;font-size:13.5px;">Your recovery runs at an earlier recovery service ` +
