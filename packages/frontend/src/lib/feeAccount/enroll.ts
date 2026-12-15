@@ -15,11 +15,12 @@
  * live entry, in amount and for as long as the last of them lasts.
  *
  * After a recovery the account has a new passkey, so a new F: moving the
- * fee account pauses every entry of another F that was open when the
+ * fee account pauses every entry of another F that was opened before the
  * recovery completed and could still refill it, then turns the fee account
  * on for the new F as above. The recovery page marks the move pending here
- * with the ledger it completed at, and the Fees page offers the move until
- * a read finds no such entry left or the fee account is turned on.
+ * with how many entries the account had when it completed, and the Fees
+ * page offers the move until a read finds no such entry left or the fee
+ * account is turned on.
  *
  * Every one of these calls is paid by F when it can afford it above its
  * reserve and refill headroom, and otherwise by this browser's
@@ -81,12 +82,12 @@ export async function readFeeAccountView(
 ): Promise<FeeAccountView> {
   const record = feeAccount.loadFeeAccountRecord(account, passkey, store);
   const ledger = await chain.latestLedger();
-  const since = feeAccountMoveLedger(account, store);
+  const marked = feeAccountMoveCount(account, store);
   const index = record?.index ?? null;
-  const entries = since !== null || index !== null ? await chain.entries(account) : [];
+  const entries = marked !== null || index !== null ? await chain.entries(account) : [];
   let toMove = 0;
-  if (since !== null) {
-    toMove = replacedEntries(entries, record?.feeAccount ?? null, ledger, since).length;
+  if (marked !== null) {
+    toMove = replacedEntries(entries, record?.feeAccount ?? null, ledger, marked).length;
     if (toMove === 0) clearFeeAccountMove(account, store);
   }
   if (!record) return { record, balance: null, entry: null, ledger, toMove };
@@ -248,47 +249,44 @@ function feePayer(kp: Keypair, chain: FeeChain): () => Promise<Payer> {
 const moveKey = (account: string) => nidoKey(`fee-account-move:${account}`);
 const defaultStore = (): Store | undefined => globalThis.localStorage;
 
-/** Mark `account` as recovered on this browser at `ledger`: the entries
- *  opened before it have to move to the new passkey. */
-export function markFeeAccountMove(account: string, ledger: number, store: Store | undefined = defaultStore()): void {
-  store?.setItem(moveKey(account), String(ledger));
+/** Mark `account` as recovered on this browser while it had `count`
+ *  entries: those, opened before the recovery completed, have to move to
+ *  the new passkey. */
+export function markFeeAccountMove(account: string, count: number, store: Store | undefined = defaultStore()): void {
+  store?.setItem(moveKey(account), String(count));
 }
 
 export function clearFeeAccountMove(account: string, store: Store | undefined = defaultStore()): void {
   store?.removeItem(moveKey(account));
 }
 
-/** The ledger `account`'s pending move was marked at, or `null` when none
- *  is pending. */
-export function feeAccountMoveLedger(account: string, store: Store | undefined = defaultStore()): number | null {
+/** How many entries `account` had when its pending move was marked, or
+ *  `null` when none is pending. */
+export function feeAccountMoveCount(account: string, store: Store | undefined = defaultStore()): number | null {
   const mark = store?.getItem(moveKey(account)) ?? null;
   return mark === null ? null : Number(mark);
 }
 
-/** How many ledgers after it opens an entry of this wallet expires. */
-const ENTRY_LIFETIME = feeAccount.budgetExpires(0, BUDGET_DEFAULTS.expiresAfterLedgers, MAX_ENTRY_TTL);
-
-/** The entries a recovery leaves to the replaced passkey: those of a fee
- *  account other than `fee` (any, while `fee` is unknown), opened before
- *  ledger `before`, that could still refill it, used up or not, since a
- *  refill is bounded only by the cap. */
+/** The entries a recovery leaves to the replaced passkey: among the first
+ *  `count`, which the contract indexes in the order they opened, those of a
+ *  fee account other than `fee` (any, while `fee` is unknown) that could
+ *  still refill it, used up or not, since a refill is bounded only by the
+ *  cap. */
 export function replacedEntries(
   entries: readonly feeAccount.BudgetStatus[],
   fee: string | null,
   ledger: number,
-  before: number,
+  count: number,
 ): number[] {
   return entries.flatMap((s, i) =>
-    s.config.fee !== fee && !s.paused && ledger <= s.config.expires && s.config.expires - ENTRY_LIFETIME < before
-      ? [i]
-      : [],
+    i < count && s.config.fee !== fee && !s.paused && ledger <= s.config.expires ? [i] : [],
   );
 }
 
 /**
  * After a recovery, move the fee account to this browser's passkey
  * (`passkey`, hex): pause each entry {@link replacedEntries} names for the
- * ledger the move was marked at, reading every pause back before anything
+ * count the move was marked with, reading every pause back before anything
  * is opened, then turn the fee account on for the new passkey's F, adopting
  * its live entry if an earlier attempt opened one.
  */
@@ -303,13 +301,13 @@ export async function moveFeeAccount(
   },
 ): Promise<feeAccount.FeeAccountRecord & { index: number }> {
   const { chain } = deps;
-  const since = feeAccountMoveLedger(account, deps.store);
-  if (since === null) throw new Error("This Nido's fee account has no move pending here.");
+  const marked = feeAccountMoveCount(account, deps.store);
+  if (marked === null) throw new Error("This Nido's fee account has no move pending here.");
   deps.onStep?.('key');
   const prf = await deps.readPrf();
   const { kp, source } = await createFeeAccount(account, passkey, { ...deps, prf });
   const payer = feePayer(kp, chain);
-  const stale = replacedEntries(await chain.entries(account), kp.publicKey(), await chain.latestLedger(), since);
+  const stale = replacedEntries(await chain.entries(account), kp.publicKey(), await chain.latestLedger(), marked);
   for (const index of stale) {
     deps.onStep?.('pause');
     await chain.execute(account, feeAccount.pauseCall(FEE_BUDGET_CONTRACT, account, index), await payer());

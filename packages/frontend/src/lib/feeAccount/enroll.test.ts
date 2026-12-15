@@ -6,7 +6,7 @@ import {
   budgetCallPayer,
   budgetState,
   enrollFeeAccount,
-  feeAccountMoveLedger,
+  feeAccountMoveCount,
   ledgerDate,
   markFeeAccountMove,
   moveFeeAccount,
@@ -449,31 +449,39 @@ describe("moving the fee account after a recovery", () => {
       entryFor(OLD, { expires: 999 }),
       entryFor(F),
     ];
-    expect(replacedEntries(entries, F, 1000, 1000)).toEqual([0, 1]);
+    expect(replacedEntries(entries, F, 1000, 5)).toEqual([0, 1]);
     // Before the new fee account is known, every live entry is the old one's.
-    expect(replacedEntries(entries, null, 1000, 1000)).toEqual([0, 1, 4]);
+    expect(replacedEntries(entries, null, 1000, 5)).toEqual([0, 1, 4]);
   });
 
-  it("leaves out an entry opened at or after the ledger the move was marked at", () => {
-    // A testnet entry lasts 3,110,399 ledgers, so this one opened at ledger 1000.
-    const entries = [entryFor(OLD), entryFor(OTHER, { expires: 1000 + 3_110_399 })];
-    expect(replacedEntries(entries, F, 1200, 1000)).toEqual([0]);
-    expect(replacedEntries(entries, F, 1200, 1001)).toEqual([0, 1]);
+  it("leaves out an entry opened after the account had the marked number of entries", () => {
+    const entries = [entryFor(OLD), entryFor(OTHER)];
+    expect(replacedEntries(entries, F, 1000, 1)).toEqual([0]);
+    expect(replacedEntries(entries, F, 1000, 2)).toEqual([0, 1]);
   });
 
-  it("marks the move at the completion ledger only when the recovered account has an entry to move", async () => {
+  it("counts and pauses an entry opened before the recovery however late it expires", async () => {
+    const store = memStore();
+    const c = fakeChain({ entries: [entryFor(OLD, { expires: 1000 + 2 * 3_110_399 })] });
+    expect(await feeAccountToMove(ACCOUNT, c.chain, store)).toBe(true);
+    expect((await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store)).toMove).toBe(1);
+    await moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
+    expect(c.entries.map((e) => e.paused)).toEqual([true, false]);
+  });
+
+  it("marks the move with the account's entry count only when the recovered account has an entry to move", async () => {
     const store = memStore();
     const c = fakeChain({ ledger: 1234, entries: [entryFor(OLD, { paused: true }), entryFor(OLD, { expires: 999 })] });
     expect(await feeAccountToMove(ACCOUNT, c.chain, store)).toBe(false);
-    expect(feeAccountMoveLedger(ACCOUNT, store)).toBeNull();
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
 
     c.entries.push(entryFor(OLD));
     expect(await feeAccountToMove(ACCOUNT, c.chain, store)).toBe(true);
-    expect(feeAccountMoveLedger(ACCOUNT, store)).toBe(1234);
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBe(3);
 
     c.entries[2]!.paused = true;
     expect(await feeAccountToMove(ACCOUNT, c.chain, store)).toBe(false);
-    expect(feeAccountMoveLedger(ACCOUNT, store)).toBeNull();
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
   });
 
   it("still offers the move on the Fees page when the read at completion fails", async () => {
@@ -489,7 +497,6 @@ describe("moving the fee account after a recovery", () => {
     const c = fakeChain({ entries: [entryFor(OLD)] });
     await feeAccountToMove(ACCOUNT, c.chain, store);
     // Later, another device's passkey without PRF turns on its own fee account.
-    c.ledger = 1200;
     const other = await enrollFeeAccount(ACCOUNT, "cd".repeat(32), { chain: c.chain, readPrf: async () => null, store: memStore() });
     expect(other.index).toBe(1);
     c.calls.length = 0;
@@ -500,7 +507,7 @@ describe("moving the fee account after a recovery", () => {
     expect(c.entries.map((e) => e.paused)).toEqual([true, false, false]);
 
     // Once the old entry is paused, the other device's entry is never offered.
-    markFeeAccountMove(ACCOUNT, 1000, store);
+    markFeeAccountMove(ACCOUNT, 1, store);
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store);
     expect(view.toMove).toBe(0);
     expect(feeActions(view)).toEqual(["pause"]);
@@ -509,9 +516,9 @@ describe("moving the fee account after a recovery", () => {
   it("ends the pending move once turning on completes", async () => {
     const store = memStore();
     const c = fakeChain({ entries: [entryFor(OLD, { paused: true })] });
-    markFeeAccountMove(ACCOUNT, 1000, store);
+    markFeeAccountMove(ACCOUNT, 1, store);
     await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
-    expect(feeAccountMoveLedger(ACCOUNT, store)).toBeNull();
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
   });
 
   it("refuses to move where no move is pending", async () => {
@@ -528,7 +535,7 @@ describe("moving the fee account after a recovery", () => {
     c.chain.execute = async (account, call, payer) => (call.fn === "pause" ? undefined : execute(account, call, payer));
     const store = memStore();
     feeAccount.saveFeeAccountRecord(ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 1), store);
-    markFeeAccountMove(ACCOUNT, 1000, store);
+    markFeeAccountMove(ACCOUNT, 2, store);
     await expect(
       moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store }),
     ).rejects.toThrow(/not paused/);
@@ -538,7 +545,7 @@ describe("moving the fee account after a recovery", () => {
   it("pauses the replaced passkey's entries first, then opens and approves one for the new fee account", async () => {
     const c = fakeChain({ entries: [entryFor(OLD, { spent: 3n * XLM }), entryFor(OLD, { paused: true }), entryFor(OTHER)] });
     const store = memStore();
-    markFeeAccountMove(ACCOUNT, 1000, store);
+    markFeeAccountMove(ACCOUNT, 3, store);
     const steps: EnrollStep[] = [];
     const record = await moveFeeAccount(ACCOUNT, PASSKEY, {
       chain: c.chain,
@@ -554,13 +561,13 @@ describe("moving the fee account after a recovery", () => {
     expect(c.allowance).toBe(50n * XLM);
     expect(steps).toEqual(["key", "fund", "pause", "pause", "open", "approve", "done"]);
     expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)?.index).toBe(3);
-    expect(feeAccountMoveLedger(ACCOUNT, store)).toBeNull();
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
   });
 
   it("finishes a move that stopped after its open landed without opening another", async () => {
     const c = fakeChain({ entries: [entryFor(OLD), entryFor(F)], balances: { [F]: 10_000n * XLM } });
     const store = memStore();
-    markFeeAccountMove(ACCOUNT, 1000, store);
+    markFeeAccountMove(ACCOUNT, 1, store);
     const record = await moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
     expect(c.calls.map((x) => x.fn)).toEqual(["pause", "approve"]);
     expect(c.calls.every((x) => x.payer === F)).toBe(true);
@@ -572,21 +579,21 @@ describe("moving the fee account after a recovery", () => {
     const execute = c.chain.execute;
     c.chain.execute = async (account, call, payer) => (call.fn === "pause" ? undefined : execute(account, call, payer));
     const store = memStore();
-    markFeeAccountMove(ACCOUNT, 1000, store);
+    markFeeAccountMove(ACCOUNT, 1, store);
     await expect(
       moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store }),
     ).rejects.toThrow(/not paused/);
     expect(c.calls.map((x) => x.fn)).toEqual([]);
     expect(c.entries).toHaveLength(1);
     expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)?.index).toBeNull();
-    expect(feeAccountMoveLedger(ACCOUNT, store)).toBe(1000);
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBe(1);
   });
 
   it("offers the move on the Fees page only while a recovered account has entries to move", async () => {
     const store = memStore();
     const c = fakeChain({ entries: [entryFor(OLD)] });
     expect((await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store)).toMove).toBe(0);
-    markFeeAccountMove(ACCOUNT, 1000, store);
+    markFeeAccountMove(ACCOUNT, 1, store);
     const pending = await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store);
     expect(pending.toMove).toBe(1);
     expect(feeActions(pending)).toEqual(["move"]);
@@ -595,7 +602,7 @@ describe("moving the fee account after a recovery", () => {
     expect(moved.toMove).toBe(0);
     expect(feeActions(moved)).toEqual(["turn-on"]);
     // A read that finds nothing left ends the move: a later entry is not offered.
-    expect(feeAccountMoveLedger(ACCOUNT, store)).toBeNull();
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
     c.entries.push(entryFor(OTHER));
     expect((await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store)).toMove).toBe(0);
   });

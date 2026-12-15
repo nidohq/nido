@@ -14,19 +14,19 @@ import { clearFeeAccountMove, markFeeAccountMove, replacedEntries } from './enro
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 /** Whether `account`, just recovered, has any entry to move to the new
- *  passkey. If so its move is marked pending on this browser at the latest
- *  ledger, so an entry opened later is never part of it; if not, no mark is
- *  left. A failed read marks every entry, whenever it opened: the Fees page
- *  reads again. */
+ *  passkey. If so its move is marked pending on this browser with how many
+ *  entries the account has, so an entry opened later is never part of it;
+ *  if not, no mark is left. A failed read marks every entry, whenever it
+ *  opened: the Fees page reads again. */
 export async function feeAccountToMove(
   account: string,
   chain: FeeChain = rpcFeeChain(new rpc.Server(RPC_URL)),
   store?: Store,
 ): Promise<boolean> {
   try {
-    const ledger = await chain.latestLedger();
-    const found = replacedEntries(await chain.entries(account), null, ledger, ledger).length > 0;
-    if (found) markFeeAccountMove(account, ledger, store);
+    const entries = await chain.entries(account);
+    const found = replacedEntries(entries, null, await chain.latestLedger(), entries.length).length > 0;
+    if (found) markFeeAccountMove(account, entries.length, store);
     else clearFeeAccountMove(account, store);
     return found;
   } catch {
