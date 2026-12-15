@@ -7,7 +7,9 @@
  * A passkey with PRF needs no secret here: F is derived again at every
  * signature. A passkey without PRF gets a random F whose secret this browser
  * keeps under its own key, as the classic submit path keeps its submitter, so
- * each such browser has its own F and its own entry.
+ * each such browser has its own F and its own entry. The same slot keeps a
+ * derived F's secret while the PRF output it came from is unconfirmed
+ * (`keepFeeKeypair`), so F stays usable if a later read gives another.
  */
 
 import { Keypair } from '@stellar/stellar-sdk';
@@ -105,4 +107,47 @@ export function feeAccountRecord(
   if (!G_ADDRESS.test(feeAccount)) throw new Error('fee account: not a G address');
   if (index !== null && !(Number.isInteger(index) && index >= 0)) throw new Error('fee account: bad entry index');
   return { v: 1, feeAccount, source, index };
+}
+
+/** The key this browser keeps for F, or `null`; never makes one. */
+export function keptFeeKeypair(
+  account: string,
+  passkey: string,
+  store: Pick<Store, 'getItem'> = defaultStore(),
+): Keypair | null {
+  const stored = store.getItem(secretKey(account, passkey));
+  if (!stored) return null;
+  try {
+    return Keypair.fromSecret(stored);
+  } catch {
+    return null;
+  }
+}
+
+/** Keep `kp`, a derived F, in this browser too: its PRF output came from a
+ *  passkey's `create()` and no later read has confirmed it, so F must stay
+ *  usable if a later read gives another. A different key already kept here
+ *  (a passkey-without-PRF F, which may hold XLM) is never replaced. Returns
+ *  whether `kp` is the key kept here. */
+export function keepFeeKeypair(
+  account: string,
+  passkey: string,
+  kp: Keypair,
+  store: Pick<Store, 'getItem' | 'setItem'> = defaultStore(),
+): boolean {
+  const kept = keptFeeKeypair(account, passkey, store);
+  if (kept) return kept.publicKey() === kp.publicKey();
+  store.setItem(secretKey(account, passkey), kp.secret());
+  return true;
+}
+
+/** Stop keeping F's key here once a later read confirmed the PRF output F
+ *  was derived from: only when the kept key is `fee`'s. */
+export function forgetKeptFeeKeypair(
+  account: string,
+  passkey: string,
+  fee: string,
+  store: Pick<Store, 'getItem' | 'removeItem'> = defaultStore(),
+): void {
+  if (keptFeeKeypair(account, passkey, store)?.publicKey() === fee) store.removeItem(secretKey(account, passkey));
 }

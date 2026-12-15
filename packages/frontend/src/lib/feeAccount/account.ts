@@ -47,7 +47,10 @@ export class FeeKeyUnavailable extends Error {
 }
 
 /** The fee account's key, from the ceremony's PRF output or this browser,
- *  and only if it is the F the record names (`FeeKeyUnavailable` otherwise). */
+ *  and only if it is the F the record names (`FeeKeyUnavailable` otherwise).
+ *  A derived F whose key this browser also keeps (its PRF output came from
+ *  `create()` and no `get()` has given it again) signs with the kept key
+ *  when the ceremony's output gives another F or none. */
 export function feeKeypairFor(
   fee: EnrolledFeeAccount,
   prfOutput: Uint8Array | null,
@@ -55,13 +58,16 @@ export function feeKeypairFor(
 ): Keypair {
   let kp: Keypair;
   if (fee.record.source === 'prf-v1') {
-    if (!prfOutput) {
+    const derived = prfOutput ? feeAccount.deriveFeeKeypair(prfOutput) : null;
+    const kept = derived?.publicKey() === fee.record.feeAccount ? null : feeAccount.keptFeeKeypair(fee.account, fee.passkey, store);
+    if (kept?.publicKey() === fee.record.feeAccount) return kept;
+    if (!derived) {
       throw new FeeKeyUnavailable(
         "This passkey gave no key for your Nido's fee account here, so nothing was sent. " +
           'Try again, or sign on the device you turned the fee account on with.',
       );
     }
-    kp = feeAccount.deriveFeeKeypair(prfOutput);
+    kp = derived;
   } else {
     kp = feeAccount.localFeeKeypair(fee.account, fee.passkey, store);
   }

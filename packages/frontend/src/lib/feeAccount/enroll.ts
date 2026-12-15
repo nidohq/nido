@@ -159,11 +159,21 @@ async function approveAllowance(account: string, fee: string, payer: () => Promi
 export async function createFeeAccount(
   account: string,
   passkey: string,
-  deps: { chain: FeeChain; prf: Uint8Array | null; store?: Store; onStep?(step: EnrollStep): void },
+  deps: {
+    chain: FeeChain;
+    prf: Uint8Array | null;
+    /** `prf` is a passkey's `create()` output that no `get()` has confirmed
+     *  yet: keep F's key in this browser too (`keepFeeKeypair`), so F stays
+     *  usable if a later read gives another. */
+    keep?: boolean;
+    store?: Store;
+    onStep?(step: EnrollStep): void;
+  },
 ): Promise<{ kp: Keypair; source: feeAccount.FeeKeySource }> {
   const { chain, prf, store } = deps;
   const source: feeAccount.FeeKeySource = prf ? 'prf-v1' : 'local';
   const kp: Keypair = prf ? feeAccount.deriveFeeKeypair(prf) : feeAccount.localFeeKeypair(account, passkey, store);
+  if (prf && deps.keep) feeAccount.keepFeeKeypair(account, passkey, kp, store);
   const fee = kp.publicKey();
   feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, feeAccount.feeAccountRecord(fee, source, null), store);
 

@@ -6,16 +6,22 @@
  *
  * 1. `create()` asks for PRF with `eval` (`withPrfRequest`): Windows hides
  *    PRF support otherwise, and 1Password gives PRF only to a passkey created
- *    with it. Its output, if any, is ignored: a key is derived only from a
- *    `get()`.
- * 2. `planMainKey`: where the network's gate is open, one `get()` reads the
- *    PRF output and the key is derived from it. No usable output (the
+ *    with it.
+ * 2. `planMainKey`: where the network's gate is open, the first read is the
+ *    PRF output `create()` returned, or, where it returned none, one `get()`
+ *    (`firstReadFrom`), and the key is derived from it. No usable output (the
  *    normalised value is not 32 bytes, or the passkey said at `create()` it
  *    has no PRF) means a passkey-only account, after the offer of a phone.
+ *    The fee account's F, where the build has one, is derived from the same
+ *    read; when that read was `create()`'s, F's key is also kept in this
+ *    browser until rule 3 confirms it (`feeAccount/create.ts`).
  * 3. `enrolMainKey`: the account's first document puts the key beside the
  *    passkey (`all[admin, pq]`), and the passkey prompt that approves it
- *    reads the PRF output a second time. Only the same output lets the
- *    document be submitted; anything else leaves the account passkey-only.
+ *    reads the PRF output a second time, with a `get()`. Only the same
+ *    output lets the document be submitted; anything else leaves the
+ *    account passkey-only, so a key from a `create()` output no `get()`
+ *    gives again never lands. A match ends the keeping of F's key; a
+ *    mismatch keeps it, so F stays usable.
  * 4. Every later signature checks the key against the document's commitment
  *    (`pqKey/cosign.ts`).
  *
@@ -67,8 +73,8 @@ export type MainKeyPlan =
  *  Where a PRF request would go to security keys alone
  *  (`prfCreateGoesToSecurityKeys`), the passkey on this computer asks for a
  *  platform authenticator, and the phone route leaves PRF out of `create()`:
- *  a phone's passkey gives its PRF output at `get()` regardless, and the key
- *  is only ever derived from a `get()`. */
+ *  a phone's passkey gives its PRF output at `get()` regardless, and the
+ *  first read is a `get()` wherever `create()` gave no output. */
 export function withPrfRequest(
   options: CredentialCreationOptions,
   opts: { phone?: boolean; userAgent?: string } = {},
@@ -97,9 +103,20 @@ export function withPrfRequest(
   };
 }
 
-/** Decide the account's signer once its passkey exists. `firstRead` is one
- *  `get()` asking for the PRF output (normalised, `null` for none); it is
- *  not made where `userAgent` would send it to security keys alone. */
+/** Rule 2's first read: the PRF output `createPrf` that `create()` returned
+ *  (`prfResult(...).first`), with no prompt; or, where it returned none,
+ *  `read`, one `get()`. */
+export function firstReadFrom(
+  createPrf: Uint8Array | null,
+  read: () => Promise<Uint8Array | null>,
+): () => Promise<Uint8Array | null> {
+  return () => (createPrf ? Promise.resolve(createPrf) : read());
+}
+
+/** Decide the account's signer once its passkey exists. `firstRead` gives
+ *  the PRF output (normalised, `null` for none): `create()`'s, or one
+ *  `get()` (`firstReadFrom`); it is not made where `userAgent` would send
+ *  it to security keys alone. */
 export async function planMainKey(deps: {
   verifier: PublishedVerifier | null;
   /** What `create()` reported (`prf.enabled`), `undefined` when it said
