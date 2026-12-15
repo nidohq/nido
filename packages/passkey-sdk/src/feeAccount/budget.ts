@@ -146,15 +146,20 @@ export function refillRefusal(s: BudgetStatus, balance: bigint, ledger: number):
 }
 
 /** Whether what is left of an entry's cap is too little for any refill: one
- *  runs only while F is below `low`, so it moves more than `target - low`. */
-export function isUsedUp(s: BudgetStatus): boolean {
-  return s.config.cap - s.spent <= s.config.target - s.config.low;
+ *  runs only while F is below `low`, so it moves more than `target - low`.
+ *  With F's `balance` known and below `low`, also whether the refill it needs
+ *  (`target - balance`, as {@link planRefill} sizes it) no longer fits. */
+export function isUsedUp(s: BudgetStatus, balance?: bigint | null): boolean {
+  const left = s.config.cap - s.spent;
+  if (left <= s.config.target - s.config.low) return true;
+  return balance != null && balance < s.config.low && s.config.target - balance > left;
 }
 
 /** Whether an entry can still refill at `ledger`: not paused, not expired,
- *  and with room left in its cap for a refill. */
-export function isLive(s: BudgetStatus, ledger: number): boolean {
-  return !s.paused && ledger <= s.config.expires && !isUsedUp(s);
+ *  and with room left in its cap for a refill, the one F needs at `balance`
+ *  when that is known. */
+export function isLive(s: BudgetStatus, ledger: number, balance?: bigint | null): boolean {
+  return !s.paused && ledger <= s.config.expires && !isUsedUp(s, balance);
 }
 
 /**

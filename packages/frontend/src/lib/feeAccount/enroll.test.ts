@@ -307,6 +307,33 @@ describe("renewFeeBudget and pauseFeeBudget", () => {
     expect(t.calls).toEqual([]);
   });
 
+  it("opens the next entry once the refill F needs no longer fits what is left of the cap", async () => {
+    const { t, store } = enrolled(entryFor(F, { spent: 4695n * (XLM / 100n) }), 19n * (XLM / 10n));
+    const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
+    expect(view.entry?.state).toBe("cap-spent");
+    expect(feeActions(view)).toEqual(["renew", "pause"]);
+    const record = await renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(record.index).toBe(1);
+    expect(t.calls.map((c) => c.fn)).toEqual(["open", "approve"]);
+    expect(t.approved?.amount).toBe(50n * XLM);
+  });
+
+  it("keeps an entry live while F is at or above low, whatever refill it would need below it", async () => {
+    const { t, store } = enrolled(entryFor(F, { spent: 4695n * (XLM / 100n) }), 25n * (XLM / 10n));
+    const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
+    expect(view.entry?.state).toBe("live");
+    expect(feeActions(view)).toEqual(["pause"]);
+    await expect(renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/still live/);
+  });
+
+  it("keeps an entry live while the refill F needs still fits what is left of the cap", async () => {
+    const { t, store } = enrolled(entryFor(F, { spent: 4695n * (XLM / 100n) }), 195n * (XLM / 100n));
+    const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
+    expect(view.entry?.state).toBe("live");
+    await expect(renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/still live/);
+    expect(t.calls).toEqual([]);
+  });
+
   it("refuses to renew a live entry", async () => {
     const { t, store } = enrolled(entryFor(F), 4n * XLM);
     await expect(renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/still live/);
@@ -365,7 +392,7 @@ describe("the Fees page's view", () => {
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
     expect(view.entry?.state).toBe("cap-spent");
     expect(feeActions(view)).toEqual(["renew", "pause"]);
-    expect(budgetState(entryFor(F, { spent: 46n * XLM }), 1000)).toBe("live");
+    expect(budgetState(entryFor(F, { spent: 46n * XLM }), 1000, null)).toBe("live");
   });
 
   it("does not adopt an entry no refill fits in when turning on", async () => {
@@ -376,10 +403,10 @@ describe("the Fees page's view", () => {
   });
 
   it("names each entry state and what the page offers for it", () => {
-    expect(budgetState(entryFor(F), 1000)).toBe("live");
-    expect(budgetState(entryFor(F, { paused: true }), 1000)).toBe("paused");
-    expect(budgetState(entryFor(F, { expires: 999 }), 1000)).toBe("expired");
-    expect(budgetState(entryFor(F, { spent: 50n * XLM }), 1000)).toBe("cap-spent");
+    expect(budgetState(entryFor(F), 1000, null)).toBe("live");
+    expect(budgetState(entryFor(F, { paused: true }), 1000, null)).toBe("paused");
+    expect(budgetState(entryFor(F, { expires: 999 }), 1000, null)).toBe("expired");
+    expect(budgetState(entryFor(F, { spent: 50n * XLM }), 1000, null)).toBe("cap-spent");
     const view = (state: "paused" | "expired") => ({
       record: feeAccount.feeAccountRecord(F, "prf-v1", 0),
       balance: XLM,

@@ -36,11 +36,12 @@ type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export type BudgetState = 'live' | 'paused' | 'expired' | 'cap-spent';
 
-/** Where an entry stands at `ledger`. */
-export function budgetState(s: feeAccount.BudgetStatus, ledger: number): BudgetState {
+/** Where an entry stands at `ledger`, for its fee account's `balance`
+ *  (`null` before F exists). */
+export function budgetState(s: feeAccount.BudgetStatus, ledger: number, balance: bigint | null): BudgetState {
   if (s.paused) return 'paused';
   if (ledger > s.config.expires) return 'expired';
-  if (feeAccount.isUsedUp(s)) return 'cap-spent';
+  if (feeAccount.isUsedUp(s, balance)) return 'cap-spent';
   return 'live';
 }
 
@@ -78,7 +79,7 @@ export async function readFeeAccountView(
   return {
     record,
     balance,
-    entry: status ? { index: record.index, status, state: budgetState(status, ledger) } : null,
+    entry: status ? { index: record.index, status, state: budgetState(status, ledger, balance) } : null,
     ledger,
   };
 }
@@ -110,15 +111,21 @@ async function openEntry(account: string, fee: string, payer: Payer, chain: FeeC
  *  both `fee`, or -1. */
 async function liveEntryFor(account: string, fee: string, chain: FeeChain): Promise<number> {
   const ledger = await chain.latestLedger();
+  const balance = await chain.balance(fee);
   return (await chain.entries(account)).findIndex(
-    (s) => s.config.fee === fee && s.config.executor === fee && feeAccount.isLive(s, ledger),
+    (s) => s.config.fee === fee && s.config.executor === fee && feeAccount.isLive(s, ledger, balance),
   );
 }
 
 /** Approve the allowance every live entry needs and read it back, unless
- *  the account already allows that much for that long. */
-async function approveAllowance(account: string, payer: () => Promise<Payer>, chain: FeeChain): Promise<void> {
-  const need = feeAccount.allowanceFor(await chain.entries(account), await chain.latestLedger());
+ *  the account already allows that much for that long. An entry of `fee`
+ *  that its balance has used up is left out. */
+async function approveAllowance(account: string, fee: string, payer: () => Promise<Payer>, chain: FeeChain): Promise<void> {
+  const balance = await chain.balance(fee);
+  const entries = (await chain.entries(account)).filter(
+    (s) => !(s.config.fee === fee && feeAccount.isUsedUp(s, balance)),
+  );
+  const need = feeAccount.allowanceFor(entries, await chain.latestLedger());
   if (!need) throw new Error('No live fee budget to approve.');
   const covers = async () => {
     const has = await chain.allowance(account);
@@ -179,7 +186,7 @@ export async function enrollFeeAccount(
     index = await openEntry(account, fee, await payer(), chain);
   }
   deps.onStep?.('approve');
-  await approveAllowance(account, payer, chain);
+  await approveAllowance(account, fee, payer, chain);
 
   const record = { ...feeAccount.feeAccountRecord(fee, source, index), index };
   feeAccount.saveFeeAccountRecord(account, passkey, record, store);
@@ -203,13 +210,13 @@ export async function renewFeeBudget(
   const { chain, store } = deps;
   const record = enrolledRecord(account, passkey, store);
   const current = (await chain.entries(account))[record.index];
-  if (current && feeAccount.isLive(current, await chain.latestLedger())) {
+  if (current && feeAccount.isLive(current, await chain.latestLedger(), await chain.balance(record.feeAccount))) {
     throw new Error("This Nido's fee budget is still live.");
   }
   const payer = async () => budgetCallPayer(await chain.balance(record.feeAccount));
   let index = await liveEntryFor(account, record.feeAccount, chain);
   if (index < 0) index = await openEntry(account, record.feeAccount, await payer(), chain);
-  await approveAllowance(account, payer, chain);
+  await approveAllowance(account, record.feeAccount, payer, chain);
   const next = { ...feeAccount.feeAccountRecord(record.feeAccount, record.source, index), index };
   feeAccount.saveFeeAccountRecord(account, passkey, next, store);
   return next;

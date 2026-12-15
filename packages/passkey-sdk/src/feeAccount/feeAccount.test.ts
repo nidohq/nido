@@ -204,6 +204,18 @@ describe('refillRefusal', () => {
     }
   });
 
+  it('ends an entry once the refill F needs at its balance no longer fits', () => {
+    const s = status({ spent: 4695n * (XLM / 100n) });
+    expect(isUsedUp(s)).toBe(false);
+    expect(isUsedUp(s, null)).toBe(false);
+    expect(isUsedUp(s, 19n * (XLM / 10n))).toBe(true);
+    expect(isLive(s, 500, 19n * (XLM / 10n))).toBe(false);
+    expect(refillRefusal(s, 19n * (XLM / 10n), 500)).toBe('cap-spent');
+    expect(isLive(s, 500, 195n * (XLM / 100n))).toBe(true);
+    expect(refillRefusal(s, 195n * (XLM / 100n), 500)).toBeNull();
+    expect(isLive(s, 500, 25n * (XLM / 10n))).toBe(true);
+  });
+
   it('sums what live entries may still move', () => {
     const entries = [
       status({ spent: 10n * XLM }),
