@@ -24,6 +24,8 @@ import { feeActions, formatXlm } from "./text";
 const XLM = 10_000_000n;
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 7));
 const PASSKEY = "ab".repeat(32);
+/** The testnet instance pinned before the repin. */
+const PREVIOUS_BUDGETS = "CCBSCQRH2AHYNHJIDAUIJRKTR22IPOSKMGF2IS6T34T42AFKW46CR3UV";
 const PRF = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 const F = feeAccount.deriveFeeKeypair(PRF).publicKey();
 
@@ -134,7 +136,7 @@ describe("enrollFeeAccount", () => {
       onStep: (s) => steps.push(s),
     });
     expect(record).toEqual({ v: 1, feeAccount: F, source: "prf-v1", index: 0 });
-    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toEqual(record);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toEqual(record);
     expect(t.funded).toEqual([F]);
     expect(t.calls).toEqual([
       { fn: "open", payer: F },
@@ -206,7 +208,7 @@ describe("enrollFeeAccount", () => {
     const store = memStore();
     const enroll = () => enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
     await expect(enroll()).rejects.toThrow(/allowance did not reach the chain/);
-    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)?.index).toBeNull();
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBeNull();
 
     t.dropApprove = false;
     t.approved = null;
@@ -234,7 +236,7 @@ describe("enrollFeeAccount", () => {
       enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store }),
     ).rejects.toThrow(/not the one this wallet opened/);
     expect(t.calls.map((c) => c.fn)).toEqual(["open"]);
-    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toMatchObject({ feeAccount: F, index: null });
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toMatchObject({ feeAccount: F, index: null });
   });
 
   it("does not mark the account enrolled when the allowance does not reach the chain", async () => {
@@ -244,7 +246,7 @@ describe("enrollFeeAccount", () => {
     await expect(
       enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store }),
     ).rejects.toThrow(/allowance did not reach the chain/);
-    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)?.index).toBeNull();
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBeNull();
   });
 });
 
@@ -252,7 +254,7 @@ describe("renewFeeBudget and closeFeeBudget", () => {
   function enrolled(entry: feeAccount.BudgetStatus, balance: bigint) {
     const t = fakeChain({ balances: { [F]: balance }, entries: [entry] });
     const store = memStore();
-    feeAccount.saveFeeAccountRecord(ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
+    feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
     return { t, store };
   }
 
@@ -287,7 +289,7 @@ describe("renewFeeBudget and closeFeeBudget", () => {
     const { t, store } = enrolled(entryFor(F, { spent: 50n * XLM }), 4n * XLM);
     t.dropApprove = true;
     await expect(renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/allowance did not reach/);
-    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)?.index).toBe(0);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBe(0);
 
     t.dropApprove = false;
     const record = await renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
@@ -350,7 +352,7 @@ describe("renewFeeBudget and closeFeeBudget", () => {
     await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
     expect(t.calls).toEqual([{ fn: "close", payer: "fee-account" }]);
     expect(t.entries[0]!.closed).toBe(true);
-    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toBeNull();
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toBeNull();
   });
 
   it("refuses to renew or close where the account is not enrolled here", async () => {
@@ -382,18 +384,32 @@ describe("the Fees page's view", () => {
     const t = fakeChain({ balances: { [F]: 3n * XLM }, entries: [entryFor(F, { spent: 12n * XLM })] });
     const store = memStore();
     expect(feeActions(await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store))).toEqual(["turn-on"]);
-    feeAccount.saveFeeAccountRecord(ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", null), store);
+    feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", null), store);
     expect(feeActions(await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store))).toEqual(["finish"]);
-    feeAccount.saveFeeAccountRecord(ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
+    feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
     expect(view).toMatchObject({ balance: 3n * XLM, entry: { index: 0, state: "live" }, ledger: 1000 });
     expect(feeActions(view)).toEqual(["close"]);
   });
 
+  it("offers Turn on when the only record is for the previous fee-budget instance", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    feeAccount.saveFeeAccountRecord(PREVIOUS_BUDGETS, ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
+    const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
+    expect(view).toMatchObject({ record: null, entry: null });
+    expect(feeActions(view)).toEqual(["turn-on"]);
+
+    const record = await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
+    expect(record).toMatchObject({ feeAccount: F, index: 0 });
+    expect(t.calls.map((c) => c.fn)).toEqual(["open", "approve"]);
+    expect(feeActions(await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store))).toEqual(["close"]);
+  });
+
   it("offers renewal for an entry no refill fits in, though its cap is not spent to the last stroop", async () => {
     const t = fakeChain({ balances: { [F]: 3n * XLM }, entries: [entryFor(F, { spent: 48n * XLM })] });
     const store = memStore();
-    feeAccount.saveFeeAccountRecord(ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
+    feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
     expect(view.entry?.state).toBe("cap-spent");
     expect(feeActions(view)).toEqual(["renew", "close"]);
@@ -549,12 +565,12 @@ describe("moving the fee account after a recovery", () => {
     const execute = c.chain.execute;
     c.chain.execute = async (account, call, payer) => (call.fn === "close" ? undefined : execute(account, call, payer));
     const store = memStore();
-    feeAccount.saveFeeAccountRecord(ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 1), store);
+    feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 1), store);
     markFeeAccountMove(ACCOUNT, 2, store);
     await expect(
       moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store }),
     ).rejects.toThrow(/not closed/);
-    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)?.index).toBe(1);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBe(1);
   });
 
   it("closes the replaced passkey's entries first, then opens and approves one for the new fee account", async () => {
@@ -575,7 +591,7 @@ describe("moving the fee account after a recovery", () => {
     // Only the new entry stays live, so the allowance covers its cap alone.
     expect(c.allowance).toBe(50n * XLM);
     expect(steps).toEqual(["key", "fund", "close", "close", "open", "approve", "done"]);
-    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)?.index).toBe(3);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBe(3);
     expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
   });
 
@@ -600,7 +616,7 @@ describe("moving the fee account after a recovery", () => {
     ).rejects.toThrow(/not closed/);
     expect(c.calls.map((x) => x.fn)).toEqual([]);
     expect(c.entries).toHaveLength(1);
-    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)?.index).toBeNull();
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBeNull();
     expect(feeAccountMoveCount(ACCOUNT, store)).toBe(1);
   });
 

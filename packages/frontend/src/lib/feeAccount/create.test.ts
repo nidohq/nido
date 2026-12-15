@@ -133,7 +133,7 @@ describe("creating an account with a fee account", () => {
     const { kp } = await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, store });
     expect(kp.publicKey()).toBe(F);
     expect(t.funded).toEqual([F]);
-    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toEqual({ v: 1, feeAccount: F, source: "prf-v1", index: null });
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toEqual({ v: 1, feeAccount: F, source: "prf-v1", index: null });
 
     // F submits create_account (the page does, through invokeAs).
     await t.chain.invokeAs(kp, nullCreateAccount());
@@ -192,7 +192,7 @@ describe("creating an account with a fee account", () => {
     const local = record.feeAccount;
     expect(local).not.toBe(F);
     expect(record).toEqual({ v: 1, feeAccount: local, source: "local", index: 0 });
-    expect(feeAccount.loadFeeAccountRecord(ACCOUNT, PASSKEY, store)).toEqual(record);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toEqual(record);
     expect(t.funded).toEqual([F, local]);
     expect(t.sent).toEqual([
       { by: F, fn: "create_account" },

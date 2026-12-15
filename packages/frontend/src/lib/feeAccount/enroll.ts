@@ -80,7 +80,7 @@ export async function readFeeAccountView(
   chain: FeeChain,
   store?: Store,
 ): Promise<FeeAccountView> {
-  const record = feeAccount.loadFeeAccountRecord(account, passkey, store);
+  const record = feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store);
   const ledger = await chain.latestLedger();
   const marked = feeAccountMoveCount(account, store);
   const index = record?.index ?? null;
@@ -181,8 +181,8 @@ export async function createFeeAccount(
   const source: feeAccount.FeeKeySource = prf ? 'prf-v1' : 'local';
   const kp: Keypair = prf ? feeAccount.deriveFeeKeypair(prf) : feeAccount.localFeeKeypair(account, passkey, store);
   const fee = kp.publicKey();
-  if (feeAccount.loadFeeAccountRecord(account, passkey, store)?.feeAccount !== fee) {
-    feeAccount.saveFeeAccountRecord(account, passkey, feeAccount.feeAccountRecord(fee, source, null), store);
+  if (feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store)?.feeAccount !== fee) {
+    feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, feeAccount.feeAccountRecord(fee, source, null), store);
   }
 
   if ((await chain.balance(fee)) === null) {
@@ -235,7 +235,7 @@ async function openAndApprove(
   await approveAllowance(account, fee, payer, chain);
 
   const record = { ...feeAccount.feeAccountRecord(fee, source, index), index };
-  feeAccount.saveFeeAccountRecord(account, passkey, record, store);
+  feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, record, store);
   clearFeeAccountMove(account, store);
   deps.onStep?.('done');
   return record;
@@ -319,7 +319,7 @@ export async function moveFeeAccount(
 }
 
 function enrolledRecord(account: string, passkey: string, store?: Store) {
-  const record = feeAccount.loadFeeAccountRecord(account, passkey, store);
+  const record = feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store);
   if (!record || record.index === null) throw new Error("This Nido's fee account is not turned on here.");
   return { ...record, index: record.index };
 }
@@ -342,7 +342,7 @@ export async function renewFeeBudget(
   if (index < 0) index = await openEntry(account, record.feeAccount, await payer(), chain);
   await approveAllowance(account, record.feeAccount, payer, chain);
   const next = { ...feeAccount.feeAccountRecord(record.feeAccount, record.source, index), index };
-  feeAccount.saveFeeAccountRecord(account, passkey, next, store);
+  feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, next, store);
   return next;
 }
 
@@ -363,7 +363,7 @@ export async function closeFeeBudget(
   if (!(await chain.entries(account))[record.index]?.closed) {
     throw new Error("Closing the fee budget did not reach the chain.");
   }
-  feeAccount.forgetFeeAccountRecord(account, passkey, store);
+  feeAccount.forgetFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store);
 }
 
 /** Roughly when ledger `target` closes, from `now` and the latest ledger, at

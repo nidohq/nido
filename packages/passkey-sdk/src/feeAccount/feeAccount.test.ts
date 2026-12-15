@@ -142,6 +142,8 @@ describe('budget config', () => {
     expect(keys).toEqual([...keys].sort());
     expect(keys).toEqual(['cap', 'executor', 'expires', 'fee', 'low', 'target', 'token', 'treasury']);
     expect(entries[0]!.val.type).toBe('scvI128');
+    expect(entries[4]!.val.type).toBe('scvI128');
+    expect(entries[5]!.val.type).toBe('scvI128');
     expect(entries[2]!.val.type).toBe('scvU32');
     expect(configFromNative(scValToNative(v))).toEqual(config());
   });
@@ -155,6 +157,7 @@ describe('budget config', () => {
 
   it('refuses a malformed config read', () => {
     expect(() => configFromNative({ ...config(), cap: 5 })).toThrow(/cap/);
+    expect(() => configFromNative({ ...config(), cap: -1n })).toThrow(/cap/);
     expect(() => configFromNative({ ...config(), fee: 'nope' })).toThrow(/fee/);
     expect(() => configFromNative({ ...config(), expires: -1 })).toThrow(/expires/);
   });
@@ -274,6 +277,12 @@ describe('budget calls', () => {
     expect(decodeStatus(v)).toEqual({ config: config(), spent: 12n * XLM, closed: false });
     expect(decodeCount(nativeToScVal(2, { type: 'u32' }))).toBe(2);
     expect(() => decodeStatus(xdr.ScVal.scvBool(true))).toThrow(/struct/);
+    const negative = xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('config'), val: configToScVal(config()) }),
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('closed'), val: xdr.ScVal.scvBool(false) }),
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('spent'), val: nativeToScVal(-1n, { type: 'i128' }) }),
+    ]);
+    expect(() => decodeStatus(negative)).toThrow(/spent/);
   });
 });
 
@@ -283,20 +292,29 @@ describe('fee account record', () => {
   it('round-trips per account and passkey', () => {
     const s = memStore();
     const r = feeAccountRecord(F, 'prf-v1', 0);
-    saveFeeAccountRecord(C, pk, r, s);
-    expect(loadFeeAccountRecord(C, pk, s)).toEqual(r);
-    expect(loadFeeAccountRecord(C, pk.toLowerCase(), s)).toEqual(r);
-    expect(loadFeeAccountRecord(C, 'CD'.repeat(32), s)).toBeNull();
+    saveFeeAccountRecord(BUDGETS, C, pk, r, s);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toEqual(r);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk.toLowerCase(), s)).toEqual(r);
+    expect(loadFeeAccountRecord(BUDGETS, C, 'CD'.repeat(32), s)).toBeNull();
+  });
+
+  it('reads as null under another fee-budget contract', () => {
+    const s = memStore();
+    const other = StrKey.encodeContract(Buffer.alloc(32, 9));
+    saveFeeAccountRecord(BUDGETS, C, pk, feeAccountRecord(F, 'prf-v1', 0), s);
+    expect(loadFeeAccountRecord(other, C, pk, s)).toBeNull();
+    forgetFeeAccountRecord(other, C, pk, s);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toEqual(feeAccountRecord(F, 'prf-v1', 0));
   });
 
   it('refuses a malformed record', () => {
     const s = memStore();
-    saveFeeAccountRecord(C, pk, { v: 1, feeAccount: 'nope', source: 'prf-v1', index: null }, s);
-    expect(loadFeeAccountRecord(C, pk, s)).toBeNull();
-    saveFeeAccountRecord(C, pk, { v: 1, feeAccount: F, source: 'other' as 'local', index: null }, s);
-    expect(loadFeeAccountRecord(C, pk, s)).toBeNull();
-    saveFeeAccountRecord(C, pk, { v: 1, feeAccount: F, source: 'local', index: -1 }, s);
-    expect(loadFeeAccountRecord(C, pk, s)).toBeNull();
+    saveFeeAccountRecord(BUDGETS, C, pk, { v: 1, feeAccount: 'nope', source: 'prf-v1', index: null }, s);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toBeNull();
+    saveFeeAccountRecord(BUDGETS, C, pk, { v: 1, feeAccount: F, source: 'other' as 'local', index: null }, s);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toBeNull();
+    saveFeeAccountRecord(BUDGETS, C, pk, { v: 1, feeAccount: F, source: 'local', index: -1 }, s);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toBeNull();
     expect(() => feeAccountRecord(C, 'prf-v1', null)).toThrow(/G address/);
   });
 
@@ -304,9 +322,9 @@ describe('fee account record', () => {
     const s = memStore();
     const a = localFeeKeypair(C, pk, s);
     expect(localFeeKeypair(C, pk, s).publicKey()).toBe(a.publicKey());
-    saveFeeAccountRecord(C, pk, feeAccountRecord(a.publicKey(), 'local', null), s);
-    forgetFeeAccountRecord(C, pk, s);
-    expect(loadFeeAccountRecord(C, pk, s)).toBeNull();
+    saveFeeAccountRecord(BUDGETS, C, pk, feeAccountRecord(a.publicKey(), 'local', null), s);
+    forgetFeeAccountRecord(BUDGETS, C, pk, s);
+    expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toBeNull();
     expect(localFeeKeypair(C, pk, s).publicKey()).toBe(a.publicKey());
   });
 });
