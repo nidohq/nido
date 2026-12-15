@@ -25,6 +25,45 @@
 import { Address, Operation, nativeToScVal, scValToNative, type xdr } from '@stellar/stellar-sdk';
 import { configFromNative, configToScVal, amountField, type BudgetConfig } from './config.js';
 
+/**
+ * The fee-budget contract's errors, by the code its `Result`s carry
+ * (`perch-fee-budget` `Error`, stellar-registry/perch#227):
+ *
+ * - `InvalidConfig` (1): `open` refused the configuration.
+ * - `Closed` (2): the entry was closed; it never refills again.
+ * - `NoRefill` (3): the planner declined: F not below `low`, the entry
+ *   expired, or what is left of the cap does not cover the top-up.
+ * - `InvalidBalance` (4): the token reported a negative balance for F.
+ * - `NotFound` (5): no entry at `(treasury, index)`.
+ * - `InvalidAmount` (6): an amount did not convert between the token's
+ *   `i128` and the contract's arithmetic.
+ */
+export const FEE_BUDGET_ERRORS = {
+  1: 'InvalidConfig',
+  2: 'Closed',
+  3: 'NoRefill',
+  4: 'InvalidBalance',
+  5: 'NotFound',
+  6: 'InvalidAmount',
+} as const;
+
+export type FeeBudgetError = (typeof FEE_BUDGET_ERRORS)[keyof typeof FEE_BUDGET_ERRORS];
+
+/**
+ * The fee-budget error a failed call reports, from the host's
+ * `Error(Contract, #n)` in a simulation or submission error, or `null` when
+ * there is none or its code is not one of the contract's. Only meaningful for
+ * a call made to the fee-budget contract itself (F's `refill`, a `status`
+ * read): a call through the account's `execute` can fail in another contract
+ * with the same shape.
+ */
+export function feeBudgetError(err: unknown): FeeBudgetError | null {
+  const text = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const m = /Error\(Contract, #(\d+)\)/.exec(text);
+  if (!m) return null;
+  return (FEE_BUDGET_ERRORS as Record<number, FeeBudgetError | undefined>)[Number(m[1])] ?? null;
+}
+
 /** A call the account makes through `execute`. */
 export interface AccountCall {
   target: string;
