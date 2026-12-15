@@ -136,11 +136,11 @@ export async function classicSubmitAndPoll(
   }
   const successFinalSim = final_sim as rpc.Api.SimulateTransactionSuccessResponse;
   const newSorobanData = successFinalSim.transactionData.build();
-  const newResourceFee = newSorobanData.resourceFee;
   const ext = xdr.expectUnionVariant(assembledTx.toEnvelope(), "envelopeTypeTx").v1.tx.ext;
   const classicFee = BigInt(assembledTx.fee) - (ext.type === "sorobanData" ? ext.sorobanData.resourceFee : 0n);
   // build() adds sorobanData's resource fee to `fee` itself, so `fee` is
-  // the inclusion fee alone: the refitted total is classicFee + newResourceFee.
+  // the inclusion fee alone: the refitted total is classicFee plus the new
+  // resource fee.
   const refittedBuilder = TransactionBuilder.cloneFrom(assembledTx, {
     fee: classicFee.toString(),
     sorobanData: newSorobanData,
