@@ -18,7 +18,7 @@ import {
 afterEach(() => vi.restoreAllMocks());
 
 // Minimal single-op invoke tx so extractFuncAndAuth() succeeds.
-function fakeSignedTx() {
+function fakeSignedTx(opts: { fee?: string; resourceFee?: string } = {}) {
   const src = new Account(
     "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
     "1",
@@ -35,13 +35,12 @@ function fakeSignedTx() {
     ),
     auth: [],
   });
-  return new TransactionBuilder(src, {
-    fee: "100",
+  const builder = new TransactionBuilder(src, {
+    fee: opts.fee ?? "100",
     networkPassphrase: Networks.TESTNET,
-  })
-    .addOperation(op)
-    .setTimeout(0)
-    .build();
+  });
+  if (opts.resourceFee) builder.setSorobanData(new SorobanDataBuilder().setResourceFee(opts.resourceFee).build());
+  return builder.addOperation(op).setTimeout(0).build();
 }
 
 describe("relayerSubmitAndConfirm", () => {
@@ -246,7 +245,16 @@ describe("classicSubmitAndPoll: checking the refitted fee", () => {
     await classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server, (fee) => seen.push(fee));
     expect(s.sent).toHaveLength(1);
     expect(seen).toEqual([BigInt(s.sent[0]!.fee)]);
-    expect(seen[0]).toBeGreaterThanOrEqual(5100n);
+    expect(seen[0]).toBe(5100n);
+  });
+
+  it("replaces the built resource fee with the re-simulated one, counting it once", async () => {
+    // 100000 inclusion + 4000 resource, re-simulated at 5000.
+    const built = fakeSignedTx({ fee: "100000", resourceFee: "4000" });
+    expect(built.fee).toBe("104000");
+    const s = server("5000");
+    await classicSubmitAndPoll(built, submitter, s as unknown as rpc.Server);
+    expect(s.sent[0]!.fee).toBe("105000");
   });
 
   it("signs and sends nothing when the check refuses the fee", async () => {
@@ -263,6 +271,6 @@ describe("classicSubmitAndPoll: checking the refitted fee", () => {
     const s = server("5000");
     await classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server);
     expect(s.sent).toHaveLength(1);
-    expect(BigInt(s.sent[0]!.fee)).toBeGreaterThanOrEqual(5100n);
+    expect(s.sent[0]!.fee).toBe("5100");
   });
 });
