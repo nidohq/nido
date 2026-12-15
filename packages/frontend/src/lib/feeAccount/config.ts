@@ -27,7 +27,8 @@ export function feeAccountEnabled(): boolean {
 export const FEE_ACCOUNT_RESERVE = 10_000_000n;
 
 /** The inclusion fee a fee-account transaction bids, in stroops (0.01 XLM).
- *  F holds a few XLM, so it cannot bid the 1 XLM the relayer path does. */
+ *  F holds a few XLM, so it cannot bid the 1 XLM the classic path's
+ *  submitter does. */
 export const FEE_ACCOUNT_INCLUSION_FEE = 100_000;
 
 /** What F keeps above its reserve when it pays without a refill, in stroops

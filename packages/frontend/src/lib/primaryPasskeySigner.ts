@@ -289,7 +289,9 @@ async function submitPrepared(
  *  - Classic path only: the persisted ephemeral G-address submitter exists or
  *    can be minted via friendbot (handled internally). On the relayer path
  *    (`submitPathFor`) no ephemeral keypair is created — the relayer
- *    submits and the response is synthesized from its confirmation.
+ *    submits and the response is synthesized from its confirmation. On the
+ *    fee-account path the account's fee account submits and pays
+ *    (`feeAccount/submit.ts`), with its key from the same passkey prompt.
  *
  * Returns the send-transaction response. Throws if no passkey is found or
  * if WebAuthn is denied.
