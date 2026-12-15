@@ -1,6 +1,7 @@
 import { hkdfSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { feeAccount } from '@nidohq/passkey-sdk';
 import {
   confirmSecondRead,
   DERIVATION_V1,
@@ -70,6 +71,14 @@ describe('the derived main key', () => {
     const fromArray = deriveMainKey(prfBytes(Array.from(prf))!, DERIVATION_V1);
     const fromBuffer = deriveMainKey(prfBytes(prf.slice().buffer)!, DERIVATION_V1);
     expect(bytesToHex(fromArray.commitment)).toBe(bytesToHex(fromBuffer.commitment));
+  });
+});
+
+describe('the fee account shares the PRF evaluation', () => {
+  // One ceremony evaluates one salt for both keys; only the HKDF label differs.
+  it("uses the main key's PRF salt under its own HKDF label", () => {
+    expect(bytesToHex(feeAccount.FEE_DERIVATION_V1.prfSalt)).toBe(bytesToHex(DERIVATION_V1.prfSalt));
+    expect(feeAccount.FEE_DERIVATION_V1.info).not.toBe(DERIVATION_V1.info);
   });
 });
 
