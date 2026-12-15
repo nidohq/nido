@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runInNewContext } from 'node:vm';
+import { moveLegacyNidoKeys, type KeyValueStore } from '@nidohq/passkey-sdk/storage';
 import { browserTry, prfBlockedHere, prfBytes, prfEvalExtension, prfResult, setBrowserTry } from './prf';
 
 const out = Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 3);
@@ -105,6 +106,39 @@ describe('prfBlockedHere: Firefox on a Mac, unless the person chose to try', () 
     expect(browserTry(store)).toBe('on');
     expect(prfBlockedHere(FIREFOX_MAC, store)).toBe(false);
     setBrowserTry('failed', store);
+    expect(prfBlockedHere(FIREFOX_MAC, store)).toBe(true);
+  });
+
+  /** A store the SDK's storage module can walk, as `localStorage`. */
+  const walkable = (): KeyValueStore => {
+    const m = new Map<string, string>();
+    return {
+      getItem: (k) => m.get(k) ?? null,
+      setItem: (k, v) => void m.set(k, v),
+      removeItem: (k) => void m.delete(k),
+      key: (i) => [...m.keys()][i] ?? null,
+      get length() {
+        return m.size;
+      },
+    };
+  };
+
+  it("keeps \"Try anyway\" through the wallet's move of legacy nido: keys", () => {
+    // nidoKey() runs moveLegacyNidoKeys on each page before its first key:
+    // the choice must still read as made after it.
+    const store = walkable();
+    setBrowserTry('on', store);
+    moveLegacyNidoKeys(store);
+    expect(browserTry(store)).toBe('on');
+    expect(prfBlockedHere(FIREFOX_MAC, store)).toBe(false);
+  });
+
+  it('reads a choice an earlier move already put under nido:testnet:', () => {
+    const store = walkable();
+    store.setItem('nido:testnet:pq-browser-try', 'on');
+    expect(browserTry(store)).toBe('on');
+    setBrowserTry('failed', store);
+    expect(browserTry(store)).toBe('failed');
     expect(prfBlockedHere(FIREFOX_MAC, store)).toBe(true);
   });
 
