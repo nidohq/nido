@@ -1,15 +1,18 @@
 /**
  * Turning an account's fee account on, renewing its budget and closing it,
- * as the Fees page runs them. Every write is `account.execute(...)` with one
- * passkey approval (`FeeChain.execute`); the wallet approves an allowance
+ * as the Fees page runs them. Every write the account makes is
+ * `account.execute(...)` with one passkey approval (`FeeChain.execute`); F's
+ * own transfers to the account are signed by F's key alone
+ * (`FeeChain.invokeAs`). The wallet approves an allowance
  * only for an entry it opened and read back, and marks the account enrolled
  * (the record's entry index) only once the entry and the allowance are on
  * chain.
  *
  * Turning it on: F's key comes from the passkey's PRF output, or from this
- * browser where there is none to use (`enrollPrf`); Friendbot creates F;
- * the account opens its entry and approves the allowance. A live entry
- * already open for
+ * browser where there is none to use (`enrollPrf`); Friendbot creates F,
+ * and F sends the account everything above what it keeps
+ * (`FEE_ACCOUNT_KEEPS`); the account opens its entry and approves the
+ * allowance. A live entry already open for
  * the same F (the passkey's other device, or an attempt that stopped after
  * its open landed) is adopted instead of opening another, on a renewal too.
  * The allowance is approved unless the one on chain already covers every
@@ -23,21 +26,25 @@
  * page offers the move until a read finds no such entry left or the fee
  * account is turned on.
  *
- * Every one of these calls is paid by F when it can afford it above its
+ * Closing it: the account closes its entry, then F sends the account all it
+ * holds above its reserve and one call, where this browser has F's key.
+ *
+ * Every one of the account's calls is paid by F when it can afford it above its
  * reserve and refill headroom, and otherwise by this browser's
  * Friendbot-funded submitter, never the relayer. A close is also paid by
  * that submitter when F's key cannot be produced here.
  */
 
-import type { Keypair } from '@stellar/stellar-sdk';
+import { Keypair } from '@stellar/stellar-sdk';
 import { feeAccount, nidoKey } from '@nidohq/passkey-sdk';
 import { NATIVE_SAC_ID } from '../network';
 import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
 import { FeeKeyUnavailable } from './account';
-import type { FeeChain, Payer } from './chain';
+import { transferOperation, type FeeChain, type Payer } from './chain';
 import {
   BUDGET_CALL_FEE,
   BUDGET_DEFAULTS,
+  FEE_ACCOUNT_KEEPS,
   FEE_ACCOUNT_RESERVE,
   FEE_BUDGET_CONTRACT,
   MAX_ENTRY_TTL,
@@ -65,6 +72,13 @@ export function budgetCallPayer(feeBalance: bigint | null): Payer {
     return 'fee-account';
   }
   return 'classic';
+}
+
+/** What F sends the account out of `feeBalance`: everything above `keeps`,
+ *  when that is at least a budget call's worth; nothing otherwise. */
+export function surplusAbove(feeBalance: bigint | null, keeps: bigint): bigint {
+  const amount = (feeBalance ?? 0n) - keeps;
+  return amount >= BUDGET_CALL_FEE ? amount : 0n;
 }
 
 /** The account's fee account as the Fees page shows it. */
@@ -207,19 +221,27 @@ export async function createFeeAccount(
   return { kp, source };
 }
 
-/** The PRF output the Fees page turns the fee account on with: none
- *  (`null`), with no read, where `record` already names an F kept in this
- *  browser or the browser must not be asked (`prfBlockedHere`; `userAgent`
- *  and `store` default to this browser's). Otherwise `read` reads it. */
+/** Whether turning the fee account on asks the passkey for the PRF output,
+ *  a prompt of its own: not where `record` already names an F kept in this
+ *  browser, nor where the browser must not be asked (`prfBlockedHere`;
+ *  `userAgent` and `store` default to this browser's). */
+export function enrollReadsPrf(
+  record: feeAccount.FeeAccountRecord | null,
+  userAgent: string = currentUserAgent(),
+  store?: Pick<Storage, 'getItem'> | null,
+): boolean {
+  return record?.source !== 'local' && !prfBlockedHere(userAgent, store);
+}
+
+/** The PRF output the Fees page turns the fee account on with: `read`
+ *  reads it where `enrollReadsPrf`, otherwise none (`null`), with no read. */
 export async function enrollPrf(
   record: feeAccount.FeeAccountRecord | null,
   read: () => Promise<Uint8Array | null>,
   userAgent: string = currentUserAgent(),
   store?: Pick<Storage, 'getItem'> | null,
 ): Promise<Uint8Array | null> {
-  if (record?.source === 'local') return null;
-  if (prfBlockedHere(userAgent, store)) return null;
-  return read();
+  return enrollReadsPrf(record, userAgent, store) ? read() : null;
 }
 
 /**
@@ -240,6 +262,7 @@ export async function enrollFeeAccount(
   deps.onStep?.('key');
   const prf = await deps.readPrf();
   const { kp, source } = await createFeeAccount(account, passkey, { ...deps, prf });
+  await sendSurplus(account, kp, deps.chain);
   return openAndApprove(account, passkey, kp, source, deps);
 }
 
@@ -268,6 +291,15 @@ async function openAndApprove(
   clearFeeAccountMove(account, store);
   deps.onStep?.('done');
   return record;
+}
+
+/** Friendbot funds F with far more than it spends: F sends the account
+ *  everything above what it keeps, and the account refills F through its
+ *  budget as F pays. Nothing once F holds no more than that. */
+async function sendSurplus(account: string, kp: Keypair, chain: FeeChain): Promise<void> {
+  const fee = kp.publicKey();
+  const surplus = surplusAbove(await chain.balance(fee), FEE_ACCOUNT_KEEPS);
+  if (surplus > 0n) await chain.invokeAs(kp, transferOperation(fee, account, surplus));
 }
 
 /** F itself while it can pay for a budget call, else this browser's key. */
@@ -336,6 +368,7 @@ export async function moveFeeAccount(
   deps.onStep?.('key');
   const prf = await deps.readPrf();
   const { kp, source } = await createFeeAccount(account, passkey, { ...deps, prf });
+  await sendSurplus(account, kp, chain);
   const payer = feePayer(kp, chain);
   const stale = replacedEntries(await chain.entries(account), kp.publicKey(), await chain.latestLedger(), marked);
   for (const index of stale) {
@@ -376,30 +409,83 @@ export async function renewFeeBudget(
   return next;
 }
 
-/** Close the account's entry and stop paying from F here: the account
- *  submits through the build's path again. The passkey authorizes the
- *  close and F only pays for it, so where F's key cannot be produced here
- *  (`FeeKeyUnavailable`) this browser's Friendbot-funded submitter pays.
- *  An entry that already reads closed is not closed again: nothing is sent. */
+/** The key this browser keeps for the record's F, or `null`. Reads, never
+ *  makes, a kept key. */
+function keptKeyFor(
+  account: string,
+  passkey: string,
+  record: feeAccount.FeeAccountRecord,
+  store?: Store,
+): Keypair | null {
+  const kept = feeAccount.keptFeeKeypair(account, passkey, store);
+  return kept?.publicKey() === record.feeAccount ? kept : null;
+}
+
+/** Whether closing asks the passkey for F's PRF output, a prompt of its
+ *  own: only for a `prf-v1` F whose key this browser does not keep, in a
+ *  browser that can be asked (`enrollReadsPrf`). */
+export function closeReadsPrf(
+  account: string,
+  passkey: string,
+  record: feeAccount.FeeAccountRecord,
+  userAgent: string = currentUserAgent(),
+  store?: Store,
+): boolean {
+  if (record.source !== 'prf-v1' || keptKeyFor(account, passkey, record, store)) return false;
+  return enrollReadsPrf(record, userAgent, store);
+}
+
+/** F's key where this browser has it, for the record's F: a key this
+ *  browser keeps for F, else (prf-v1) the passkey's PRF output, asked for
+ *  only when no kept key is F's. */
+async function feeKeyHere(
+  account: string,
+  passkey: string,
+  record: feeAccount.FeeAccountRecord,
+  readPrf: () => Promise<Uint8Array | null>,
+  store?: Store,
+): Promise<Keypair | null> {
+  const kept = keptKeyFor(account, passkey, record, store);
+  if (kept) return kept;
+  if (record.source !== 'prf-v1') return null;
+  const prf = await readPrf();
+  const derived = prf ? feeAccount.deriveFeeKeypair(prf) : null;
+  return derived?.publicKey() === record.feeAccount ? derived : null;
+}
+
+/** Close the account's entry, unless it already reads closed, send the
+ *  account what F holds above its reserve and one call, and stop paying
+ *  from F here: the account submits through the build's path again. The
+ *  passkey authorizes the close and F only pays for it, so where F's key is
+ *  not here, or the signer cannot produce it (`FeeKeyUnavailable`), this
+ *  browser's Friendbot-funded submitter pays. `swept` is what F sent, or
+ *  `null` where this browser has no key for F (F then keeps its balance). */
 export async function closeFeeBudget(
   account: string,
   passkey: string,
-  deps: { chain: FeeChain; store?: Store },
-): Promise<void> {
+  deps: { chain: FeeChain; readPrf(): Promise<Uint8Array | null>; store?: Store },
+): Promise<{ swept: bigint | null }> {
   const { chain, store } = deps;
   const record = enrolledRecord(account, passkey, store);
+  const kp = await feeKeyHere(account, passkey, record, deps.readPrf, store);
   const closed = async () => (await chain.entries(account))[record.index]?.closed === true;
   if (!(await closed())) {
     const call = feeAccount.closeCall(FEE_BUDGET_CONTRACT, account, record.index);
     try {
-      await chain.execute(account, call, budgetCallPayer(await chain.balance(record.feeAccount)));
+      await chain.execute(account, call, kp ? budgetCallPayer(await chain.balance(record.feeAccount)) : 'classic');
     } catch (err) {
       if (!(err instanceof FeeKeyUnavailable)) throw err;
       await chain.execute(account, call, 'classic');
     }
     if (!(await closed())) throw new Error("Closing the fee budget did not reach the chain.");
   }
+  let swept: bigint | null = null;
+  if (kp) {
+    swept = surplusAbove(await chain.balance(record.feeAccount), FEE_ACCOUNT_RESERVE + BUDGET_CALL_FEE);
+    if (swept > 0n) await chain.invokeAs(kp, transferOperation(record.feeAccount, account, swept));
+  }
   feeAccount.forgetFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store);
+  return { swept };
 }
 
 /** Roughly when ledger `target` closes, from `now` and the latest ledger, at

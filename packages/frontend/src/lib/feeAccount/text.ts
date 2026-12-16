@@ -41,9 +41,36 @@ export function payerText(path: 'relayer' | 'classic'): string {
   return path === 'relayer' ? 'Fees are paid for you today.' : "Fees are paid from this browser's testnet key today.";
 }
 
+/** What the page says turning the fee account on takes: opening the budget
+ *  and approving its allowance, after a prompt that reads the fee account's
+ *  key from the passkey where there is one (`readsPrf`, `enrollReadsPrf`). */
+export function turnOnText(readsPrf: boolean): string {
+  return `Turn on your fee account to pay them from your Nido instead. It takes ${readsPrf ? 'three' : 'two'} passkey confirmations.`;
+}
+
 /** The toast once closing the budget has sent the account back to `path`. */
 export function closedText(path: 'relayer' | 'classic'): string {
   return path === 'relayer' ? 'Fees are paid for you again' : "Fees are paid from this browser's testnet key again";
+}
+
+/** What the page shows while closing, for the passkey prompts it brings:
+ *  reading the fee account's key from the passkey (`readsPrf`,
+ *  `closeReadsPrf`) takes a prompt of its own, and an entry that already
+ *  reads closed is not closed again. `null` where nothing prompts. */
+export function closeProgressText(readsPrf: boolean, entryClosed: boolean): string | null {
+  if (readsPrf) {
+    return entryClosed
+      ? "Confirm with your passkey so your fee account's XLM comes back to your Nido…"
+      : 'Confirm twice with your passkey: once to reach your fee account so its XLM comes back to your Nido, once to end the budget…';
+  }
+  return entryClosed ? null : 'Confirm ending the budget with your passkey…';
+}
+
+/** What closing did with F's balance: `swept` is what F sent the account,
+ *  or `null` where this browser has no key for F. */
+export function sweptText(swept: bigint | null): string {
+  if (swept === null) return "Your fee account keeps its XLM: this browser has no key for it.";
+  return swept > 0n ? `Your fee account sent ${formatXlm(swept)} XLM back to your Nido.` : '';
 }
 
 /** What the page offers for `view`. */

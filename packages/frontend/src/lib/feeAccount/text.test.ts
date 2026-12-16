@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNAVAILABLE_TEXT, closedText, payerText } from "./text";
+import { UNAVAILABLE_TEXT, closeProgressText, closedText, payerText, sweptText, turnOnText } from "./text";
 
 describe("the Fees page's copy about who pays", () => {
   it("says a build without the fee account has it turned off, not that the network pays", () => {
@@ -16,5 +16,52 @@ describe("the Fees page's copy about who pays", () => {
   it("names this browser's testnet key where the build has no relayer", () => {
     expect(payerText("classic")).toBe("Fees are paid from this browser's testnet key today.");
     expect(closedText("classic")).toBe("Fees are paid from this browser's testnet key again");
+  });
+});
+
+describe("the Fees page's copy about turning the fee account on", () => {
+  it("counts the prompt that reads the fee account's key with the two that open and approve its budget", () => {
+    expect(turnOnText(true)).toBe(
+      "Turn on your fee account to pay them from your Nido instead. It takes three passkey confirmations.",
+    );
+  });
+
+  it("counts only the two that open and approve its budget where the key is not read from the passkey", () => {
+    expect(turnOnText(false)).toBe(
+      "Turn on your fee account to pay them from your Nido instead. It takes two passkey confirmations.",
+    );
+  });
+});
+
+describe("the Fees page's copy while closing", () => {
+  it("announces both passkey prompts where the fee account's key is read from the passkey and the entry is still open", () => {
+    expect(closeProgressText(true, false)).toBe(
+      "Confirm twice with your passkey: once to reach your fee account so its XLM comes back to your Nido, once to end the budget…",
+    );
+  });
+
+  it("announces the one prompt that reads the fee account's key where the entry is already closed", () => {
+    expect(closeProgressText(true, true)).toBe(
+      "Confirm with your passkey so your fee account's XLM comes back to your Nido…",
+    );
+  });
+
+  it("announces only the close where the fee account's key is not read from the passkey", () => {
+    expect(closeProgressText(false, false)).toBe("Confirm ending the budget with your passkey…");
+    expect(closeProgressText(false, true)).toBeNull();
+  });
+});
+
+describe("the Fees page's copy about F's balance once closed", () => {
+  it("names what F sent back to the Nido", () => {
+    expect(sweptText(23_500_000n)).toBe("Your fee account sent 2.35 XLM back to your Nido.");
+  });
+
+  it("says nothing where F had nothing above what it keeps", () => {
+    expect(sweptText(0n)).toBe("");
+  });
+
+  it("says F keeps its XLM where this browser has no key for it", () => {
+    expect(sweptText(null)).toBe("Your fee account keeps its XLM: this browser has no key for it.");
   });
 });

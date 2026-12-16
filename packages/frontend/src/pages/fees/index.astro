@@ -72,7 +72,9 @@ import Icon from '../../components/Icon.astro';
   import { rpcFeeChain } from '../../lib/feeAccount/chain.js';
   import {
     enrollFeeAccount,
+    closeReadsPrf,
     enrollPrf,
+    enrollReadsPrf,
     ledgerDate,
     moveFeeAccount,
     closeFeeBudget,
@@ -86,8 +88,11 @@ import Icon from '../../components/Icon.astro';
     UNAVAILABLE_TEXT,
     feeActions,
     formatXlm,
+    closeProgressText,
     closedText,
+    sweptText,
     payerText,
+    turnOnText,
     type FeeAction,
   } from '../../lib/feeAccount/text.js';
   import { relayerEnabled } from '../../lib/relayerClient.js';
@@ -154,11 +159,12 @@ import Icon from '../../components/Icon.astro';
       $('fees-progress').textContent = text ?? '';
     };
 
-    let entryClosed = false;
+    let closeProgress: string | null = null;
 
     async function render(): Promise<void> {
       const view = await readFeeAccountView(acct, passkey, chain);
-      entryClosed = view.entry?.state === 'closed';
+      const entryClosed = view.entry?.state === 'closed';
+      closeProgress = view.record ? closeProgressText(closeReadsPrf(acct, passkey, view.record), entryClosed) : null;
       buttons.close.textContent = entryClosed
         ? 'Stop paying from your fee account'
         : 'End the budget for good and stop paying from it';
@@ -172,8 +178,7 @@ import Icon from '../../components/Icon.astro';
       }
       if (!view.record) {
         $('fees-state').textContent = payerText(buildPayer());
-        $('fees-state-detail').textContent =
-          'Turn on your fee account to pay them from your Nido instead. It takes three passkey confirmations.';
+        $('fees-state-detail').textContent = turnOnText(enrollReadsPrf(null));
         $('fees-details').hidden = true;
         return;
       }
@@ -194,11 +199,11 @@ import Icon from '../../components/Icon.astro';
       $('fees-expires').textContent = ledgerDate(status.config.expires, view.ledger).toLocaleDateString();
     }
 
-    async function run(label: string, work: () => Promise<unknown>): Promise<void> {
+    async function run<T>(label: string | ((result: T) => string), work: () => Promise<T>): Promise<void> {
       for (const b of Object.values(buttons)) b.disabled = true;
       try {
-        await work();
-        toast({ msg: label, icon: 'check' });
+        const result = await work();
+        toast({ msg: typeof label === 'string' ? label : label(result), icon: 'check' });
       } catch (err) {
         toast({ msg: err instanceof Error ? err.message : String(err), icon: 'info', duration: 6000 });
       } finally {
@@ -212,15 +217,27 @@ import Icon from '../../components/Icon.astro';
       enrollPrf(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, acct, passkey), () =>
         passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt),
       );
-    buttons.move.addEventListener('click', () =>
-      run('Your fee account moved to this passkey', () =>
-        moveFeeAccount(acct, passkey, { chain, readPrf, onStep: (s) => progress(STEP_TEXT[s]) }),
-      ),
-    );
-    const enroll = () =>
-      run('Your fee account is on', () =>
-        enrollFeeAccount(acct, passkey, { chain, readPrf, onStep: (s) => progress(STEP_TEXT[s]) }),
+    buttons.move.addEventListener('click', () => {
+      const readsPrf = enrollReadsPrf(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, acct, passkey));
+      return run('Your fee account moved to this passkey', () =>
+        moveFeeAccount(acct, passkey, {
+          chain,
+          readPrf,
+          onStep: (s) => progress(s === 'key' && !readsPrf ? null : STEP_TEXT[s]),
+        }),
       );
+    });
+    const enroll = () => {
+      const record = feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, acct, passkey);
+      const readsPrf = enrollReadsPrf(record);
+      return run('Your fee account is on', () =>
+        enrollFeeAccount(acct, passkey, {
+          chain,
+          readPrf: () => enrollPrf(record, () => passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt)),
+          onStep: (s) => progress(s === 'key' && !readsPrf ? null : STEP_TEXT[s]),
+        }),
+      );
+    };
     buttons['turn-on'].addEventListener('click', enroll);
     buttons.finish.addEventListener('click', enroll);
     buttons.renew.addEventListener('click', () => {
@@ -228,8 +245,18 @@ import Icon from '../../components/Icon.astro';
       return run('Your fee budget is renewed', () => renewFeeBudget(acct, passkey, { chain }));
     });
     buttons.close.addEventListener('click', () => {
-      if (!entryClosed) progress('Confirm ending the budget with your passkey…');
-      return run(closedText(buildPayer()), () => closeFeeBudget(acct, passkey, { chain }));
+      progress(closeProgress);
+      return run(
+        ({ swept }: { swept: bigint | null }) => [closedText(buildPayer()), sweptText(swept)].filter(Boolean).join('. '),
+        () =>
+          closeFeeBudget(acct, passkey, {
+            chain,
+            readPrf: () =>
+              enrollPrf(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, acct, passkey), () =>
+                passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt),
+              ),
+          }),
+      );
     });
 
     await render().catch((err) => {

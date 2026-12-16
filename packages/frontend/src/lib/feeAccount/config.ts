@@ -58,3 +58,7 @@ export const MAX_ENTRY_TTL = 3_110_400;
  *  0.59 XLM on testnet, for the new persistent entry. Below it the wallet's
  *  Friendbot-funded submitter pays instead. */
 export const BUDGET_CALL_FEE = 10_000_000n;
+
+/** What a working F keeps: its reserve, a refill's target and one budget
+ *  call. Everything above it at enrolment goes to the account. */
+export const FEE_ACCOUNT_KEEPS = FEE_ACCOUNT_RESERVE + BUDGET_DEFAULTS.target + BUDGET_CALL_FEE;
