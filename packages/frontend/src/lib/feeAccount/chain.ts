@@ -1,22 +1,27 @@
 /**
  * What enrolling, renewing and closing a fee account read and write on
- * chain (`FeeChain`), and its implementation over RPC (`rpcFeeChain`).
+ * chain (`FeeChain`), F's own calls among them (`invokeAs`), and its
+ * implementation over RPC (`rpcFeeChain`).
  * `enroll.ts` takes a `FeeChain`, so its rules run against a stub in tests.
  */
 
 import {
+  Account,
   Address,
+  Keypair,
   Operation,
+  TransactionBuilder,
   nativeToScVal,
   rpc,
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
 import { feeAccount } from '@nidohq/passkey-sdk';
-import { NATIVE_SAC_ID, RPC_URL, latestLedgerSequence } from '../network';
+import { NATIVE_SAC_ID, NETWORK_PASSPHRASE, RPC_URL, latestLedgerSequence } from '../network';
 import { DUMMY_SOURCE } from '../simulateRead';
 import { FRIENDBOT_URL, signAndSubmit, type SubmitterOverride } from '../primaryPasskeySigner';
-import { FEE_BUDGET_CONTRACT } from './config';
+import { classicSubmitAndPoll } from '../signing/submit';
+import { FEE_ACCOUNT_INCLUSION_FEE, FEE_BUDGET_CONTRACT } from './config';
 import { read } from './submit';
 
 /** Who pays for an account call: the account's own submit path (its
@@ -43,6 +48,18 @@ export interface FeeChain {
   /** `account.execute(call)` with one passkey approval, paid by `payer`:
    *  the call's return value once it has landed. */
   execute(account: string, call: feeAccount.AccountCall, payer: Payer): Promise<xdr.ScVal | undefined>;
+  /** Submit `operation` from `fee`, sourced, authorized and paid by F, and
+   *  wait for it to land: its hash. */
+  invokeAs(fee: Keypair, operation: xdr.Operation): Promise<string>;
+}
+
+/** The native token's `transfer(from, to, amount)`. */
+export function transferOperation(from: string, to: string, amount: bigint): xdr.Operation {
+  return Operation.invokeContractFunction({
+    contract: NATIVE_SAC_ID,
+    function: 'transfer',
+    args: [new Address(from).toScVal(), new Address(to).toScVal(), nativeToScVal(amount, { type: 'i128' })],
+  });
 }
 
 /** The ledger key of the native token's allowance from `account` to the
@@ -132,6 +149,21 @@ export function rpcFeeChain(server = new rpc.Server(RPC_URL)): FeeChain {
       });
       const landed = await server.getTransaction(sent.hash);
       return landed.status === rpc.Api.GetTransactionStatus.SUCCESS ? landed.returnValue : undefined;
+    },
+
+    async invokeAs(fee, operation) {
+      const source = await server.getAccount(fee.publicKey());
+      const tx = new TransactionBuilder(new Account(source.accountId(), source.sequenceNumber()), {
+        fee: String(FEE_ACCOUNT_INCLUSION_FEE),
+        networkPassphrase: NETWORK_PASSPHRASE,
+      })
+        .addOperation(operation)
+        .setTimeout(300)
+        .build();
+      const sim = await server.simulateTransaction(tx);
+      if (rpc.Api.isSimulationError(sim)) throw new Error(`Simulation failed: ${sim.error}`);
+      if (rpc.Api.isSimulationRestore(sim)) throw new Error('Simulation failed: a ledger entry needs restoring first.');
+      return (await classicSubmitAndPoll(rpc.assembleTransaction(tx, sim).build(), fee, server)).hash;
     },
   };
 }

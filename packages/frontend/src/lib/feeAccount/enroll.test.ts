@@ -8,12 +8,14 @@ import {
   enrollFeeAccount,
   ledgerDate,
   closeFeeBudget,
+  surplusAbove,
   readFeeAccountView,
   renewFeeBudget,
   type EnrollStep,
 } from "./enroll";
-import { FEE_BUDGET_CONTRACT, FEE_BUDGET_TESTNET } from "./config";
+import { BUDGET_CALL_FEE, FEE_ACCOUNT_KEEPS, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT, FEE_BUDGET_TESTNET } from "./config";
 import { NATIVE_SAC_ID } from "../network";
+import { invokeContractOf } from "../testXdr";
 import { feeActions, formatXlm } from "./text";
 
 const XLM = 10_000_000n;
@@ -30,6 +32,7 @@ function memStore() {
     getItem: (k: string) => m.get(k) ?? null,
     setItem: (k: string, v: string) => void m.set(k, v),
     removeItem: (k: string) => void m.delete(k),
+    size: () => m.size,
   };
 }
 
@@ -48,6 +51,8 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     allowanceExpires: 0,
     calls: [] as Call[],
     funded: [] as string[],
+    /** F's own calls (`invokeAs`): the native transfers it signed. */
+    transfers: [] as { from: string; to: string; amount: bigint; after: number }[],
     /** Corrupt what `open` stores, to test the read-back. */
     tamper: null as null | ((c: feeAccount.BudgetConfig) => feeAccount.BudgetConfig),
     /** Drop `approve`, to test its read-back. */
@@ -93,6 +98,17 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
         return undefined;
       }
       throw new Error(`unexpected ${call.fn}`);
+    },
+    invokeAs: async (fee, operation) => {
+      const invoke = invokeContractOf(operation);
+      expect(Address.fromScAddress(invoke.contractAddress).toString()).toBe(NATIVE_SAC_ID);
+      expect(invoke.functionName.toString()).toBe("transfer");
+      const [from, to, amount] = invoke.args.map((a) => scValToNative(a)) as [string, string, bigint];
+      expect(from).toBe(fee.publicKey());
+      state.transfers.push({ from, to, amount, after: state.calls.length });
+      state.balances.set(from, state.balances.get(from)! - amount);
+      state.balances.set(to, (state.balances.get(to) ?? 0n) + amount);
+      return "hash";
     },
   };
   return Object.assign(state, { chain });
@@ -142,6 +158,20 @@ describe("enrollFeeAccount", () => {
     expect(opened.expires).toBe(1000 + 3_110_399);
     expect(t.approved).toEqual({ amount: 50n * XLM, expiration: opened.expires });
     expect(steps).toEqual(["key", "fund", "open", "approve", "done"]);
+  });
+
+  it("sends the account everything Friendbot gave F above what F keeps, before opening the entry", async () => {
+    const t = fakeChain();
+    await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store: memStore() });
+    expect(t.transfers).toEqual([{ from: F, to: ACCOUNT, amount: 10_000n * XLM - FEE_ACCOUNT_KEEPS, after: 0 }]);
+    expect(t.balances.get(F)).toBe(FEE_ACCOUNT_KEEPS);
+  });
+
+  it("sends nothing when F holds no more than it keeps", async () => {
+    const t = fakeChain({ balances: { [F]: FEE_ACCOUNT_KEEPS + BUDGET_CALL_FEE - 1n } });
+    await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store: memStore() });
+    expect(t.funded).toEqual([]);
+    expect(t.transfers).toEqual([]);
   });
 
   it("keeps a browser key for F when the passkey gives no PRF output", async () => {
@@ -344,7 +374,7 @@ describe("renewFeeBudget and closeFeeBudget", () => {
 
   it("closes the entry on chain, then forgets the record so the account uses the build's path", async () => {
     const { t, store } = enrolled(entryFor(F), 4n * XLM);
-    await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
     expect(t.calls).toEqual([{ fn: "close", payer: "fee-account" }]);
     expect(t.entries[0]!.closed).toBe(true);
     expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toBeNull();
@@ -352,16 +382,52 @@ describe("renewFeeBudget and closeFeeBudget", () => {
 
   it("forgets the record of an entry that already reads closed without sending anything", async () => {
     const { t, store } = enrolled(entryFor(F, { closed: true }), 4n * XLM);
-    await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
     expect(t.calls).toEqual([]);
     expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toBeNull();
     expect(feeActions(await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store))).toEqual(["turn-on"]);
   });
 
+  it("sends the account what F holds above its reserve and one call once the entry is closed", async () => {
+    const { t, store } = enrolled(entryFor(F), 4n * XLM);
+    const result = await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
+    const swept = 4n * XLM - FEE_ACCOUNT_RESERVE - BUDGET_CALL_FEE;
+    expect(result).toEqual({ swept });
+    expect(t.transfers).toEqual([{ from: F, to: ACCOUNT, amount: swept, after: 1 }]);
+    expect(t.calls).toEqual([{ fn: "close", payer: "fee-account" }]);
+  });
+
+  it("sweeps F for an entry that already reads closed, without closing it again", async () => {
+    const { t, store } = enrolled(entryFor(F, { closed: true }), 3n * XLM);
+    const result = await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
+    expect(t.calls).toEqual([]);
+    expect(result.swept).toBe(3n * XLM - FEE_ACCOUNT_RESERVE - BUDGET_CALL_FEE);
+  });
+
+  it("closes and forgets without sweeping where this browser has no key for F", async () => {
+    const { t, store } = enrolled(entryFor(F), 4n * XLM);
+    const result = await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => null, store });
+    expect(result).toEqual({ swept: null });
+    expect(t.transfers).toEqual([]);
+    expect(t.entries[0]!.closed).toBe(true);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toBeNull();
+  });
+
+  it("does not sweep with, or keep, a browser key that is not F's", async () => {
+    const t = fakeChain({ balances: { [F]: 4n * XLM }, entries: [entryFor(F)] });
+    const store = memStore();
+    feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "local", 0), store);
+    const before = store.size();
+    const result = await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
+    expect(result).toEqual({ swept: null });
+    expect(t.transfers).toEqual([]);
+    expect(store.size()).toBe(before - 1);
+  });
+
   it("refuses to renew or close where the account is not enrolled here", async () => {
     const t = fakeChain();
     await expect(renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store: memStore() })).rejects.toThrow(/not turned on/);
-    await expect(closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store: memStore() })).rejects.toThrow(/not turned on/);
+    await expect(closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store: memStore() })).rejects.toThrow(/not turned on/);
   });
 });
 
@@ -402,7 +468,7 @@ describe("the Fees page's view", () => {
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
     expect(view).toMatchObject({ record: null, entry: null });
     expect(feeActions(view)).toEqual(["turn-on"]);
-    await expect(closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store })).rejects.toThrow(/not turned on/);
+    await expect(closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store })).rejects.toThrow(/not turned on/);
 
     const record = await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
     expect(record).toMatchObject({ feeAccount: F, index: 0 });

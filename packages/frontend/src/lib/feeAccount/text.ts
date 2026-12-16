@@ -37,6 +37,13 @@ export function closedText(path: 'relayer' | 'classic'): string {
   return path === 'relayer' ? 'Fees are paid for you again' : "Fees are paid from this browser's testnet key again";
 }
 
+/** What closing did with F's balance: `swept` is what F sent the account,
+ *  or `null` where this browser has no key for F. */
+export function sweptText(swept: bigint | null): string {
+  if (swept === null) return "Your fee account keeps its XLM: this browser has no key for it.";
+  return swept > 0n ? `Your fee account sent ${formatXlm(swept)} XLM back to your Nido.` : '';
+}
+
 /** What the page offers for `view`. */
 export type FeeAction = 'turn-on' | 'finish' | 'renew' | 'close';
 

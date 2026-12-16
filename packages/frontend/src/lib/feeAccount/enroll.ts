@@ -7,25 +7,30 @@
  * chain.
  *
  * Turning it on: F's key comes from the passkey's PRF output, or from this
- * browser where the passkey has none; Friendbot creates F; the account
+ * browser where the passkey has none; Friendbot creates F, and F sends the
+ * account everything above what it keeps (`FEE_ACCOUNT_KEEPS`); the account
  * opens its entry and approves the allowance. A live entry already open for
  * the same F (the passkey's other device, or an attempt that stopped after
  * its open landed) is adopted instead of opening another, on a renewal too.
  * The allowance is approved unless the one on chain already covers every
  * live entry, in amount and for as long as the last of them lasts.
  *
+ * Closing it: the account closes its entry, then F sends the account all it
+ * holds above its reserve and one call, where this browser has F's key.
+ *
  * Every one of these calls is paid by F when it can afford it above its
  * reserve and refill headroom, and otherwise by this browser's
  * Friendbot-funded submitter, never the relayer.
  */
 
-import type { Keypair } from '@stellar/stellar-sdk';
+import { Keypair } from '@stellar/stellar-sdk';
 import { feeAccount } from '@nidohq/passkey-sdk';
 import { NATIVE_SAC_ID } from '../network';
-import type { FeeChain, Payer } from './chain';
+import { transferOperation, type FeeChain, type Payer } from './chain';
 import {
   BUDGET_CALL_FEE,
   BUDGET_DEFAULTS,
+  FEE_ACCOUNT_KEEPS,
   FEE_ACCOUNT_RESERVE,
   FEE_BUDGET_CONTRACT,
   MAX_ENTRY_TTL,
@@ -53,6 +58,13 @@ export function budgetCallPayer(feeBalance: bigint | null): Payer {
     return 'fee-account';
   }
   return 'classic';
+}
+
+/** What F sends the account out of `feeBalance`: everything above `keeps`,
+ *  when that is at least a budget call's worth; nothing otherwise. */
+export function surplusAbove(feeBalance: bigint | null, keeps: bigint): bigint {
+  const amount = (feeBalance ?? 0n) - keeps;
+  return amount >= BUDGET_CALL_FEE ? amount : 0n;
 }
 
 /** The account's fee account as the Fees page shows it. */
@@ -183,6 +195,10 @@ export async function enrollFeeAccount(
     await chain.fund(fee);
     if ((await chain.balance(fee)) === null) throw new Error('The fee account was not created.');
   }
+  // Friendbot funds F with far more than it spends: the rest goes to the
+  // account, which refills F through its budget as F pays.
+  const surplus = surplusAbove(await chain.balance(fee), FEE_ACCOUNT_KEEPS);
+  if (surplus > 0n) await chain.invokeAs(kp, transferOperation(fee, account, surplus));
 
   const payer = async (): Promise<Payer> =>
     budgetCallPayer(await chain.balance(fee)) === 'fee-account' ? kp : 'classic';
@@ -228,15 +244,40 @@ export async function renewFeeBudget(
   return next;
 }
 
-/** Close the account's entry, unless it already reads closed, and stop
- *  paying from F here: the account submits through the build's path again. */
+/** F's key where this browser has it, for the record's F: from the
+ *  passkey's PRF output, or the key this browser keeps. Reads, never makes,
+ *  a kept key. */
+async function feeKeyHere(
+  account: string,
+  passkey: string,
+  record: feeAccount.FeeAccountRecord,
+  readPrf: () => Promise<Uint8Array | null>,
+  store?: Store,
+): Promise<Keypair | null> {
+  let kp: Keypair | null;
+  if (record.source === 'prf-v1') {
+    const prf = await readPrf();
+    kp = prf ? feeAccount.deriveFeeKeypair(prf) : null;
+  } else {
+    const s = store ?? localStorage;
+    kp = feeAccount.localFeeKeypair(account, passkey, { getItem: (k) => s.getItem(k), setItem: () => undefined });
+  }
+  return kp && kp.publicKey() === record.feeAccount ? kp : null;
+}
+
+/** Close the account's entry, unless it already reads closed, send the
+ *  account what F holds above its reserve and one call, and stop paying
+ *  from F here: the account submits through the build's path again.
+ *  `swept` is what F sent, or `null` where this browser has no key for F
+ *  (F then keeps its balance). */
 export async function closeFeeBudget(
   account: string,
   passkey: string,
-  deps: { chain: FeeChain; store?: Store },
-): Promise<void> {
+  deps: { chain: FeeChain; readPrf(): Promise<Uint8Array | null>; store?: Store },
+): Promise<{ swept: bigint | null }> {
   const { chain, store } = deps;
   const record = enrolledRecord(account, passkey, store);
+  const kp = await feeKeyHere(account, passkey, record, deps.readPrf, store);
   const closed = async () => (await chain.entries(account))[record.index]?.closed === true;
   if (!(await closed())) {
     await chain.execute(
@@ -246,7 +287,13 @@ export async function closeFeeBudget(
     );
     if (!(await closed())) throw new Error("Closing the fee budget did not reach the chain.");
   }
+  let swept: bigint | null = null;
+  if (kp) {
+    swept = surplusAbove(await chain.balance(record.feeAccount), FEE_ACCOUNT_RESERVE + BUDGET_CALL_FEE);
+    if (swept > 0n) await chain.invokeAs(kp, transferOperation(record.feeAccount, account, swept));
+  }
   feeAccount.forgetFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store);
+  return { swept };
 }
 
 /** Roughly when ledger `target` closes, from `now` and the latest ledger, at
