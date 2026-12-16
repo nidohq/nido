@@ -1,5 +1,5 @@
-//! Perch's shared fee-budget contract (stellar-registry/perch#225, merged in
-//! perch#227), as the deployed testnet wasm, against a factory-minted Nido account under
+//! Perch's shared fee-budget contract (stellar-registry/perch#225), as
+//! `perch-fee-budget` 0.2.0's published wasm, against a factory-minted Nido account under
 //! ENFORCING authorization: the account opens an entry and approves the
 //! allowance through `execute` with its passkey, the fee account refills
 //! itself with its own authorization alone, and every refusal the wallet
