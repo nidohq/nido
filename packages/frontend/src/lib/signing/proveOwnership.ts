@@ -147,7 +147,7 @@ export function adminRuleSigners(
   rules: {
     id: number;
     recovery: boolean;
-    contract: string;
+    contract: string | null;
     validUntil: number | null;
     authRoot?: unknown;
     signers: ({ kind: "external"; verifier: string; key: Uint8Array } | { kind: "delegated" })[];
