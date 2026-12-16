@@ -22,6 +22,10 @@
 #   - an ADMIN_API_KEY secret, different from API_KEY (`fly secrets set
 #     ADMIN_API_KEY=... -a nido-invite-mainnet`). Without both keys the
 #     service refuses to start. See README "Auth".
+#   - optional, for funded invitations (nidohq/nido#453): a FUNDER_SECRET
+#     secret, the S… key of a funded account that pays each claimed code's
+#     fee account FUND_AMOUNT_XLM. Without it the fund route answers
+#     funding_disabled. See README "Funded invitations".
 app = "nido-invite-mainnet"
 primary_region = "iad"
 
@@ -33,6 +37,7 @@ primary_region = "iad"
   NETWORK_PASSPHRASE = "Public Global Stellar Network ; September 2015"
   CODE_TTL_MS = "604800000"
   POLL_INTERVAL_MS = "5000"
+  FUND_AMOUNT_XLM = "5"
 
 [http_service]
   internal_port = 8080

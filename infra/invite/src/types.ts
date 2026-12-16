@@ -15,4 +15,12 @@ export interface CodeRecord {
    *  `used` record with no `deliveredAt` is still waiting to be printed. */
   deliveredAt?: number;
   expiresAt: number;
+  /** The fee account (G…) this code's funded invitation paid
+   *  (nidohq/nido#453). Set before the payment is sent, so a code funds at
+   *  most one fee account even when two requests race. */
+  fundedFeeAccount?: string;
+  fundStartedAt?: number;
+  /** Set once the funding transaction landed. */
+  fundTxHash?: string;
+  fundedAt?: number;
 }
