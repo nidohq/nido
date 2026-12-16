@@ -226,14 +226,15 @@ export async function signTransactionXdr(args: {
   }
 
   // The rule each context signs under (see selectContextRules): one scoped to
-  // the context's contract, else the account's any-contract rule. Every
-  // context is on another contract (the review refuses the account's own),
-  // which the admin rule, scoped to the account, never authorizes. A
-  // ZK-recovered account's passkey lives in a later rule, so nothing here
-  // assumes rule 0. Everything below (digest, preflight, AuthPayload) names
-  // these rules.
+  // the context's contract, else a Default rule (the merged admin rule, or
+  // the older any-contract rule). Every context is on another contract: the
+  // review refuses the account's own, and the selection refuses it again
+  // because a merged admin rule would cover it. A ZK-recovered account's
+  // passkey lives in a later rule, so nothing here assumes rule 0.
+  // Everything below (digest, preflight, AuthPayload) names these rules.
   const signing = selectContextRules(
     await readAccountConfiguration(args.account),
+    args.account,
     cred.publicKey,
     authContexts(invocation),
     successSim.latestLedger,

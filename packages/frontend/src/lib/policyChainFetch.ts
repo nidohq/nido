@@ -295,6 +295,21 @@ export class NoRuleForContract extends Error {
   }
 }
 
+/** A dApp asked for a call on the account itself. Only Nido's own pages
+ *  may ask for that: the account's admin rule covers it (and a merged admin
+ *  rule covers every contract), so the wallet refuses it rather than leave
+ *  it to the rules. */
+export class SelfCallRefused extends Error {
+  constructor(readonly fn: string) {
+    super(
+      `This request would have your account call its own "${fn}" function, which can change ` +
+        `who controls it or move its funds. Only Nido's own pages may ask for that, so Nido ` +
+        `refuses it. Nothing was signed.`,
+    );
+    this.name = 'SelfCallRefused';
+  }
+}
+
 /** The rules chosen for one entry's contexts don't share one signer set, so
  *  no single approval satisfies them all. */
 export class RulesNeedDifferentApprovals extends Error {
@@ -323,16 +338,20 @@ const signerSetOf = (rule: perch.ConfiguredRule): string =>
  * Pure selection over one configuration: for each context (a contract call,
  * in the entry's order, root first), a rule the passkey signs that the
  * account would let authorize it at `ledger`: one scoped to that context's
- * contract, otherwise one scoped to no one contract (Perch's any-contract
- * scope). A rule is out when it is the recovery rule, expired before
- * `ledger`, or requires a different entry root. `null` when the passkey
- * signs no usable rule at all; `NoRuleForContract` names the first context
- * no rule covers. One approval signs the whole entry, so the chosen rules
+ * contract, otherwise one scoped to no one contract (a `Default` rule view:
+ * the merged admin rule, which covers any contract, or the separate
+ * any-contract rule of the older two-rule shape). A rule is out when it is
+ * the recovery rule, expired before `ledger`, or requires a different entry
+ * root. A dApp never gets a call on the account itself signed, even though
+ * a merged admin rule covers it: `SelfCallRefused` before any rule is
+ * chosen. `null` when the passkey signs no usable rule at all;
+ * `NoRuleForContract` names the first context no rule covers. One approval signs the whole entry, so the chosen rules
  * must list the same signers and name the passkey under the same verifier:
  * `RulesNeedDifferentApprovals` otherwise. Exported for unit testing.
  */
 export function selectContextRules(
   config: perch.Configuration,
+  account: string,
   pubkeyHex: string,
   contexts: readonly { contract: string; function: string }[],
   ledger: number,
@@ -340,6 +359,8 @@ export function selectContextRules(
   const wanted = pubkeyHex.toLowerCase();
   const root = contexts[0];
   if (!root) throw new Error('An authorization entry has at least one context.');
+  const self = contexts.find((ctx) => ctx.contract === account);
+  if (self) throw new SelfCallRefused(self.function);
   const usable = config.rules.flatMap((rule) => {
     if (rule.recovery || (rule.validUntil !== null && rule.validUntil < ledger)) return [];
     if (rule.authRoot && (rule.authRoot.contract !== root.contract || rule.authRoot.function !== root.function)) {

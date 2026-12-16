@@ -5,6 +5,7 @@ import {
   parseRule,
   RulesNeedDifferentApprovals,
   selectContextRules,
+  SelfCallRefused,
   selectRemovableSigner,
   selectSignerRule,
 } from "./policyChainFetch.js";
@@ -213,14 +214,14 @@ describe("per-context rule selection for a dApp's authorization entry", () => {
   const admin = rule(0, "admin", account, [key(1)]);
 
   it("refuses a call the admin rule alone can't authorize, naming its contract", () => {
-    const select = () => selectContextRules(configOf(admin), owner, [call(game)], 100);
+    const select = () => selectContextRules(configOf(admin), account, owner, [call(game)], 100);
     expect(select).toThrow(NoRuleForContract);
     expect(select).toThrow(game);
   });
 
   it("signs under the rule on the called contract, not the admin rule listed first", () => {
     const config = configOf(admin, rule(3, "game", game, [key(1)]));
-    expect(selectContextRules(config, owner, [call(game)], 100)).toEqual({
+    expect(selectContextRules(config, account, owner, [call(game)], 100)).toEqual({
       ruleIds: [3],
       rules: [config.rules[1]],
       verifier: "CVERIFIER",
@@ -230,14 +231,33 @@ describe("per-context rule selection for a dApp's authorization entry", () => {
 
   it("names one rule per context, in the entry's order", () => {
     const config = configOf(admin, rule(3, "game", game, [key(1)]), rule(4, "token", token, [key(1)]));
-    const picked = selectContextRules(config, owner, [call(game), call(token, "transfer"), call(game, "settle")], 100);
+    const picked = selectContextRules(config, account, owner, [call(game), call(token, "transfer"), call(game, "settle")], 100);
     expect(picked?.ruleIds).toEqual([3, 4, 3]);
     expect(picked?.rules.map((r) => r.id)).toEqual([3, 4]);
   });
 
+  it("refuses a call on the account itself, even under a merged admin rule that covers it", () => {
+    const merged = rule(0, "admin", null, [key(1)]);
+    for (const config of [configOf(merged), configOf(admin), configOf(admin, rule(5, "admin-any", null, [key(1)]))]) {
+      for (const contexts of [[call(account, "execute")], [call(game), call(account, "apply_doc")]]) {
+        const select = () => selectContextRules(config, account, owner, contexts, 100);
+        expect(select).toThrow(SelfCallRefused);
+        expect(select).toThrow(/call its own "(execute|apply_doc)" function/);
+        expect(select).toThrow("Nothing was signed.");
+      }
+    }
+  });
+
+  it("falls back to a merged admin rule (one Default rule) for any third-party contract", () => {
+    const merged = rule(0, "admin", null, [key(1)]);
+    expect(selectContextRules(configOf(merged), account, owner, [call(game), call(token, "transfer")], 100)?.ruleIds).toEqual([0, 0]);
+    const config = configOf(merged, rule(3, "game", game, [key(1)]));
+    expect(selectContextRules(config, account, owner, [call(game), call(token, "transfer")], 100)?.ruleIds).toEqual([3, 0]);
+  });
+
   it("falls back to an any-contract rule, after a rule on the contract itself", () => {
     const config = configOf(admin, rule(5, "admin-any", null, [key(1)]), rule(3, "game", game, [key(1)]));
-    expect(selectContextRules(config, owner, [call(game), call(token, "transfer")], 100)?.ruleIds).toEqual([3, 5]);
+    expect(selectContextRules(config, account, owner, [call(game), call(token, "transfer")], 100)?.ruleIds).toEqual([3, 5]);
   });
 
   it("passes over rules the account would refuse or this passkey doesn't sign", () => {
@@ -248,15 +268,15 @@ describe("per-context rule selection for a dApp's authorization entry", () => {
       rule(8, "someone-else", game, [key(2)]),
       rule(9, "recovery", null, [key(1)], { recovery: true }),
     );
-    expect(() => selectContextRules(config, owner, [call(game)], 100)).toThrow(NoRuleForContract);
-    expect(selectContextRules(configOf(rule(6, "game", game, [key(1)], { validUntil: 100 })), owner, [call(game)], 100)?.ruleIds).toEqual([6]);
+    expect(() => selectContextRules(config, account, owner, [call(game)], 100)).toThrow(NoRuleForContract);
+    expect(selectContextRules(configOf(rule(6, "game", game, [key(1)], { validUntil: 100 })), account, owner, [call(game)], 100)?.ruleIds).toEqual([6]);
     const rooted = configOf(rule(7, "game", game, [key(1)], { authRoot: { contract: game, function: "play" } }));
-    expect(selectContextRules(rooted, owner, [call(game)], 100)?.ruleIds).toEqual([7]);
+    expect(selectContextRules(rooted, account, owner, [call(game)], 100)?.ruleIds).toEqual([7]);
   });
 
   const readable = /need different approvals \(rules "game" and "token"\), so Nido can't sign it in one approval/;
   const refused = (config: ReturnType<typeof configOf>) => {
-    const select = () => selectContextRules(config, owner, [call(game), call(token, "transfer")], 100);
+    const select = () => selectContextRules(config, account, owner, [call(game), call(token, "transfer")], 100);
     expect(select).toThrow(RulesNeedDifferentApprovals);
     expect(select).toThrow(readable);
     expect(select).toThrow("Nothing was signed.");
@@ -287,14 +307,14 @@ describe("per-context rule selection for a dApp's authorization entry", () => {
 
   it("signs under distinct rules that list the same signers in another order", () => {
     const config = configOf(admin, rule(3, "game", game, [key(1), key(2)]), rule(4, "token", token, [key(2), key(1)]));
-    const picked = selectContextRules(config, owner, [call(game), call(token, "transfer"), call(game, "settle")], 100);
+    const picked = selectContextRules(config, account, owner, [call(game), call(token, "transfer"), call(game, "settle")], 100);
     expect(picked?.ruleIds).toEqual([3, 4, 3]);
     expect(picked?.rules.map((r) => r.id)).toEqual([3, 4]);
     expect(picked?.verifier).toBe("CVERIFIER");
   });
 
   it("is null when the passkey signs no usable rule at all", () => {
-    expect(selectContextRules(configOf(admin), hex(key(2)), [call(game)], 100)).toBeNull();
+    expect(selectContextRules(configOf(admin), account, hex(key(2)), [call(game)], 100)).toBeNull();
   });
 
   it("views an any-contract rule as a default-context rule", () => {
