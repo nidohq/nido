@@ -160,10 +160,13 @@ and infrastructure bring.
     which the untouched-account requirement refuses. RUNBOOKS §5 gives the
     response to a host compromise.
 
-    An unavailable relayer blocks onboarding, which only it sponsors, and a
-    passing health check does not show that onboarding works: the hosted
-    relayer has refused account setups while passing it, for a cause still
-    open (RUNBOOKS §5, MAINNET_READINESS D7).
+    On builds without the fee account, an unavailable relayer blocks
+    onboarding, which only it sponsors. On testnet builds with
+    `PUBLIC_FEE_ACCOUNT=true`, the account's fee account pays for creation
+    and for the account's own actions, and the relayer is not used for
+    them. A passing health check does not show that onboarding works: the
+    hosted relayer has refused account setups while passing it, for a cause
+    still open (RUNBOOKS §5, MAINNET_READINESS D7).
 11. **Storage expiry.** Durable recovery state (configuration, counters,
     enrollment/revocation/nullifier records, persistent attempt records) lives
     in persistent storage: an expired entry is archived, never silently reset
