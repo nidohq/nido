@@ -40,6 +40,14 @@ export function turnOnText(readsPrf: boolean): string {
 }
 
 /** The toast once closing the budget has sent the account back to `path`. */
+/** New-account setup's "Finalizing your wallet" after its fee-budget
+ *  prompts were refused or closed (`finalizeRefusal`): the account exists
+ *  and holds its starting balance; `left` confirmations finish it. */
+export function finalizeContinueText(left: 1 | 2): string {
+  const confirmations = left === 2 ? 'Two passkey confirmations are' : 'One passkey confirmation is';
+  return `Your Nido is created and funded. ${confirmations} left to set up the budget that pays its network fees. Tap Continue when you're ready.`;
+}
+
 export function closedText(path: 'relayer' | 'classic'): string {
   return path === 'relayer' ? 'Fees are paid for you again' : "Fees are paid from this browser's testnet key again";
 }

@@ -19,6 +19,10 @@
  *    keeping its reserve, the budget's `target` and one budget call
  *    (`FEE_ACCOUNT_KEEPS`), then `enrollFeeAccount` opens the account's
  *    entry and approves its allowance, two passkey prompts, paid by F.
+ *    Nothing taps for these prompts, and a browser may refuse them (Firefox
+ *    does whenever the page is not the active tab) or the user may close
+ *    one: `finalizeRefusal` turns that into a tap to continue, with the
+ *    account already created and funded.
  *
  * Every step can run again: F is created once, the starting balance moves
  * only while F holds more than it keeps, and enrollment adopts the entry an
@@ -30,7 +34,7 @@ import type { MainKeyPlan } from '../newAccount/hybridSetup';
 import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
 import { transferOperation, type NewAccountChain } from './chain';
 import { FEE_ACCOUNT_KEEPS, FEE_BUDGET_CONTRACT } from './config';
-import { createFeeAccount, enrollFeeAccount, surplusAbove } from './enroll';
+import { createFeeAccount, enrollFeeAccount, surplusAbove, type EnrollStep } from './enroll';
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -94,6 +98,7 @@ export async function finishNewFeeAccount(
     chain: NewAccountChain;
     prf: Uint8Array | null;
     store?: Store;
+    onStep?(step: EnrollStep): void;
   },
 ): Promise<feeAccount.FeeAccountRecord & { index: number }> {
   const { chain, prf, store } = deps;
@@ -103,5 +108,16 @@ export async function finishNewFeeAccount(
   const amount = startingBalance(await chain.balance(fee));
   if (amount > 0n) await chain.invokeAs(kp, transferOperation(fee, account, amount));
 
-  return enrollFeeAccount(account, passkey, { chain, readPrf: async () => prf, store });
+  return enrollFeeAccount(account, passkey, { chain, readPrf: async () => prf, store, onStep: deps.onStep });
+}
+
+/** What is left after `finishNewFeeAccount` threw `err`, its last step
+ *  `step`, when `err` is a passkey prompt the browser refused or the user
+ *  closed (WebAuthn's `NotAllowedError` or `AbortError`): the confirmations
+ *  that finish it, two (open, then approve) or one (approve, the entry
+ *  already open). `null` for any other failure. */
+export function finalizeRefusal(err: unknown, step: EnrollStep | null): { left: 1 | 2 } | null {
+  const name = typeof err === 'object' && err !== null ? (err as { name?: unknown }).name : undefined;
+  if (name !== 'NotAllowedError' && name !== 'AbortError') return null;
+  return { left: step === 'approve' ? 1 : 2 };
 }

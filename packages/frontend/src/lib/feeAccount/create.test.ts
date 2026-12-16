@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { Keypair, Operation, StrKey, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { feeAccount } from "@nidohq/passkey-sdk";
 import type { NewAccountChain, Payer } from "./chain";
-import { confirmFeeKey, derivedFromCreate, feeAccountPrf, finishNewFeeAccount, startingBalance } from "./create";
+import { confirmFeeKey, derivedFromCreate, feeAccountPrf, finalizeRefusal, finishNewFeeAccount, startingBalance } from "./create";
+import type { EnrollStep } from "./enroll";
 import { firstReadFrom } from "../newAccount/hybridSetup";
 import { feeKeypairFor } from "./account";
 import { createFeeAccount } from "./enroll";
@@ -217,6 +218,79 @@ describe("creating an account with a fee account", () => {
     const enrolled = { account: ACCOUNT, passkey: PASSKEY, record };
     expect(feeKeypairFor(enrolled, null, store).publicKey()).toBe(record.feeAccount);
     expect(t.entries[0]!.config.fee).toBe(record.feeAccount);
+  });
+});
+
+describe("a refused or closed passkey prompt at Finalizing", () => {
+  // Firefox refuses get() at once when the page is not the active tab;
+  // a closed prompt rejects the same way.
+  const refused = () => new DOMException("CredentialsContainer request is not allowed.", "NotAllowedError");
+
+  /** `fakeChain` whose account calls (one passkey prompt each) are refused
+   *  while `refuse` names their function; `prompts` counts the ones made. */
+  function refusingChain() {
+    const t = fakeChain();
+    const ctl = { refuse: null as string | null, prompts: 0 };
+    const execute = t.chain.execute;
+    t.chain.execute = async (account, call, payer) => {
+      if (call.fn === ctl.refuse) throw refused();
+      ctl.prompts++;
+      return execute(account, call, payer);
+    };
+    return Object.assign(t, { ctl });
+  }
+
+  async function finish(t: ReturnType<typeof refusingChain>, store: ReturnType<typeof memStore>) {
+    let step: EnrollStep | null = null;
+    const err = await finishNewFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store, onStep: (s) => (step = s) }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    return { err, step: step as EnrollStep | null };
+  }
+
+  it("leaves two confirmations when the first prompt is refused, and Continue finishes with exactly two prompts", async () => {
+    const t = refusingChain();
+    const store = memStore();
+    await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store });
+
+    t.ctl.refuse = "open";
+    const first = await finish(t, store);
+    expect(finalizeRefusal(first.err, first.step)).toEqual({ left: 2 });
+    // The account already holds its starting balance; no entry is open.
+    expect(t.balances.get(ACCOUNT)).toBe(10_000n * XLM - FEE_ACCOUNT_KEEPS);
+    expect(t.entries).toHaveLength(0);
+    expect(t.ctl.prompts).toBe(0);
+
+    t.ctl.refuse = null;
+    const again = await finish(t, store);
+    expect(again.err).toBeNull();
+    expect(t.ctl.prompts).toBe(2);
+    expect(t.sent.filter((c) => c.fn === "transfer")).toHaveLength(1);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBe(0);
+  });
+
+  it("leaves one confirmation when only the approval is refused, and Continue takes one prompt", async () => {
+    const t = refusingChain();
+    const store = memStore();
+    await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: null, store });
+
+    t.ctl.refuse = "approve";
+    const first = await finish(t, store);
+    expect(finalizeRefusal(first.err, first.step)).toEqual({ left: 1 });
+    expect(t.ctl.prompts).toBe(1);
+
+    t.ctl.refuse = null;
+    expect((await finish(t, store)).err).toBeNull();
+    expect(t.ctl.prompts).toBe(2);
+    expect(t.entries).toHaveLength(1);
+  });
+
+  it("counts an aborted prompt as refused, and nothing else", () => {
+    expect(finalizeRefusal(new DOMException("aborted", "AbortError"), "open")).toEqual({ left: 2 });
+    expect(finalizeRefusal(new Error("Simulation failed: HostError"), "open")).toBeNull();
+    expect(finalizeRefusal("NotAllowedError", "open")).toBeNull();
+    expect(finalizeRefusal(null, null)).toBeNull();
   });
 });
 
