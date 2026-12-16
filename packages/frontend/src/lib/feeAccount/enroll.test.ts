@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Address, Keypair, StrKey, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { feeAccount } from "@nidohq/passkey-sdk";
+import { feeAccount, nidoKey } from "@nidohq/passkey-sdk";
 import { allowanceLedgerKey, decodeAllowance, type FeeChain, type Payer } from "./chain";
 import {
   budgetCallPayer,
@@ -644,5 +644,26 @@ describe("moving the fee account after a recovery", () => {
     expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
     c.entries.push(entryFor(OTHER));
     expect((await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store)).toMove).toBe(0);
+  });
+
+  it.each([
+    ["the previous instance", `fee-account-move:${PREVIOUS_BUDGETS}:${ACCOUNT}`],
+    ["the account alone", `fee-account-move:${ACCOUNT}`],
+  ])("leaves the pinned instance's entries alone when a move was marked under %s", async (_name, rest) => {
+    for (const mark of ["1", "Infinity"]) {
+      const store = memStore();
+      store.setItem(nidoKey(rest), mark);
+      const c = fakeChain({ entries: [entryFor(OTHER)] });
+
+      expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
+      const view = await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store);
+      expect(view.toMove).toBe(0);
+      expect(feeActions(view)).toEqual(["turn-on"]);
+      await expect(
+        moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store }),
+      ).rejects.toThrow(/no move pending/);
+      expect(c.calls).toEqual([]);
+      expect(c.entries.map((e) => e.closed)).toEqual([false]);
+    }
   });
 });
