@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNAVAILABLE_TEXT, closedText, payerText, sweptText } from "./text";
+import { UNAVAILABLE_TEXT, closeProgressText, closedText, payerText, sweptText } from "./text";
 
 describe("the Fees page's copy about who pays", () => {
   it("says a build without the fee account has it turned off, not that the network pays", () => {
@@ -16,6 +16,25 @@ describe("the Fees page's copy about who pays", () => {
   it("names this browser's testnet key where the build has no relayer", () => {
     expect(payerText("classic")).toBe("Fees are paid from this browser's testnet key today.");
     expect(closedText("classic")).toBe("Fees are paid from this browser's testnet key again");
+  });
+});
+
+describe("the Fees page's copy while closing", () => {
+  it("announces both passkey prompts of a passkey-derived fee account whose entry is still open", () => {
+    expect(closeProgressText("prf-v1", false)).toBe(
+      "Confirm twice with your passkey: once to reach your fee account so its XLM comes back to your Nido, once to end the budget…",
+    );
+  });
+
+  it("announces the one prompt that reaches a passkey-derived fee account whose entry is already closed", () => {
+    expect(closeProgressText("prf-v1", true)).toBe(
+      "Confirm with your passkey so your fee account's XLM comes back to your Nido…",
+    );
+  });
+
+  it("announces only the close for a fee account whose key this browser keeps", () => {
+    expect(closeProgressText("local", false)).toBe("Confirm ending the budget with your passkey…");
+    expect(closeProgressText("local", true)).toBeNull();
   });
 });
 

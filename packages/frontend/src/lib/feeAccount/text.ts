@@ -1,5 +1,6 @@
 /** What the Fees page says about a fee account (`readFeeAccountView`). */
 
+import type { feeAccount } from '@nidohq/passkey-sdk';
 import type { BudgetState, FeeAccountView } from './enroll';
 
 /** Stroops as XLM, trailing zeros dropped: 12_500_000n -> "1.25". */
@@ -35,6 +36,18 @@ export function payerText(path: 'relayer' | 'classic'): string {
 /** The toast once closing the budget has sent the account back to `path`. */
 export function closedText(path: 'relayer' | 'classic'): string {
   return path === 'relayer' ? 'Fees are paid for you again' : "Fees are paid from this browser's testnet key again";
+}
+
+/** What the page shows while closing, for the passkey prompts it brings: a
+ *  `prf-v1` fee account's key takes a prompt of its own, and an entry that
+ *  already reads closed is not closed again. `null` where nothing prompts. */
+export function closeProgressText(source: feeAccount.FeeKeySource, entryClosed: boolean): string | null {
+  if (source === 'prf-v1') {
+    return entryClosed
+      ? "Confirm with your passkey so your fee account's XLM comes back to your Nido…"
+      : 'Confirm twice with your passkey: once to reach your fee account so its XLM comes back to your Nido, once to end the budget…';
+  }
+  return entryClosed ? null : 'Confirm ending the budget with your passkey…';
 }
 
 /** What closing did with F's balance: `swept` is what F sent the account,

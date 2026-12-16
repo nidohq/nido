@@ -20,7 +20,8 @@
  *
  * Every one of these calls is paid by F when it can afford it above its
  * reserve and refill headroom, and otherwise by this browser's
- * Friendbot-funded submitter, never the relayer.
+ * Friendbot-funded submitter, never the relayer. A close where this browser
+ * has no key for F is paid by that submitter too.
  */
 
 import { Keypair } from '@stellar/stellar-sdk';
@@ -283,7 +284,7 @@ export async function closeFeeBudget(
     await chain.execute(
       account,
       feeAccount.closeCall(FEE_BUDGET_CONTRACT, account, record.index),
-      budgetCallPayer(await chain.balance(record.feeAccount)),
+      kp ? budgetCallPayer(await chain.balance(record.feeAccount)) : 'classic',
     );
     if (!(await closed())) throw new Error("Closing the fee budget did not reach the chain.");
   }

@@ -76,7 +76,7 @@ import Icon from '../../components/Icon.astro';
     renewFeeBudget,
     type EnrollStep,
   } from '../../lib/feeAccount/enroll.js';
-  import { STATE_TEXT, UNAVAILABLE_TEXT, feeActions, formatXlm, closedText, sweptText, payerText, type FeeAction } from '../../lib/feeAccount/text.js';
+  import { STATE_TEXT, UNAVAILABLE_TEXT, feeActions, formatXlm, closeProgressText, closedText, sweptText, payerText, type FeeAction } from '../../lib/feeAccount/text.js';
   import { relayerEnabled } from '../../lib/relayerClient.js';
   import { toast } from '../../lib/toast.js';
 
@@ -139,11 +139,12 @@ import Icon from '../../components/Icon.astro';
       $('fees-progress').textContent = text ?? '';
     };
 
-    let entryClosed = false;
+    let closeProgress: string | null = null;
 
     async function render(): Promise<void> {
       const view = await readFeeAccountView(acct, passkey, chain);
-      entryClosed = view.entry?.state === 'closed';
+      const entryClosed = view.entry?.state === 'closed';
+      closeProgress = view.record ? closeProgressText(view.record.source, entryClosed) : null;
       buttons.close.textContent = entryClosed
         ? 'Stop paying from your fee account'
         : 'End the budget for good and stop paying from it';
@@ -202,7 +203,7 @@ import Icon from '../../components/Icon.astro';
       return run('Your fee budget is renewed', () => renewFeeBudget(acct, passkey, { chain }));
     });
     buttons.close.addEventListener('click', () => {
-      if (!entryClosed) progress('Confirm ending the budget with your passkey…');
+      progress(closeProgress);
       return run(
         ({ swept }: { swept: bigint | null }) => [closedText(buildPayer()), sweptText(swept)].filter(Boolean).join('. '),
         () =>

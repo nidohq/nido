@@ -60,6 +60,9 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     approved: null as null | { amount: bigint; expiration: number },
     /** What a call costs a key that pays for it. */
     callCost: 0n,
+    /** This browser cannot produce F's key, so the account's fee-account
+     *  submit path fails, as `feeKeypairFor` does. */
+    noFeeKey: false,
   };
   const payerName = (p: Payer) => (p instanceof Keypair ? p.publicKey() : p);
   const chain: FeeChain = {
@@ -73,6 +76,7 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     allowance: async () => ({ amount: state.allowance, expirationLedger: state.allowanceExpires }),
     execute: async (account, call, payer): Promise<xdr.ScVal | undefined> => {
       expect(account).toBe(ACCOUNT);
+      if (payer === "fee-account" && state.noFeeKey) throw new Error("no key for the fee account here");
       state.calls.push({ fn: call.fn, payer: payerName(payer) });
       if (payer instanceof Keypair) {
         state.balances.set(payer.publicKey(), state.balances.get(payer.publicKey())! - state.callCost);
@@ -406,11 +410,27 @@ describe("renewFeeBudget and closeFeeBudget", () => {
 
   it("closes and forgets without sweeping where this browser has no key for F", async () => {
     const { t, store } = enrolled(entryFor(F), 4n * XLM);
+    t.noFeeKey = true;
     const result = await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => null, store });
     expect(result).toEqual({ swept: null });
+    expect(t.calls).toEqual([{ fn: "close", payer: "classic" }]);
     expect(t.transfers).toEqual([]);
     expect(t.entries[0]!.closed).toBe(true);
     expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toBeNull();
+  });
+
+  it("changes nothing on chain or here when the passkey prompt for F's key is cancelled", async () => {
+    const { t, store } = enrolled(entryFor(F), 4n * XLM);
+    const readPrf = async (): Promise<Uint8Array | null> => {
+      throw new Error("The passkey prompt was cancelled.");
+    };
+    await expect(closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf, store })).rejects.toThrow(/cancelled/);
+    expect(t.calls).toEqual([]);
+    expect(t.transfers).toEqual([]);
+    expect(t.entries[0]!.closed).toBe(false);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toEqual(
+      feeAccount.feeAccountRecord(F, "prf-v1", 0),
+    );
   });
 
   it("does not sweep with, or keep, a browser key that is not F's", async () => {
@@ -418,8 +438,10 @@ describe("renewFeeBudget and closeFeeBudget", () => {
     const store = memStore();
     feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "local", 0), store);
     const before = store.size();
+    t.noFeeKey = true;
     const result = await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
     expect(result).toEqual({ swept: null });
+    expect(t.calls).toEqual([{ fn: "close", payer: "classic" }]);
     expect(t.transfers).toEqual([]);
     expect(store.size()).toBe(before - 1);
   });
