@@ -1,4 +1,5 @@
-/** What the Fees page says about a fee account (`readFeeAccountView`). */
+/** What the Fees page says about a fee account (`readFeeAccountView`), and
+ *  new-account setup's Continue step (`finalizeContinueText`). */
 
 import type { BudgetState, FeeAccountView } from './enroll';
 
