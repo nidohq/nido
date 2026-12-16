@@ -108,7 +108,7 @@ manifest (`deployments/<network>.json` in Perch). Nido doesn't deploy them.
 Before using a manifest:
 
 1. Run Perch's
-   [`scripts/verify-deployment.sh`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/scripts/verify-deployment.sh) against it: by hash and
+   [`scripts/verify-deployment.sh`](https://github.com/stellar-registry/perch/blob/489237f2b59a6f270e28b23602093ada31330a3e/scripts/verify-deployment.sh) against it: by hash and
    address only, it checks each contract at its content address, its code
    hash, the registry's records, the account installed, and what consumers
    resolve.

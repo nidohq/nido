@@ -50,22 +50,22 @@ soroban-sdk-tools = "0.1.5"
 # a Perch crate, Cargo.lock entry, or anything built or fetched from the
 # manifest disagrees with it. The rev must be on the branch
 # [workspace.metadata.perch] declares.
-perch-account = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-smart-account = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-recovery = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-recovery-interface = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-doc-compiler = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-interpreter = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-spending-limit = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-zk-pool = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-zk-adapter = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-zk-prover = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-zk-primitives = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-ir = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-registry-resolve = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
+perch-account = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
+perch-smart-account = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
+perch-recovery = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
+perch-recovery-interface = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
+perch-doc-compiler = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
+perch-interpreter = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
+perch-spending-limit = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
+perch-zk-pool = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
+perch-zk-adapter = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
+perch-zk-prover = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
+perch-zk-primitives = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
+perch-ir = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
+perch-registry-resolve = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
 # Test-only: deploys stub verifiers where perch/verifiers would, which the
 # account constructor requires of an admin passkey's verifier.
-perch-testkit = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
+perch-testkit = { git = "https://github.com/stellar-registry/perch", rev = "489237f2b59a6f270e28b23602093ada31330a3e" }
 
 [workspace.metadata.perch]
 branch = "main"

@@ -70,8 +70,8 @@ state revealed; the script's `reveal` map handles this (currently un-hides
 
 ## Account recovery (guardian quorum + ZK)
 
-Recovery is Perch's: its [`docs/recovery/spec.md`](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/docs/recovery/spec.md) is the authoritative
-state machine and [`docs/zk/`](https://github.com/stellar-registry/perch/tree/2258433aa340428d65676cd269c8e4240674deb1/docs/zk) the ZK backend. Nido's coverage of it
+Recovery is Perch's: its [`docs/recovery/spec.md`](https://github.com/stellar-registry/perch/blob/489237f2b59a6f270e28b23602093ada31330a3e/docs/recovery/spec.md) is the authoritative
+state machine and [`docs/zk/`](https://github.com/stellar-registry/perch/tree/489237f2b59a6f270e28b23602093ada31330a3e/docs/zk) the ZK backend. Nido's coverage of it
 is `crates/integration-tests/tests/it/recovery_*.rs`, `onboarding.rs`, and
 `costs.rs`. ZK tests build their statement through the real controller and
 replay a committed proof of it; a changed statement fails with the instruction
@@ -85,7 +85,7 @@ Tests use synthetic P-256 keypairs (`SigningKey::random()`) to construct full We
 
 ## Dependency Version Constraints
 
-- `stellar-accounts` is pinned to Perch's CAP-0071 OZ fork rev (theahaco/stellar-contracts-OZ), the same rev Perch's [`Cargo.toml`](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/Cargo.toml) pins, so Nido's crates and Perch's share one `stellar-accounts`
+- `stellar-accounts` is pinned to Perch's CAP-0071 OZ fork rev (theahaco/stellar-contracts-OZ), the same rev Perch's [`Cargo.toml`](https://github.com/stellar-registry/perch/blob/489237f2b59a6f270e28b23602093ada31330a3e/Cargo.toml) pins, so Nido's crates and Perch's share one `stellar-accounts`
 ## Relayer channels plugin
 
 `infra/relayer/plugins/channels/index.ts` is a thin passthrough to the upstream
