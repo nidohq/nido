@@ -9,6 +9,7 @@ import {
   enrollFeeAccount,
   closeReadsPrf,
   enrollPrf,
+  enrollReadsPrf,
   ledgerDate,
   closeFeeBudget,
   readFeeAccountView,
@@ -326,6 +327,44 @@ describe("closeReadsPrf, against the PRF reads a Fees page close makes", () => {
 
   it("says no read for an F recorded as kept in this browser", async () => {
     expect(await close("local", CHROME_MAC)).toEqual({ said: false, asked: 0 });
+  });
+});
+
+describe("enrollReadsPrf, against the PRF reads turning on from the Fees page makes", () => {
+  const FIREFOX_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0";
+  const CHROME_MAC =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+  /** Turning on as the Fees page runs it (its PRF read through
+   *  `enrollPrf`), from the record `store` holds: what `enrollReadsPrf` said
+   *  beforehand, and how often the passkey was then asked for the PRF
+   *  output. */
+  async function turnOn(userAgent: string, t = fakeChain(), store = memStore()) {
+    const record = feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store);
+    const said = enrollReadsPrf(record, userAgent, store);
+    let asked = 0;
+    const read = async () => {
+      asked++;
+      return PRF;
+    };
+    await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: () => enrollPrf(record, read, userAgent, store), store });
+    return { said, asked };
+  }
+
+  it("says a fresh account's key is read from the passkey", async () => {
+    expect(await turnOn(CHROME_MAC)).toEqual({ said: true, asked: 1 });
+  });
+
+  it("says no read in Firefox on a Mac, which would ask security keys alone", async () => {
+    expect(await turnOn(FIREFOX_MAC)).toEqual({ said: false, asked: 0 });
+  });
+
+  it("says no read where the record already names an F kept in this browser", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => null, store });
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.source).toBe("local");
+    expect(await turnOn(CHROME_MAC, t, store)).toEqual({ said: false, asked: 0 });
   });
 });
 

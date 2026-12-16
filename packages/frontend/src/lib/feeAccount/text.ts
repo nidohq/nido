@@ -32,6 +32,13 @@ export function payerText(path: 'relayer' | 'classic'): string {
   return path === 'relayer' ? 'Fees are paid for you today.' : "Fees are paid from this browser's testnet key today.";
 }
 
+/** What the page says turning the fee account on takes: opening the budget
+ *  and approving its allowance, after a prompt that reads the fee account's
+ *  key from the passkey where there is one (`readsPrf`, `enrollReadsPrf`). */
+export function turnOnText(readsPrf: boolean): string {
+  return `Turn on your fee account to pay them from your Nido instead. It takes ${readsPrf ? 'three' : 'two'} passkey confirmations.`;
+}
+
 /** The toast once closing the budget has sent the account back to `path`. */
 export function closedText(path: 'relayer' | 'classic'): string {
   return path === 'relayer' ? 'Fees are paid for you again' : "Fees are paid from this browser's testnet key again";

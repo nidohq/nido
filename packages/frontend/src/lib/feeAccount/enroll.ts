@@ -199,19 +199,27 @@ export async function createFeeAccount(
   return { kp, source };
 }
 
-/** The PRF output the Fees page turns the fee account on with: none
- *  (`null`), with no read, where `record` already names an F kept in this
- *  browser or the browser must not be asked (`prfBlockedHere`; `userAgent`
- *  and `store` default to this browser's). Otherwise `read` reads it. */
+/** Whether turning the fee account on asks the passkey for the PRF output,
+ *  a prompt of its own: not where `record` already names an F kept in this
+ *  browser, nor where the browser must not be asked (`prfBlockedHere`;
+ *  `userAgent` and `store` default to this browser's). */
+export function enrollReadsPrf(
+  record: feeAccount.FeeAccountRecord | null,
+  userAgent: string = currentUserAgent(),
+  store?: Pick<Storage, 'getItem'> | null,
+): boolean {
+  return record?.source !== 'local' && !prfBlockedHere(userAgent, store);
+}
+
+/** The PRF output the Fees page turns the fee account on with: `read`
+ *  reads it where `enrollReadsPrf`, otherwise none (`null`), with no read. */
 export async function enrollPrf(
   record: feeAccount.FeeAccountRecord | null,
   read: () => Promise<Uint8Array | null>,
   userAgent: string = currentUserAgent(),
   store?: Pick<Storage, 'getItem'> | null,
 ): Promise<Uint8Array | null> {
-  if (record?.source === 'local') return null;
-  if (prfBlockedHere(userAgent, store)) return null;
-  return read();
+  return enrollReadsPrf(record, userAgent, store) ? read() : null;
 }
 
 /**
@@ -312,7 +320,7 @@ export function closeReadsPrf(
   store?: Store,
 ): boolean {
   if (record.source !== 'prf-v1' || keptKeyFor(account, passkey, record, store)) return false;
-  return !prfBlockedHere(userAgent, store);
+  return enrollReadsPrf(record, userAgent, store);
 }
 
 /** F's key where this browser has it, for the record's F: a key this

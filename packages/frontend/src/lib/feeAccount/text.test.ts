@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNAVAILABLE_TEXT, closeProgressText, closedText, payerText, sweptText } from "./text";
+import { UNAVAILABLE_TEXT, closeProgressText, closedText, payerText, sweptText, turnOnText } from "./text";
 
 describe("the Fees page's copy about who pays", () => {
   it("says a build without the fee account has it turned off, not that the network pays", () => {
@@ -16,6 +16,20 @@ describe("the Fees page's copy about who pays", () => {
   it("names this browser's testnet key where the build has no relayer", () => {
     expect(payerText("classic")).toBe("Fees are paid from this browser's testnet key today.");
     expect(closedText("classic")).toBe("Fees are paid from this browser's testnet key again");
+  });
+});
+
+describe("the Fees page's copy about turning the fee account on", () => {
+  it("counts the prompt that reads the fee account's key with the two that open and approve its budget", () => {
+    expect(turnOnText(true)).toBe(
+      "Turn on your fee account to pay them from your Nido instead. It takes three passkey confirmations.",
+    );
+  });
+
+  it("counts only the two that open and approve its budget where the key is not read from the passkey", () => {
+    expect(turnOnText(false)).toBe(
+      "Turn on your fee account to pay them from your Nido instead. It takes two passkey confirmations.",
+    );
   });
 });
 

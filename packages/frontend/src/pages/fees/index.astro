@@ -72,13 +72,14 @@ import Icon from '../../components/Icon.astro';
     enrollFeeAccount,
     closeReadsPrf,
     enrollPrf,
+    enrollReadsPrf,
     ledgerDate,
     closeFeeBudget,
     readFeeAccountView,
     renewFeeBudget,
     type EnrollStep,
   } from '../../lib/feeAccount/enroll.js';
-  import { STATE_TEXT, UNAVAILABLE_TEXT, feeActions, formatXlm, closeProgressText, closedText, sweptText, payerText, type FeeAction } from '../../lib/feeAccount/text.js';
+  import { STATE_TEXT, UNAVAILABLE_TEXT, feeActions, formatXlm, closeProgressText, closedText, sweptText, payerText, turnOnText, type FeeAction } from '../../lib/feeAccount/text.js';
   import { relayerEnabled } from '../../lib/relayerClient.js';
   import { toast } from '../../lib/toast.js';
 
@@ -154,8 +155,7 @@ import Icon from '../../components/Icon.astro';
       for (const [a, b] of Object.entries(buttons)) b.hidden = !actions.includes(a as FeeAction);
       if (!view.record) {
         $('fees-state').textContent = payerText(buildPayer());
-        $('fees-state-detail').textContent =
-          'Turn on your fee account to pay them from your Nido instead. It takes three passkey confirmations.';
+        $('fees-state-detail').textContent = turnOnText(enrollReadsPrf(null));
         $('fees-details').hidden = true;
         return;
       }
@@ -190,17 +190,17 @@ import Icon from '../../components/Icon.astro';
       }
     }
 
-    const enroll = () =>
-      run('Your fee account is on', () =>
+    const enroll = () => {
+      const record = feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, acct, passkey);
+      const readsPrf = enrollReadsPrf(record);
+      return run('Your fee account is on', () =>
         enrollFeeAccount(acct, passkey, {
           chain,
-          readPrf: () =>
-            enrollPrf(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, acct, passkey), () =>
-              passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt),
-            ),
-          onStep: (s) => progress(STEP_TEXT[s]),
+          readPrf: () => enrollPrf(record, () => passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt)),
+          onStep: (s) => progress(s === 'key' && !readsPrf ? null : STEP_TEXT[s]),
         }),
       );
+    };
     buttons['turn-on'].addEventListener('click', enroll);
     buttons.finish.addEventListener('click', enroll);
     buttons.renew.addEventListener('click', () => {
