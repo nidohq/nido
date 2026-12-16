@@ -255,6 +255,15 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
               <span class="mut" style="font-size:13.5px; font-weight:600;">Share link</span>
               <a id="name-url" class="link mono" style="font-size:12.5px; margin-left:auto; text-align:right; word-break:break-all;"></a>
             </div>
+            <div id="registry-row" class="hidden">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:14px; padding:14px 0; border-top:1px solid var(--line-soft);">
+              <span class="mut" style="font-size:13.5px; font-weight:600;">Stellar Registry</span>
+              <code id="registry-name" class="mono hidden" style="font-size:12.5px; margin-left:auto; text-align:right; word-break:break-all;"></code>
+              <span id="registry-taken" class="mut hidden" style="font-size:12.5px; margin-left:auto; text-align:right;">Name taken</span>
+              <span id="registry-pending" class="mut hidden" style="font-size:12.5px; margin-left:auto; text-align:right;">Requested, awaiting approval</span>
+              <button id="registry-list-btn" type="button" class="link hidden" style="background:none; border:none; cursor:pointer; padding:0; font-size:13px; margin-left:auto;">Request this name</button>
+            </div>
+            </div>
           </div>
         </div>
 
@@ -344,6 +353,7 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
   import { shouldShowBackupBanner, snoozeBackupPrompt } from "../../lib/recoveryBackupPrompt";
   import { toast } from "../../lib/toast";
   import { stashSignRequest, type SignRequest } from "../../lib/signing/signRequest";
+  import { STELLAR_REGISTRY_NIDO, hasPendingRegistryRequest, registryDisplayName, registryNameState } from "../../lib/stellarRegistry";
   import { EXPLORER_BASE, RPC_URL, NETWORK_PASSPHRASE } from "../../lib/network";
   import { withPasskeySheet } from "../../lib/passkeySheet";
   import { detectPasskeyLabel } from "../../lib/passkeyLabel";
@@ -924,6 +934,39 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
     $balance.textContent = "—";
   }
 
+  // Whether this Nido's name is registered in Stellar Registry's `nido`, and a
+  // way to request it. Hidden when the read fails.
+  async function showRegistryListing(account: string, name: string): Promise<void> {
+    const state = await registryNameState(name, account).catch(() => null);
+    if (!state) return;
+    document.getElementById("registry-row")!.classList.remove("hidden");
+    if (state === "listed") {
+      const $name = document.getElementById("registry-name")!;
+      $name.textContent = registryDisplayName(name);
+      $name.classList.remove("hidden");
+    } else if (state === "taken") {
+      document.getElementById("registry-taken")!.classList.remove("hidden");
+    } else if (hasPendingRegistryRequest(account, name)) {
+      document.getElementById("registry-pending")!.classList.remove("hidden");
+    } else {
+      const $btn = document.getElementById("registry-list-btn") as HTMLButtonElement;
+      $btn.classList.remove("hidden");
+      $btn.addEventListener("click", () => {
+        const req: SignRequest = {
+          v: 1,
+          kind: "registry-name",
+          account,
+          operation: { type: "registry-name-request", name },
+          title: `Request ${registryDisplayName(name)}`,
+          subtitle: "Stellar Registry name request",
+          submitMode: "relayer",
+          returnTarget: { type: "route", url: "/account/" },
+        };
+        window.location.href = `/sign/?req=${stashSignRequest(req)}`;
+      });
+    }
+  }
+
   // --- Name section ---
 
   if (SHOW_NAME_SECTION && contractId) {
@@ -952,6 +995,7 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
       const nameLink = document.getElementById("name-url") as HTMLAnchorElement;
       nameLink.href = accountShareUrl(rootHost, existingName);
       nameLink.textContent = accountShareLabel(rootHost, existingName);
+      if (STELLAR_REGISTRY_NIDO) void showRegistryListing(contractId, existingName);
     } else {
       // Show the claim-a-name CTA (now a single coral button sitting above the
       // contract address in the hero).

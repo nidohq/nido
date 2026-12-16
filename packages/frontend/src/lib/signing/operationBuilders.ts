@@ -9,6 +9,7 @@
  * every branch mirrors its source call site:
  *
  *   register          → account/index.astro runNameClaim (invokeContractFunction)
+ *   registry-name-request → Stellar Registry `preauthorize_account` (lib/stellarRegistry)
  *   transfer          → lib/transfer/buildSend.ts buildSendOperation
  *   apply-policy-doc  → the ONE policy write (buildApplyDocTx); both
  *                       delegate pages and the policy builder route here
@@ -26,6 +27,7 @@ import { buildSendOperation } from "../transfer/buildSend.js";
 import { fetchRegistryAddress } from "../policyChainFetch.js";
 import { RPC_URL, NETWORK_PASSPHRASE } from "../network.js";
 import { isClaimableName } from "../claimFlow.js";
+import { STELLAR_REGISTRY_NIDO, preauthorizeAccountArgs } from "../stellarRegistry.js";
 import { hybridEditProblem, recoveryEditProblem } from "../policy/docDraft.js";
 import { fetchAppliedDocument, fetchDocLimits } from "../policy/docPolicyFetch.js";
 
@@ -57,6 +59,16 @@ export async function buildOperation(
           Address.fromString(account).toScVal(),
           nativeToScVal(d.name, { type: "string" }),
         ],
+      });
+    }
+
+    case "registry-name-request": {
+      if (!isClaimableName(d.name)) throw new Error(`"${d.name}" can't be requested as a name.`);
+      if (!STELLAR_REGISTRY_NIDO) throw new Error("Stellar Registry isn't deployed on this network.");
+      return Operation.invokeContractFunction({
+        contract: STELLAR_REGISTRY_NIDO,
+        function: "preauthorize_account",
+        args: preauthorizeAccountArgs(d.name, account),
       });
     }
 

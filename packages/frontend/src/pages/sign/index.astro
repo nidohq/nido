@@ -243,7 +243,8 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   import { shortAddr } from '../../lib/address';
   import { describeTransaction, describeOperation, type OpSummary } from '../../lib/transfer/txSummary.js';
   import { buildOperation } from '../../lib/signing/operationBuilders.js';
-  import { renderTransferReview, renderGenericOp, renderNameRegister, renderSessionGrant, renderDocSessionGrant, type TransferView } from '../../lib/transfer/review.js';
+  import { renderTransferReview, renderGenericOp, renderNameRegister, renderRegistryName, renderSessionGrant, renderDocSessionGrant, type TransferView } from '../../lib/transfer/review.js';
+  import { STELLAR_REGISTRY_NIDO, registryNameState, registryDisplayName, saveRegistryRequest } from '../../lib/stellarRegistry.js';
   import { probeSep41Token } from '../../lib/assets/balances.js';
   import { NATIVE_SAC_ID, RPC_URL, NETWORK_PASSPHRASE } from '../../lib/network.js';
   import { fetchRegistryAddress } from '../../lib/policyChainFetch.js';
@@ -444,6 +445,37 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
         } else {
           $detail.innerHTML = registerView;
           $toggleReg.textContent = 'Show technical details';
+        }
+      });
+    } else if (op.type === 'registry-name-request') {
+      payload = op.name; // non-empty so validate() passes
+      document.getElementById('payload-row')!.classList.add('hidden');
+      document.getElementById('payload-divider')?.classList.add('hidden');
+      const $detail = document.getElementById('tx-detail')!;
+      const listView = renderRegistryName({
+        name: op.name,
+        account: req.account,
+        registry: STELLAR_REGISTRY_NIDO ?? '',
+      });
+      $detail.innerHTML = listView;
+      $detail.classList.remove('hidden');
+      const $toggleList = document.getElementById('toggle-raw') as HTMLButtonElement;
+      $toggleList.classList.remove('hidden');
+      $toggleList.textContent = 'Show technical details';
+      let listTechHtml: string | null = null;
+      let listTechShown = false;
+      void ownActionTechDetails(op, account ?? '').then((html) => {
+        listTechHtml = html;
+        if (listTechShown && html) $detail.innerHTML = html;
+      });
+      $toggleList.addEventListener('click', () => {
+        listTechShown = !listTechShown;
+        if (listTechShown) {
+          $detail.innerHTML = listTechHtml ?? renderTechDetails({ txXdr: undefined });
+          $toggleList.textContent = 'Hide technical details';
+        } else {
+          $detail.innerHTML = listView;
+          $toggleList.textContent = 'Show technical details';
         }
       });
     } else if (op.type === 'add-context-rule') {
@@ -1117,6 +1149,16 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     setTimeout(() => { window.location.href = base; }, 1200);
   }
 
+  // A name the manager already registered for this account needs no request.
+  function settleAlreadyListed(name: string): void {
+    if (reqId) clearSignRequest(reqId);
+    $err.style.display = 'none';
+    $status.textContent = `This account is already registered as "${registryDisplayName(name)}". Returning…`;
+    const url = req && req.returnTarget.type === 'route' ? req.returnTarget.url : '/account/';
+    const base = safeRouteUrl(url, window.location.origin) ?? '/account/';
+    setTimeout(() => { window.location.href = base; }, 1200);
+  }
+
   approve.addEventListener('click', async () => {
     if (reviewPending || reviewRefusal) return;
     approve.disabled = true;
@@ -1141,6 +1183,21 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
         $status.textContent = '';
       }
 
+      // Registry request pre-flight, for the same reason: a taken or
+      // already-registered name gets a clear answer before the passkey ceremony.
+      const listName = req.operation.type === 'registry-name-request' ? req.operation.name : null;
+      if (listName && account) {
+        $status.textContent = 'Checking Stellar Registry…';
+        const state = await registryNameState(listName, account).catch(() => null);
+        $status.textContent = '';
+        if (state === 'listed') { settleAlreadyListed(listName); return; }
+        if (state === 'taken') {
+          showError(`"${registryDisplayName(listName)}" is already taken in Stellar Registry.`);
+          approve.disabled = false;
+          return;
+        }
+      }
+
       // New path: drive runSign — handles build → sign → submit → confirm.
       // Collapse review chrome into a progress-only view so the ticker is
       // visible at the top without scrolling.
@@ -1155,6 +1212,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       try {
         const result = await runSign(req!, { onProgress, reviewedInvocationXdr });
         steps.finish();
+        if (listName && account) saveRegistryRequest(account, listName);
         $status.textContent = 'Done — returning…';
         // F3: drop the stashed SignRequest now that it submitted successfully,
         // so back/forward to `/sign/?req=<id>` can't reload and re-submit it.
@@ -1189,7 +1247,8 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
         // payment). Name claims reconcile their own outcome on-chain below
         // (classifyClaim), so those are allowed through.
         const uncertain =
-          e?.name === 'RelayerError' && relayerOutcomeBlocksRetry(e?.code, Boolean(claimName));
+          // Repeating a registry request only replaces the earlier one, so it's safe to retry.
+          e?.name === 'RelayerError' && relayerOutcomeBlocksRetry(e?.code, Boolean(claimName || listName));
         if (uncertain) {
           // The tx may still have landed — do NOT re-enable approve (double-send
           // risk). Keep the progress view so the ticker stays visible; surface
