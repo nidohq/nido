@@ -248,10 +248,7 @@ export async function signTransactionXdr(args: {
   const contextRuleIds = signing.ruleIds;
   // A hybrid rule's other signer is this passkey's derived ML-DSA key: one
   // prompt signs for both (pqKey/cosign.ts), so it needs no other passkey.
-  let cosigner: Awaited<ReturnType<typeof mainKeyCosigner>> = null;
-  for (const rule of signing.rules) {
-    cosigner ??= await mainKeyCosigner(args.account, rule.signers, cred.publicKey);
-  }
+  const cosigner = await mainKeyCosigner(args.account, signing.rules[0]!.signers, cred.publicKey);
 
   // Preflight (issue #87): read the chosen rules BEFORE the WebAuthn ceremony.
   // A policy-less multi-signer rule is N-of-N under OZ semantics — one passkey
