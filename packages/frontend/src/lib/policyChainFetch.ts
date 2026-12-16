@@ -345,9 +345,10 @@ const signerSetOf = (rule: perch.ConfiguredRule): string =>
  * root. A dApp never gets a call on the account itself signed, even though
  * a merged admin rule covers it: `SelfCallRefused` before any rule is
  * chosen. `null` when the passkey signs no usable rule at all;
- * `NoRuleForContract` names the first context no rule covers. One approval signs the whole entry, so the chosen rules
- * must list the same signers and name the passkey under the same verifier:
- * `RulesNeedDifferentApprovals` otherwise. Exported for unit testing.
+ * `NoRuleForContract` names the first context no rule covers. One approval
+ * signs the whole entry, so the chosen rules must list the same signers and
+ * name the passkey under the same verifier: `RulesNeedDifferentApprovals`
+ * otherwise. Exported for unit testing.
  */
 export function selectContextRules(
   config: perch.Configuration,
