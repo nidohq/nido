@@ -1,7 +1,9 @@
 /**
  * Turning an account's fee account on, renewing its budget and closing it,
- * as the Fees page runs them. Every write is `account.execute(...)` with one
- * passkey approval (`FeeChain.execute`); the wallet approves an allowance
+ * as the Fees page runs them. Every write the account makes is
+ * `account.execute(...)` with one passkey approval (`FeeChain.execute`); F's
+ * own transfers to the account are signed by F's key alone
+ * (`FeeChain.invokeAs`). The wallet approves an allowance
  * only for an entry it opened and read back, and marks the account enrolled
  * (the record's entry index) only once the entry and the allowance are on
  * chain.
@@ -18,7 +20,7 @@
  * Closing it: the account closes its entry, then F sends the account all it
  * holds above its reserve and one call, where this browser has F's key.
  *
- * Every one of these calls is paid by F when it can afford it above its
+ * Every one of the account's calls is paid by F when it can afford it above its
  * reserve and refill headroom, and otherwise by this browser's
  * Friendbot-funded submitter, never the relayer. A close where this browser
  * has no key for F is paid by that submitter too.

@@ -8,7 +8,6 @@ import {
   enrollFeeAccount,
   ledgerDate,
   closeFeeBudget,
-  surplusAbove,
   readFeeAccountView,
   renewFeeBudget,
   type EnrollStep,
