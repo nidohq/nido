@@ -24,8 +24,8 @@ import type { feeAccount } from '@nidohq/passkey-sdk';
 import type { MainKeyPlan } from '../newAccount/hybridSetup';
 import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
 import { transferOperation, type NewAccountChain } from './chain';
-import { BUDGET_CALL_FEE, BUDGET_DEFAULTS, FEE_ACCOUNT_RESERVE } from './config';
-import { createFeeAccount, enrollFeeAccount } from './enroll';
+import { FEE_ACCOUNT_KEEPS } from './config';
+import { createFeeAccount, enrollFeeAccount, surplusAbove } from './enroll';
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -48,18 +48,12 @@ export async function feeAccountPrf(
   return read();
 }
 
-/** What F keeps when it hands the account its starting balance: its
- *  reserve, the budget's `target`, and one budget call's fee for the
- *  transfer itself. */
-export const FEE_ACCOUNT_KEEPS = FEE_ACCOUNT_RESERVE + BUDGET_DEFAULTS.target + BUDGET_CALL_FEE;
-
 /** The account's starting balance from an F holding `feeBalance`
  *  (Friendbot's 10,000 XLM): everything above what F keeps, or nothing
  *  below one budget call's fee, so a transfer that already landed is not
  *  repeated. */
 export function startingBalance(feeBalance: bigint | null): bigint {
-  const amount = (feeBalance ?? 0n) - FEE_ACCOUNT_KEEPS;
-  return amount >= BUDGET_CALL_FEE ? amount : 0n;
+  return surplusAbove(feeBalance, FEE_ACCOUNT_KEEPS);
 }
 
 /** After the account exists: F sends it its starting balance, then the

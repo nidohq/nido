@@ -1,9 +1,8 @@
 /**
  * What enrolling, renewing and closing a fee account read and write on
- * chain (`FeeChain`), what creating an account with one adds
- * (`NewAccountChain`), and their implementation over RPC (`rpcFeeChain`).
- * `enroll.ts` and `create.ts` take these, so their rules run against a stub
- * in tests.
+ * chain (`FeeChain`), F's own calls among them (`invokeAs`), and its
+ * implementation over RPC (`rpcFeeChain`). `enroll.ts` and `create.ts` take
+ * a `FeeChain`, so their rules run against a stub in tests.
  */
 
 import {
@@ -49,13 +48,8 @@ export interface FeeChain {
   /** `account.execute(call)` with one passkey approval, paid by `payer`:
    *  the call's return value once it has landed. */
   execute(account: string, call: feeAccount.AccountCall, payer: Payer): Promise<xdr.ScVal | undefined>;
-}
-
-/** What creating an account with a fee account also needs: F submitting
- *  a call of its own (the factory's `create_account`, the native token's
- *  `transfer` from F), sourced, authorized and paid by F. */
-export interface NewAccountChain extends FeeChain {
-  /** Submit `operation` from `fee` and wait for it to land: its hash. */
+  /** Submit `operation` from `fee`, sourced, authorized and paid by F, and
+   *  wait for it to land: its hash. */
   invokeAs(fee: Keypair, operation: xdr.Operation): Promise<string>;
 }
 
@@ -67,6 +61,10 @@ export function transferOperation(from: string, to: string, amount: bigint): xdr
     args: [new Address(from).toScVal(), new Address(to).toScVal(), nativeToScVal(amount, { type: 'i128' })],
   });
 }
+
+/** What creating an account with a fee account uses: the `FeeChain`, whose
+ *  `invokeAs` also submits the factory's `create_account` from F. */
+export type NewAccountChain = FeeChain;
 
 /** The ledger key of the native token's allowance from `account` to the
  *  fee-budget contract: the stellar-asset contract's temporary
