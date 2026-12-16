@@ -35,7 +35,7 @@ export function sacBalanceLedgerKey(tokenContract: string, holder: string): xdr.
         xdr.ScVal.scvSymbol("Balance"),
         Address.fromString(holder).toScVal(),
       ]),
-      durability: xdr.ContractDataDurability.persistent(),
+      durability: xdr.ContractDataDurability.persistent,
     }),
   );
 }
@@ -44,7 +44,7 @@ export function sacBalanceLedgerKey(tokenContract: string, holder: string): xdr.
 function balanceEntryAmount(val: xdr.LedgerEntryData): bigint | null {
   let native: unknown;
   try {
-    native = scValToNative(val.contractData().val());
+    native = scValToNative(xdr.expectUnionVariant(val, "contractData").contractData.val);
   } catch {
     return null;
   }

@@ -25,10 +25,10 @@
  */
 
 import { Buffer } from 'buffer';
-import { Client as AccountClient } from '@nidohq/perch-account';
 import { decodeConfiguration, type AccountConfiguration } from '@stellar-registry/perch';
 import { Address, rpc, xdr } from '@stellar/stellar-sdk';
 import type { AccountArgs } from './account.js';
+import { accountClient } from './accountClient.js';
 import type { PerchDeployment } from './deployment.js';
 
 /** What the user's own `create_account` would have produced. */
@@ -75,9 +75,10 @@ export interface AccountCode {
 
 /** The code a contract-instance ledger entry names. */
 export function accountCodeOf(instance: xdr.LedgerEntryData): AccountCode {
-  const executable = instance.contractData().val().instance().executable();
-  return executable.switch() === xdr.ContractExecutableType.contractExecutableWasm()
-    ? { wasmHash: Buffer.from(executable.wasmHash()).toString('hex') }
+  const val = xdr.expectUnionVariant(instance, 'contractData').contractData.val;
+  const executable = xdr.expectUnionVariant(val, 'scvContractInstance').instance.executable;
+  return executable.type === 'contractExecutableWasm'
+    ? { wasmHash: Buffer.from(executable.wasmHash.toBytes()).toString('hex') }
     : { wasmHash: null };
 }
 
@@ -87,7 +88,7 @@ export async function readAccountCode(args: AccountArgs): Promise<AccountCode | 
     new xdr.LedgerKeyContractData({
       contract: Address.fromString(args.account).toScAddress(),
       key: xdr.ScVal.scvLedgerKeyContractInstance(),
-      durability: xdr.ContractDataDurability.persistent(),
+      durability: xdr.ContractDataDurability.persistent,
     }),
   );
   const { entries } = await new rpc.Server(args.rpcUrl).getLedgerEntries(key);
@@ -96,7 +97,7 @@ export async function readAccountCode(args: AccountArgs): Promise<AccountCode | 
 
 /** The account's `configuration()` view, decoded as perch-js decodes it. */
 export async function readNewAccountConfiguration(args: AccountArgs): Promise<AccountConfiguration> {
-  const client = new AccountClient({
+  const client = accountClient({
     contractId: args.account,
     networkPassphrase: args.networkPassphrase,
     rpcUrl: args.rpcUrl,

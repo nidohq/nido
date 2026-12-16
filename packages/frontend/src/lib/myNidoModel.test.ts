@@ -76,4 +76,18 @@ describe("buildMyNidoModel", () => {
       { contractId: "CABC", name: null, status: "active" },
     ]);
   });
+
+  it("lists known accounts after owned ones, as accounts, never as setups", () => {
+    const m = buildMyNidoModel(["COWN"], [{ contractId: "CSET" }], () => null, ["CKNOWN", "COWN"]);
+    expect(m.state).toBe("multi");
+    expect(m.rows.map((r) => [r.contractId, r.status])).toEqual([
+      ["COWN", "active"],
+      ["CKNOWN", "known"],
+      ["CSET", "pending"],
+    ]);
+  });
+
+  it("is not empty with only a known account", () => {
+    expect(buildMyNidoModel([], [], () => null, ["CKNOWN"]).state).toBe("single");
+  });
 });

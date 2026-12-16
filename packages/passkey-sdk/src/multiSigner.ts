@@ -84,7 +84,7 @@ export function webAuthnSigDataBytes(sig: PasskeySignature): Buffer {
       val: xdr.ScVal.scvBytes(Buffer.from(sig.signature)),
     }),
   ]);
-  return sigDataScVal.toXDR();
+  return Buffer.from(sigDataScVal.toXdr());
 }
 
 /** `s` as perch-js's signer key and signature bytes. A `Delegated`

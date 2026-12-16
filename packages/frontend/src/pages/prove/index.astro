@@ -1,0 +1,148 @@
+---
+// The apex's half of an ownership proof (lib/registry/proofFlow.ts).
+//
+// `?account=<C…>` starts one: the apex's registry issues a challenge, kept in
+// this browser, and the page opens the account's own sign page
+// (/sign/prove/) with the challenge's nonce and expiry. It returns to the
+// apex's home page; `&next=account&n=<nonce>` returns to the account's own
+// wallet page instead, carrying that origin's sign-in list nonce.
+//
+// `#nonce=…&proof=…` is the sign page's answer: the core's `prove` checks it,
+// and an accepted proof makes the account owned here. Any site can link here
+// with either; a proof counts only for a challenge this browser issued, once,
+// before it expires, and the page returns only where the challenge's start
+// said, never to a URL from the answer.
+import NidoLayout from "../../layouts/NidoLayout.astro";
+import Nest from "../../components/Nest.astro";
+---
+
+<NidoLayout title="Nido — Adding your Nido" shell="focused">
+  <div class="col-scroll scroll-hide pad screen-in" style="text-align:center;">
+    <div style="display:grid; place-items:center; margin:40px 0 22px;">
+      <Nest size={96} />
+    </div>
+    <h1 id="prove-title" class="disp" style="font-weight:800; font-size:24px; line-height:1.1;">
+      Adding your Nido to this device
+    </h1>
+    <p id="prove-text" class="mut" style="font-size:14px; line-height:1.5; margin-top:10px;">
+      One moment.
+    </p>
+    <div style="display:flex; gap:10px; justify-content:center; margin-top:18px;">
+      <button id="prove-retry" type="button" class="btn acc sm hidden">Try again</button>
+      <a id="prove-back" class="btn soft sm hidden" href="/">Go home</a>
+    </div>
+  </div>
+</NidoLayout>
+
+<script>
+  import { accountUrl } from "@nidohq/passkey-sdk/url";
+  import { isContractStrKey } from "../../lib/address";
+  import { NETWORK_NAME } from "../../lib/network";
+  import {
+    apexHostForHost,
+    SIGNIN_LIST_NONCE_PARAM,
+    SIGNIN_LIST_RETURN_PARAM,
+  } from "../../lib/nidoSharedStorage";
+  import { proveOnApex, startProofOnApex } from "../../lib/registry/apexRegistry";
+  import { parseProofReturn } from "../../lib/registry/ownershipProof";
+  import { takeProofBack, type ProofBack } from "../../lib/registry/proofFlow";
+
+  const $title = document.getElementById("prove-title")!;
+  const $text = document.getElementById("prove-text")!;
+  const $retry = document.getElementById("prove-retry") as HTMLButtonElement;
+  const $back = document.getElementById("prove-back") as HTMLAnchorElement;
+
+  function say(title: string, text: string, back?: { href: string; label: string }) {
+    $title.textContent = title;
+    $text.textContent = text;
+    if (back) {
+      $back.href = back.href;
+      $back.textContent = back.label;
+    }
+    $back.classList.remove("hidden");
+  }
+
+  /** Where `back` leads, with `listed` for an account page that should
+   *  record the outcome. */
+  function destination(account: string, back: ProofBack, listed: boolean): string {
+    if (back.kind === "apex") return back.path;
+    const page = `${window.location.protocol}${accountUrl(window.location.host, account, "/account/")}`;
+    if (!listed || !back.nonce) return page;
+    const params = new URLSearchParams({ [SIGNIN_LIST_RETURN_PARAM]: "listed", [SIGNIN_LIST_NONCE_PARAM]: back.nonce });
+    return `${page}#${params}`;
+  }
+
+  async function finish(nonceHex: string, entryXdr: Uint8Array) {
+    $retry.classList.add("hidden");
+    $text.textContent = "Checking your passkey…";
+    const outcome = await proveOnApex(nonceHex, entryXdr).catch((e) => ({
+      kind: "unchecked" as const,
+      reason: e instanceof Error ? e.message : String(e),
+    }));
+    if (outcome.kind === "unchecked") {
+      say("We couldn't check your passkey just now", "Check your connection, then try again.");
+      $retry.classList.remove("hidden");
+      $retry.onclick = () => void finish(nonceHex, entryXdr);
+      return;
+    }
+    if (outcome.kind === "unknown-challenge") {
+      say(
+        "That link looks off",
+        "This wasn't started on this device, or it was already used. Open your Nido from the home page and try again.",
+      );
+      return;
+    }
+    // Where the proof started; gone only if 16 newer proofs started since,
+    // and then the page stays here with a link home.
+    const started = takeProofBack(localStorage, NETWORK_NAME, nonceHex);
+    if (outcome.kind === "refused") {
+      say(
+        "This Nido wasn't added",
+        `Your passkey couldn't show this device can sign for it: ${outcome.reason}.`,
+        started ? { href: destination(started.account, started.back, false), label: "Go back" } : undefined,
+      );
+      return;
+    }
+    if (!started) {
+      say("Added to this device", "Apps you connect to can now offer this Nido.");
+      return;
+    }
+    $text.textContent = "Added. Taking you back…";
+    window.location.replace(destination(started.account, started.back, true));
+  }
+
+  async function start(params: URLSearchParams) {
+    const account = (params.get("account") ?? "").toUpperCase();
+    if (!isContractStrKey(account)) {
+      say("That link looks off", "Open your Nido from the home page.");
+      return;
+    }
+    const nonce = params.get("n") ?? "";
+    const back: ProofBack =
+      params.get("next") === "account"
+        ? { kind: "account", nonce: /^[0-9a-f]{32}$/.test(nonce) ? nonce : null }
+        : { kind: "apex", path: "/" };
+    try {
+      window.location.replace(await startProofOnApex(account, back));
+    } catch {
+      say("We couldn't start that just now", "Check your connection, then try again.");
+      $retry.classList.remove("hidden");
+      $retry.onclick = () => window.location.reload();
+    }
+  }
+
+  const answer = parseProofReturn(window.location.hash);
+  const params = new URLSearchParams(window.location.search);
+  // The signed entry leaves the address bar (and the history entry) at once.
+  history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+
+  if (apexHostForHost(window.location.host) !== window.location.host) {
+    say("That link looks off", "Open your Nido from the home page.");
+  } else if (answer) {
+    void finish(answer.nonceHex, answer.entryXdr);
+  } else if (params.has("account")) {
+    void start(params);
+  } else {
+    say("That link looks off", "Open your Nido from the home page.");
+  }
+</script>

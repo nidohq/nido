@@ -21,12 +21,6 @@
     "vitest": "^4.1.7"
   },
   "overrides": {
-    "protobufjs": "^7.5.6",
-    "@stellar-registry/perch-interpreter": {
-      "@stellar/stellar-sdk": "^15.1.0"
-    },
-    "@stellar-registry/perch-zk": {
-      "@stellar/stellar-sdk": "^15.1.0"
-    }
+    "protobufjs": "^7.5.6"
   }
 }

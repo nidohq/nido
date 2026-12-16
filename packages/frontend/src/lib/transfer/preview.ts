@@ -1,7 +1,7 @@
 import { TransactionBuilder, rpc, xdr } from "@stellar/stellar-sdk";
 import { RPC_URL, RELAYER_SIM_SOURCE, NETWORK_PASSPHRASE } from "../network.js";
 import { getSubmitter } from "../primaryPasskeySigner.js";
-import { relayerEnabled } from "../relayerClient.js";
+import { submitPathFor } from "../submitPath.js";
 
 export type PreviewResult =
   | { ok: true; resourceFee: bigint }
@@ -21,24 +21,28 @@ export type PreviewResult =
  */
 export async function previewOperation(args: {
   operation: xdr.Operation;
+  /** The smart account the operation acts for: its submit path picks the
+   *  simulation source. */
+  account: string;
   rpcUrl?: string;
 }): Promise<PreviewResult> {
   try {
     const server = new rpc.Server(args.rpcUrl ?? RPC_URL);
     // Recording-mode simulation just needs SOME existing on-chain source
-    // account (it never signs, pays, or consumes sequence). In relayer mode use
-    // the relayer's public fund address — mirroring signAndSubmit — so no
-    // ephemeral G is friendbot-funded or persisted as `nido:name-keypair`. This
-    // also unbreaks the preview on mainnet: getSubmitter's friendbot funding is
-    // testnet-only and would throw on the public network. Classic mode
-    // (relayer disabled) keeps the friendbot-funded ephemeral submitter.
-    if (relayerEnabled() && !RELAYER_SIM_SOURCE) {
+    // account (it never signs, pays, or consumes sequence). On the relayer
+    // path use the relayer's public fund address — mirroring signAndSubmit — so
+    // no ephemeral G is friendbot-funded or persisted as `nido:name-keypair`.
+    // This also unbreaks the preview on mainnet: getSubmitter's friendbot
+    // funding is testnet-only and would throw on the public network. The
+    // classic path keeps the friendbot-funded ephemeral submitter.
+    const path = submitPathFor(args.account);
+    if (path === "relayer" && !RELAYER_SIM_SOURCE) {
       return {
         ok: false,
         error: "Relayer misconfigured: PUBLIC_RELAYER_URL is set but PUBLIC_RELAYER_SIM_SOURCE is not.",
       };
     }
-    const submitter = relayerEnabled() ? null : await getSubmitter();
+    const submitter = path === "relayer" ? null : await getSubmitter();
     const source = submitter
       ? await server.getAccount(submitter.publicKey())
       : await server.getAccount(RELAYER_SIM_SOURCE);
@@ -56,7 +60,7 @@ export async function previewOperation(args: {
     }
     const success = sim as rpc.Api.SimulateTransactionSuccessResponse;
     const resourceFee = success.transactionData
-      ? BigInt(success.transactionData.build().resourceFee().toString())
+      ? success.transactionData.build().resourceFee
       : 0n;
     return { ok: true, resourceFee };
   } catch (e) {

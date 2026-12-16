@@ -71,6 +71,7 @@ limited-scope signing.
 | Contract bindings | `packages/contract-bindings/` | Generated TypeScript clients for the Soroban contracts |
 | Smart contracts | `contracts/` | Factory, name registry, status message, and pre-Perch policy contracts |
 | Perch | `Cargo.toml` (git dependencies at one rev) | [stellar-registry/perch](https://github.com/stellar-registry/perch) at the pinned rev: the account, WebAuthn verifier, recovery controller, ZK pool and adapter, doc compiler, and the testnet deployment manifest Nido builds on; scripts and tests read its source through `scripts/perch-src.sh` |
+| Account registry | `crates/registry/`, `packages/registry/` | Rust core of the wallet's account list (record format, state machine, merge rule, no I/O), built as a WebAssembly component with JavaScript bindings. Only the wallet's apex pages load it (`packages/frontend/src/lib/registry/`) |
 | Integration tests | `crates/integration-tests/` | Cross-contract Rust tests with synthetic WebAuthn assertions |
 | End-to-end tests | `tests/` | Browser, support, and testnet test harnesses |
 | Example dApp | `examples/status-message-dapp/` | React/Vite dApp showing wallet selector integration |
@@ -138,6 +139,46 @@ npm test -w packages/stellar-wallets-kit-module
 npm run test -w packages/frontend
 ```
 
+### Local development
+
+`just dev` serves Nido at **http://nido.localhost:4321**. An account lives one
+label below it, at `http://<c-address>.nido.localhost:4321`, as `nido.fyi` and
+`<c-address>.nido.fyi` do in production. The dev server redirects
+`localhost:4321`, `127.0.0.1:4321` and `<c-address>.localhost:4321` to the same
+path on `nido.localhost`. It redirects nothing else: a name-style address on
+the old layout, such as `alice--24.localhost:4321`, is not moved, and
+`dapp.localhost:4321` stays a different site from the wallet.
+
+`astro preview` doesn't redirect at all. A local build opened on plain
+`localhost:<port>` shows the mainnet invite gate instead of account creation,
+and an account address, `<c-address>.localhost:<port>`, is read as a main site
+with no account. If you see either, open `nido.localhost:<port>` instead.
+
+Plain `localhost` doesn't work as the apex. It has no registrable domain, so
+each `<c-address>.localhost` is a site of its own. Chrome and Firefox partition
+the storage bridge's iframe by site, so an account set up on its own address
+never reaches the main site's list, which keeps showing "Finishing setup…".
+`nido.localhost` and its subdomains are one site. Chrome and Firefox resolve
+every `*.localhost` name to loopback without DNS and treat it as a secure
+context, so passkeys work over plain http.
+
+Nothing carries over from plain `localhost`. Browser storage is per origin, so
+accounts and setup keys made on `localhost` or `<c-address>.localhost` stay
+there. A passkey belongs to the hostname it was created on (its relying party
+is the account's own hostname, now `<c-address>.nido.localhost`), so dev
+passkeys made on `<c-address>.localhost` can't sign on the new address. Create
+new testnet accounts.
+
+Safari resolves host names through the operating system. On macOS 26.5 the
+system resolver answers every `*.localhost` name with loopback, and Safari
+needs no setup. Where `dscacheutil -q host -a name nido.localhost` returns
+nothing, list the hosts you open in `/etc/hosts`, which has no wildcards:
+
+```text
+127.0.0.1  nido.localhost <c-address>.nido.localhost
+::1        nido.localhost <c-address>.nido.localhost
+```
+
 ## Run the Example dApp
 
 The status-message example demonstrates a third-party dApp connecting through
@@ -194,7 +235,7 @@ For deeper implementation details, read [ARCHITECTURE.md](./ARCHITECTURE.md).
   [security invariants](./docs/SECURITY_INVARIANTS.md),
   [deferred work](./docs/DEFERRED.md), [supply chain](./docs/SUPPLY_CHAIN.md),
   [runbooks](./docs/RUNBOOKS.md), [mainnet readiness](./docs/MAINNET_READINESS.md)
-- [Perch recovery specification](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/docs/recovery/spec.md)
+- [Perch recovery specification](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/recovery/spec.md)
 - [Status Message dApp guide](./examples/status-message-dapp/README.md)
 - [Wallets Kit module guide](./packages/stellar-wallets-kit-module/README.md)
 

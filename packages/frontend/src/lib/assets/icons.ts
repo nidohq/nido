@@ -74,7 +74,7 @@ export async function fetchIssuerHomeDomain(issuer: string, rpcUrl = RPC_URL): P
   const res = await server.getLedgerEntries(key);
   const entry = res.entries[0];
   if (!entry) return undefined;
-  const domain = entry.val.account().homeDomain().toString();
+  const domain = xdr.expectUnionVariant(entry.val, 'account').account.homeDomain.toString();
   return domain || undefined;
 }
 

@@ -67,26 +67,26 @@ function specOf(id: string): contract.Spec {
 /** `value` as `fn`'s return value: a `Result` is its `Ok` value, as a
  *  simulation returns it. */
 function encodeResult(spec: contract.Spec, fn: string, value: unknown): xdr.ScVal {
-  let out = spec.getFunc(fn).outputs()[0];
+  let out = spec.getFunc(fn).outputs[0];
   if (out === undefined) return xdr.ScVal.scvVoid();
-  if (out.switch() === xdr.ScSpecType.scSpecTypeResult()) out = out.result().okType();
+  if (out.type === 'scSpecTypeResult') out = out.result.okType;
   return spec.nativeToScVal(value, out);
 }
 
 function callOf(txXdr: string): xdr.InvokeContractArgs {
-  const tx = TransactionBuilder.fromXDR(txXdr, Networks.TESTNET) as unknown as {
-    operations: { func: xdr.HostFunction }[];
-  };
-  return tx.operations[0]!.func.invokeContract();
+  const tx = TransactionBuilder.fromXDR(txXdr, Networks.TESTNET);
+  const op = tx.operations[0];
+  if (!op || op.type !== 'invokeHostFunction') throw new Error('perchRpcMock: expected a contract invocation');
+  return xdr.expectUnionVariant(op.func, 'hostFunctionTypeInvokeContract').invokeContract;
 }
 
 function invocationOf(txXdr: string): Invocation {
   const call = callOf(txXdr);
-  const id = Address.fromScAddress(call.contractAddress()).toString();
+  const id = Address.fromScAddress(call.contractAddress).toString();
   return {
     contract: id,
-    fn: call.functionName().toString(),
-    args: call.args().map((a) => scValToNative(a)),
+    fn: call.functionName.toString(),
+    args: call.args.map((a) => scValToNative(a)),
   };
 }
 
@@ -96,7 +96,7 @@ function selfAuthEntry(call: xdr.InvokeContractArgs): string {
   return new xdr.SorobanAuthorizationEntry({
     credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
       new xdr.SorobanAddressCredentials({
-        address: call.contractAddress(),
+        address: call.contractAddress,
         nonce: xdr.Int64.fromString('1'),
         signatureExpirationLedger: 0,
         signature: xdr.ScVal.scvVoid(),
@@ -125,7 +125,32 @@ function classicAccountEntry(g: string): { key: string; xdr: string; lastModifie
         homeDomain: '',
         thresholds: Buffer.from([1, 0, 0, 0]),
         signers: [],
-        ext: new xdr.AccountEntryExt(0),
+        ext: xdr.AccountEntryExt.v0(),
+      }),
+    ).toXDR('base64'),
+    lastModifiedLedgerSeq: 1,
+  };
+}
+
+/** A deployed contract's instance entry, as `getLedgerEntries` returns it. */
+function contractInstanceEntry(contractId: string): { key: string; xdr: string; lastModifiedLedgerSeq: number } {
+  const contract = Address.fromString(contractId).toScAddress();
+  const key = xdr.ScVal.scvLedgerKeyContractInstance();
+  const durability = xdr.ContractDataDurability.persistent;
+  return {
+    key: xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({ contract, key, durability })).toXDR('base64'),
+    xdr: xdr.LedgerEntryData.contractData(
+      new xdr.ContractDataEntry({
+        ext: xdr.ExtensionPoint.v0(),
+        contract,
+        key,
+        durability,
+        val: xdr.ScVal.scvContractInstance(
+          new xdr.ScContractInstance({
+            executable: xdr.ContractExecutable.contractExecutableWasm(Buffer.alloc(32)),
+            storage: null,
+          }),
+        ),
       }),
     ).toXDR('base64'),
     lastModifiedLedgerSeq: 1,
@@ -140,6 +165,8 @@ export interface ChainOptions {
   selfAuthorizing?: string[];
   /** Classic accounts `getAccount` finds (a transaction's submitter). */
   classicAccounts?: string[];
+  /** Contracts deployed on the chain: `getLedgerEntries` finds their instance. */
+  deployedContracts?: string[];
   /** Filled with the invocation of every transaction sent; each lands. */
   submitted?: Invocation[];
 }
@@ -168,12 +195,15 @@ export async function mockPerchChain(
       if (body.method === 'getLatestLedger') return reply({ id: 'mock', protocolVersion: 23, sequence: ledger });
       if (body.method === 'getLedgerEntries') {
         const keys = body.params.keys as string[];
-        const entries = (chain.classicAccounts ?? []).map(classicAccountEntry).filter((e) => keys.includes(e.key));
+        const entries = [
+          ...(chain.classicAccounts ?? []).map(classicAccountEntry),
+          ...(chain.deployedContracts ?? []).map(contractInstanceEntry),
+        ].filter((e) => keys.includes(e.key));
         return reply({ entries, latestLedger: ledger });
       }
       if (body.method === 'sendTransaction') {
         const envelope = body.params.transaction as string;
-        const hash = TransactionBuilder.fromXDR(envelope, Networks.TESTNET).hash().toString('hex');
+        const hash = Buffer.from(TransactionBuilder.fromXDR(envelope, Networks.TESTNET).hash()).toString('hex');
         sent.set(hash, envelope);
         chain.submitted?.push(invocationOf(envelope));
         return reply({ status: 'PENDING', hash, latestLedger: ledger, latestLedgerCloseTime: '0' });
@@ -191,12 +221,11 @@ export async function mockPerchChain(
               ),
             ),
           ]),
-          ext: new xdr.TransactionResultExt(0),
+          ext: xdr.TransactionResultExt.v0(),
         });
-        const meta = new xdr.TransactionMeta(
-          3,
+        const meta = xdr.TransactionMeta.v3(
           new xdr.TransactionMetaV3({
-            ext: new xdr.ExtensionPoint(0),
+            ext: xdr.ExtensionPoint.v0(),
             txChangesBefore: [],
             operations: [],
             txChangesAfter: [],

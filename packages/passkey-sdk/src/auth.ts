@@ -1,4 +1,12 @@
-import { hash, xdr, rpc, Operation, StrKey } from "@stellar/stellar-sdk";
+import {
+  buildAuthorizationEntryPreimage,
+  hash,
+  xdr,
+  rpc,
+  Operation,
+  StrKey,
+  Transaction,
+} from "@stellar/stellar-sdk";
 import { derToCompact } from "./signature.js";
 import { ruleIdsXdr, signingDigest } from "@stellar-registry/perch";
 import { buildAuthPayloadScVal } from "./multiSigner.js";
@@ -51,20 +59,17 @@ export function buildAuthHashAt(
   networkPassphrase: string,
   signatureExpirationLedger: number,
 ): Buffer {
-  const creds = authEntry.credentials().address();
-  // Convert nonce to BigInt to avoid cross-package instanceof issues
-  // when the auth entry originates from a different stellar-sdk copy
-  const nonce = xdr.Int64.fromString(creds.nonce().toString());
-
-  const entry = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
-    new xdr.HashIdPreimageSorobanAuthorization({
-      networkId: hash(Buffer.from(networkPassphrase, "utf-8")),
-      nonce,
-      signatureExpirationLedger,
-      invocation: authEntry.rootInvocation(),
-    }),
+  // The SDK's preimage for the entry's credential type: for `address`
+  // credentials the `ENVELOPE_TYPE_SOROBAN_AUTHORIZATION` preimage (network id,
+  // nonce, expiration, root invocation), byte for byte what this built by hand
+  // before stellar-sdk 17; for `addressV2` / `addressWithDelegates`, the
+  // address-bound preimage CAP-71 defines.
+  const preimage = buildAuthorizationEntryPreimage(
+    authEntry,
+    signatureExpirationLedger,
+    networkPassphrase,
   );
-  return hash(entry.toXDR());
+  return Buffer.from(hash(preimage.toXdr()));
 }
 
 /** The external-signer authorization scheme an account reports as its
@@ -119,7 +124,7 @@ export function computeAuthDigest(
   if (signaturePayload.length !== 32) {
     throw new Error("computeAuthDigest: signature payload must be 32 bytes");
   }
-  return hash(Buffer.concat([signaturePayload, ruleIdsXdr(contextRuleIds)]));
+  return Buffer.from(hash(Buffer.concat([signaturePayload, ruleIdsXdr(contextRuleIds)])));
 }
 
 /**
@@ -171,15 +176,15 @@ export function parseAssertionResponse(assertionResponse: {
  *                        as selected for this account (no default: ids move).
  */
 export function injectPasskeySignature(
-  transaction: { operations: readonly Operation[] },
+  transaction: Transaction,
   passkeySignature: PasskeySignature,
   verifierAddress: string,
   publicKey: Uint8Array,
   lastLedger: number,
   expirationLedgerOffset: number | undefined,
   contextRuleIds: readonly number[],
-): void {
-  injectSignedAuthPayload(
+): Transaction {
+  return injectSignedAuthPayload(
     transaction,
     [{ kind: "external", verifierAddress, publicKey, passkeySignature }],
     lastLedger,
@@ -200,21 +205,13 @@ export function injectPasskeySignature(
  * since the contract verifies each map entry against that one digest.
  */
 export function injectSignedAuthPayload(
-  transaction: { operations: readonly Operation[] },
+  transaction: Transaction,
   signers: readonly SignerSignature[],
   lastLedger: number,
   expirationLedgerOffset: number | undefined,
   contextRuleIds: readonly number[],
-): void {
-  // Mutate via clone-and-replace, not in-place. The canonical
-  // `authorizeEntry` helper in stellar-base does the same — and for good
-  // reason: through `assembleTransaction(...).build()`, `op.auth[i]` is
-  // referenced from BOTH the JS-side parsed Operation and the inner XDR
-  // Transaction's serialization buffer, and the two don't reliably stay in
-  // sync under in-place mutation. Round-tripping via XDR produces a fresh
-  // entry that becomes the new array element — guaranteeing the signed
-  // payload reaches the wire.
-  setAuthPayload(
+): Transaction {
+  return setAuthPayload(
     transaction,
     buildAuthPayloadScVal({ contextRuleIds, signers }),
     lastLedger,
@@ -229,41 +226,137 @@ export function injectSignedAuthPayload(
  * payload was computed for.
  */
 export function injectAuthPayloadXdr(
-  transaction: { operations: readonly Operation[] },
+  transaction: Transaction,
   authPayloadXdr: Uint8Array,
   lastLedger: number,
   expirationLedgerOffset: number | undefined,
-): void {
-  setAuthPayload(
+): Transaction {
+  return setAuthPayload(
     transaction,
-    xdr.ScVal.fromXDR(Buffer.from(authPayloadXdr)),
+    xdr.ScVal.fromXdr(authPayloadXdr),
     lastLedger,
     expirationLedgerOffset,
   );
 }
 
 function setAuthPayload(
-  transaction: { operations: readonly Operation[] },
+  transaction: Transaction,
   payload: xdr.ScVal,
   lastLedger: number,
   expirationLedgerOffset: number | undefined,
-): void {
-  const op = transaction.operations[0] as Operation.InvokeHostFunction;
-  if (!op.auth || op.auth.length === 0) {
+): Transaction {
+  const op = transaction.operations[0] as Operation.InvokeHostFunction | undefined;
+  if (!op?.auth || op.auth.length === 0) {
     throw new Error("No authorization entries in transaction");
   }
-  const original = op.auth[0];
-  const signedEntry = xdr.SorobanAuthorizationEntry.fromXDR(original.toXDR());
-  const creds = signedEntry.credentials().address();
+  const original = op.auth[0]!;
+  const credentials = withSignature(
+    original.credentials,
+    lastLedger + (expirationLedgerOffset ?? DEFAULT_EXPIRATION_OFFSET),
+    payload,
+  );
+  return withFirstAuthEntry(
+    transaction,
+    new xdr.SorobanAuthorizationEntry({ credentials, rootInvocation: original.rootInvocation }),
+  );
+}
 
-  creds.signatureExpirationLedger(lastLedger + (expirationLedgerOffset ?? DEFAULT_EXPIRATION_OFFSET));
-  creds.signature(payload);
+/** `credentials` with its expiration and signature set. */
+function withSignature(
+  credentials: xdr.SorobanCredentials,
+  signatureExpirationLedger: number,
+  signature: xdr.ScVal,
+): xdr.SorobanCredentials {
+  const signed = (c: xdr.SorobanAddressCredentials) =>
+    new xdr.SorobanAddressCredentials({
+      address: c.address,
+      nonce: c.nonce,
+      signatureExpirationLedger,
+      signature,
+    });
+  switch (credentials.type) {
+    case "sorobanCredentialsAddress":
+      return xdr.SorobanCredentials.sorobanCredentialsAddress(signed(credentials.address));
+    case "sorobanCredentialsAddressV2":
+      return xdr.SorobanCredentials.sorobanCredentialsAddressV2(signed(credentials.addressV2));
+    default:
+      throw new Error(`Cannot sign an authorization entry with ${credentials.type} credentials`);
+  }
+}
 
-  // Replace the original auth entry with the freshly-constructed signed
-  // entry. `op.auth` is the same array referenced by the inner XDR
-  // transaction's operations (verified empirically: stellar-base's
-  // `Operation.fromXDRObject` returns `attrs.auth()` directly, so
-  // `op.auth === innerTx.operations()[0].body().invokeHostFunctionOp().auth()`),
-  // so swapping the [0] slot here updates what gets serialized.
-  (op.auth as xdr.SorobanAuthorizationEntry[])[0] = signedEntry;
+/**
+ * `transaction` with its first operation's first authorization entry replaced
+ * by `entry`. stellar-sdk 17 transactions are immutable and serialize from
+ * their own XDR (as does `TransactionBuilder.cloneFrom`), so the entry has to
+ * go into a rebuilt transaction: replacing `operations[0].auth[0]` would
+ * leave the signature out of what is submitted.
+ */
+export function withFirstAuthEntry(
+  transaction: Transaction,
+  entry: xdr.SorobanAuthorizationEntry,
+): Transaction {
+  const envelope = xdr.expectUnionVariant(transaction.toEnvelope(), "envelopeTypeTx").v1;
+  const tx = envelope.tx;
+  const [first, ...rest] = tx.operations;
+  if (!first) throw new Error("No operations in transaction");
+  const invoke = xdr.expectUnionVariant(first.body, "invokeHostFunction").invokeHostFunctionOp;
+  if (invoke.auth.length === 0) throw new Error("No authorization entries in transaction");
+  const operation = new xdr.Operation({
+    sourceAccount: first.sourceAccount,
+    body: xdr.OperationBody.invokeHostFunction(
+      new xdr.InvokeHostFunctionOp({
+        hostFunction: invoke.hostFunction,
+        auth: [entry, ...invoke.auth.slice(1)],
+      }),
+    ),
+  });
+  const rebuilt = new xdr.Transaction({
+    sourceAccount: tx.sourceAccount,
+    fee: tx.fee,
+    seqNum: tx.seqNum,
+    cond: tx.cond,
+    memo: tx.memo,
+    operations: [operation, ...rest],
+    ext: tx.ext,
+  });
+  return new Transaction(
+    xdr.TransactionEnvelope.envelopeTypeTx(
+      new xdr.TransactionV1Envelope({ tx: rebuilt, signatures: envelope.signatures }),
+    ),
+    transaction.networkPassphrase,
+  );
+}
+
+/**
+ * A copy of the invoke-host-function `operation` with no authorization
+ * entries, for re-simulating in recording mode. stellar-sdk 17 XDR values are
+ * immutable, so this builds a new operation rather than clearing `auth` in
+ * place.
+ */
+export function operationWithoutAuth(operation: xdr.Operation): xdr.Operation {
+  const invoke = xdr.expectUnionVariant(operation.body, "invokeHostFunction").invokeHostFunctionOp;
+  return new xdr.Operation({
+    sourceAccount: operation.sourceAccount,
+    body: xdr.OperationBody.invokeHostFunction(
+      new xdr.InvokeHostFunctionOp({ hostFunction: invoke.hostFunction, auth: [] }),
+    ),
+  });
+}
+
+/**
+ * The address an authorization entry's credentials authorize for, for
+ * `address` and `addressV2` credentials (CAP-71's address-bound variant,
+ * which simulation records on networks past protocol 27), or `null` for any
+ * other credentials.
+ */
+export function credentialAddress(entry: xdr.SorobanAuthorizationEntry): xdr.ScAddress | null {
+  const c = entry.credentials;
+  switch (c.type) {
+    case "sorobanCredentialsAddress":
+      return c.address.address;
+    case "sorobanCredentialsAddressV2":
+      return c.addressV2.address;
+    default:
+      return null;
+  }
 }

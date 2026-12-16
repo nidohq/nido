@@ -47,26 +47,26 @@ function syntheticParentEntry(
 describe('buildFriendInvocation (BLOCKER 1: nested invocation target)', () => {
   it('targets the RECOVERING account as contract_address, not the friend', () => {
     const inv = buildFriendInvocation(RECOVERING_ACCOUNT, PARENT_DIGEST_HEX);
-    const args = inv.function().contractFn();
-    const addr = Address.fromScAddress(args.contractAddress()).toString();
+    const args = inv.function.contractFn;
+    const addr = Address.fromScAddress(args.contractAddress).toString();
     expect(addr).toBe(RECOVERING_ACCOUNT);
     expect(addr).not.toBe(FRIEND);
   });
 
   it('encodes function_name="__check_auth" and the parent digest as the sole arg', () => {
     const inv = buildFriendInvocation(RECOVERING_ACCOUNT, PARENT_DIGEST_HEX);
-    const fn = inv.function().contractFn();
-    expect(fn.functionName().toString()).toBe('__check_auth');
-    const callArgs = fn.args();
+    const fn = inv.function.contractFn;
+    expect(fn.functionName.toString()).toBe('__check_auth');
+    const callArgs = fn.args;
     expect(callArgs.length).toBe(1);
-    const argBytes = new Uint8Array(callArgs[0].bytes());
+    const argBytes = xdr.expectUnionVariant(callArgs[0]!, 'scvBytes').bytes.toBytes();
     expect(Buffer.from(argBytes).toString('hex')).toBe(PARENT_DIGEST_HEX);
   });
 
   it('produces byte-identical invocation XDR for a fixed account + digest', () => {
     const a = buildFriendInvocation(RECOVERING_ACCOUNT, PARENT_DIGEST_HEX);
     const b = buildFriendInvocation(RECOVERING_ACCOUNT, PARENT_DIGEST_HEX);
-    expect(a.toXDR().toString('base64')).toBe(b.toXDR().toString('base64'));
+    expect(a.toXdr('base64')).toBe(b.toXdr('base64'));
   });
 });
 
@@ -178,7 +178,7 @@ describe('roundtrip: full nested entry contract address (integration of BLOCKER 
     // Mirror buildFriendAuthEntry's invocation construction.
     const inv = buildFriendInvocation(RECOVERING_ACCOUNT, PARENT_DIGEST_HEX);
     const native = scValToNative(
-      xdr.ScVal.scvAddress(inv.function().contractFn().contractAddress()),
+      xdr.ScVal.scvAddress(inv.function.contractFn.contractAddress),
     ) as string;
     expect(native).toBe(RECOVERING_ACCOUNT);
   });

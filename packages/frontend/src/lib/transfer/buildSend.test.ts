@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { Address, StrKey, scValToNative } from "@stellar/stellar-sdk";
 import { buildSendOperation } from "./buildSend";
 import { buildSendXlmOperation } from "../sendXlm";
+import { invokeContractOf } from "../testXdr";
 
 const SMART = StrKey.encodeContract(Buffer.alloc(32, 0xaa));
 const DEST_G = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 0xcd));
@@ -17,13 +18,13 @@ describe("buildSendOperation", () => {
       amount,
     });
 
-    const ic = op.body().invokeHostFunctionOp().hostFunction().invokeContract();
+    const ic = invokeContractOf(op);
 
     // Outer call targets the smart account's `execute` entrypoint.
-    expect(Address.fromScAddress(ic.contractAddress()).toString()).toBe(SMART);
-    expect(ic.functionName().toString()).toBe("execute");
+    expect(Address.fromScAddress(ic.contractAddress).toString()).toBe(SMART);
+    expect(ic.functionName.toString()).toBe("execute");
 
-    const args = ic.args();
+    const args = ic.args;
     expect(scValToNative(args[0])).toBe(TOKEN); // target = the chosen token
     expect(scValToNative(args[1])).toBe("transfer"); // target_fn
     const inner = scValToNative(args[2]) as [string, string, bigint];
@@ -39,7 +40,7 @@ describe("buildSendOperation", () => {
       stroops: 12_345_670n,
     });
     const xlmSac = scValToNative(
-      xlmOp.body().invokeHostFunctionOp().hostFunction().invokeContract().args()[0],
+      invokeContractOf(xlmOp).args[0]!,
     ) as string;
 
     const generic = buildSendOperation({

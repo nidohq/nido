@@ -49,6 +49,7 @@ const op = Operation.manageData({ name: "k", value: "v" });
 // Valid G-addresses without an RNG (Keypair.random trips noble-curves under vitest).
 const SIM_SOURCE = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 7));
 const SUBMITTER_G = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 9));
+const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 3));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -56,14 +57,14 @@ afterEach(() => {
   h.simSource = "";
 });
 
-describe("previewOperation source selection (relayer vs classic)", () => {
+describe("previewOperation source selection (the account's submit path)", () => {
   it("relayer mode uses RELAYER_SIM_SOURCE and never mints a submitter key", async () => {
     h.relayer = true;
     h.simSource = SIM_SOURCE;
     h.getAccount = vi.fn(async (addr: string) => new Account(addr, "0"));
     h.getSubmitter = vi.fn();
 
-    await previewOperation({ operation: op });
+    await previewOperation({ operation: op, account: ACCOUNT });
 
     expect(h.getSubmitter).not.toHaveBeenCalled();
     expect(h.getAccount).toHaveBeenCalledWith(SIM_SOURCE);
@@ -75,7 +76,7 @@ describe("previewOperation source selection (relayer vs classic)", () => {
     h.getAccount = vi.fn();
     h.getSubmitter = vi.fn();
 
-    const res = await previewOperation({ operation: op });
+    const res = await previewOperation({ operation: op, account: ACCOUNT });
 
     expect(res.ok).toBe(false);
     expect(res).toMatchObject({ error: expect.stringContaining("misconfigured") });
@@ -88,7 +89,7 @@ describe("previewOperation source selection (relayer vs classic)", () => {
     h.getSubmitter = vi.fn(async () => ({ publicKey: () => SUBMITTER_G }));
     h.getAccount = vi.fn(async (addr: string) => new Account(addr, "0"));
 
-    await previewOperation({ operation: op });
+    await previewOperation({ operation: op, account: ACCOUNT });
 
     expect(h.getSubmitter).toHaveBeenCalledTimes(1);
     expect(h.getAccount).toHaveBeenCalledWith(SUBMITTER_G);

@@ -8,6 +8,7 @@ import {
   stroopsFromXlm,
   spendingLimitParamsScVal,
 } from "./spendingLimitParams";
+import { mapOf, symKey, u32Of } from "./testXdr";
 
 /** Encode the way the delegate page does: user XLM string + period. */
 function encode(xlm: string, period: keyof typeof PERIOD_LEDGERS): xdr.ScVal {
@@ -43,40 +44,40 @@ function loadBrowserBundleSdk(): typeof import("@stellar/stellar-sdk") {
 describe("spendingLimitParamsScVal", () => {
   it("encodes {xlm:'5', period:'day'} as an scvMap matching OZ SpendingLimitAccountParams", () => {
     const v = encode("5", "day");
-    expect(v.switch()).toBe(xdr.ScValType.scvMap());
-    const entries = v.map()!;
+    expect(v.type).toBe("scvMap");
+    const entries = mapOf(v);
     expect(entries.length).toBe(2);
 
     // #[contracttype] named structs encode as symbol keys in LEXICOGRAPHIC
     // order — period_ledgers < spending_limit. Order is load-bearing: the
     // host rejects unsorted maps.
-    expect(entries[0].key().sym().toString()).toBe("period_ledgers");
-    expect(entries[1].key().sym().toString()).toBe("spending_limit");
+    expect(symKey(entries[0]!)).toBe("period_ledgers");
+    expect(symKey(entries[1]!)).toBe("spending_limit");
 
-    expect(entries[0].val().switch()).toBe(xdr.ScValType.scvU32());
-    expect(entries[0].val().u32()).toBe(17280);
+    expect(entries[0]!.val.type).toBe("scvU32");
+    expect(u32Of(entries[0]!.val)).toBe(17280);
 
-    expect(entries[1].val().switch()).toBe(xdr.ScValType.scvI128());
-    expect(scValToNative(entries[1].val())).toBe(50_000_000n);
+    expect(entries[1]!.val.type).toBe("scvI128");
+    expect(scValToNative(entries[1]!.val)).toBe(50_000_000n);
   });
 
   it("round-trips through XDR with key order pinned", () => {
     const v = encode("5", "day");
-    const decoded = xdr.ScVal.fromXDR(v.toXDR());
-    const entries = decoded.map()!;
-    expect(entries.map((e) => e.key().sym().toString())).toEqual([
+    const decoded = xdr.ScVal.fromXdr(v.toXdr());
+    const entries = mapOf(decoded);
+    expect(entries.map(symKey)).toEqual([
       "period_ledgers",
       "spending_limit",
     ]);
-    expect(entries[0].val().u32()).toBe(17280);
-    expect(scValToNative(entries[1].val())).toBe(50_000_000n);
+    expect(u32Of(entries[0]!.val)).toBe(17280);
+    expect(scValToNative(entries[1]!.val)).toBe(50_000_000n);
   });
 
   it("maps week and 30d periods to the right ledger counts", () => {
     const week = encode("1", "week");
-    expect(week.map()![0].val().u32()).toBe(120960);
+    expect(u32Of(mapOf(week)[0]!.val)).toBe(120960);
     const thirty = encode("1", "30d");
-    expect(thirty.map()![0].val().u32()).toBe(518400);
+    expect(u32Of(mapOf(thirty)[0]!.val)).toBe(518400);
     expect(PERIOD_LEDGERS.day).toBe(17280);
     expect(PERIOD_LEDGERS.week).toBe(120960);
     expect(PERIOD_LEDGERS["30d"]).toBe(518400);

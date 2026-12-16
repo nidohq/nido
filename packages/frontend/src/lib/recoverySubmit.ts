@@ -14,7 +14,7 @@
  *     exactly the approval the guardian reviewed (`perch.guardianApprovalProblem`).
  */
 import { rpc, TransactionBuilder, Transaction, xdr } from '@stellar/stellar-sdk';
-import { perch } from '@nidohq/passkey-sdk';
+import { operationWithoutAuth, perch } from '@nidohq/passkey-sdk';
 import { RPC_URL, NETWORK_PASSPHRASE } from './network.js';
 import { getSubmitter } from './primaryPasskeySigner.js';
 import { signTransaction as walletSignTransaction } from './walletConnect.js';
@@ -43,7 +43,8 @@ export async function submitPermissionlessOp(
     .setTimeout(0)
     .build();
 
-  const sim = await server.simulateTransaction(simTx, undefined, authMode);
+  // Classic address credentials, as before stellar-sdk 17 (whose default is v2).
+  const sim = await server.simulateTransaction(simTx, undefined, authMode, false);
   if (rpc.Api.isSimulationError(sim)) {
     throw new Error(`Simulation failed: ${(sim as rpc.Api.SimulateTransactionErrorResponse).error}`);
   }
@@ -76,8 +77,7 @@ export async function submitGuardianOp(
   // The binding simulated from a placeholder source, so the entry it left
   // names the guardian by address credentials, which the envelope signature
   // does not satisfy. Record afresh with the guardian as the source.
-  const opClone = xdr.Operation.fromXDR(operation.toXDR());
-  opClone.body().invokeHostFunctionOp().auth([]);
+  const opClone = operationWithoutAuth(operation);
   const tx = new TransactionBuilder(sourceAccount, {
     fee: '1000000',
     networkPassphrase: NETWORK_PASSPHRASE,

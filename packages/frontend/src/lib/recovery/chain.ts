@@ -16,6 +16,7 @@
 import type { xdr } from '@stellar/stellar-sdk';
 import { loadCredential, parsePolicyDocJson, perch, type PolicyDoc } from '@nidohq/passkey-sdk';
 import { NETWORK_PASSPHRASE, RPC_URL, latestLedgerSequence } from '../network.js';
+import { NO_DEVICE_PASSKEY } from '../devicePasskey.js';
 import { adminBaseline } from '../policy/docDraft.js';
 import { fetchVerifierAddress } from '../policyChainFetch.js';
 import { applyDocWithPasskey, getSubmitter, signAndSubmit } from '../primaryPasskeySigner.js';
@@ -35,6 +36,12 @@ export function recoveryClient(): perch.PerchRecovery {
 
 export function accountArgs(account: string): perch.AccountArgs {
   return { account, rpcUrl: RPC_URL, networkPassphrase: NETWORK_PASSPHRASE };
+}
+
+/** The sha256 of the wasm `account` runs (lowercase hex), or `null` when
+ *  nothing, or no wasm, is deployed there. */
+export async function accountWasmHash(account: string): Promise<string | null> {
+  return (await perch.readAccountCode(accountArgs(account)))?.wasmHash ?? null;
 }
 
 export interface RecoveryState {
@@ -71,7 +78,7 @@ export async function currentOrFirstDoc(account: string): Promise<{ doc: PolicyD
   const { revision, canonical } = await recoveryClient().document(account);
   if (canonical) return { doc: parsePolicyDocJson(canonical), revision };
   const cred = loadCredential(account);
-  if (!cred) throw new Error('This browser has no passkey for this Nido.');
+  if (!cred) throw new Error(NO_DEVICE_PASSKEY);
   const doc = adminBaseline({ verifier: await fetchVerifierAddress(account), publicKeyHex: cred.publicKey }, NETWORK_PASSPHRASE);
   return { doc, revision };
 }

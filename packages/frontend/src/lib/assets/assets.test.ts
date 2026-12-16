@@ -96,10 +96,10 @@ function balanceVal(amount: bigint): xdr.ScVal {
   ]);
 }
 
-/** Duck-typed LedgerEntryResult: loadAssets only touches key + val.contractData().val(). */
+/** Duck-typed LedgerEntryResult: loadAssets only touches key + val's contractData.val. */
 const entryFor = (token: string, amount: bigint) => ({
   key: sacBalanceLedgerKey(token, SELF),
-  val: { contractData: () => ({ val: () => balanceVal(amount) }) },
+  val: { type: "contractData", contractData: { val: balanceVal(amount) } },
 });
 
 const transferEvent = (contractId: string, topics: xdr.ScVal[]) => ({
@@ -115,9 +115,9 @@ function mockSimulationRouter(routes: Record<string, Record<string, xdr.ScVal | 
   return vi.spyOn(rpc.Server.prototype, "simulateTransaction").mockImplementation((async (tx: {
     operations: { func: xdr.HostFunction }[];
   }) => {
-    const invoke = tx.operations[0].func.invokeContract();
-    const contract = Address.fromScAddress(invoke.contractAddress()).toString();
-    const fn = invoke.functionName().toString();
+    const invoke = xdr.expectUnionVariant(tx.operations[0].func, "hostFunctionTypeInvokeContract").invokeContract;
+    const contract = Address.fromScAddress(invoke.contractAddress).toString();
+    const fn = invoke.functionName.toString();
     const result = routes[contract]?.[fn];
     if (result === undefined || result === "throw") throw new Error(`unexpected simulate ${contract}.${fn}`);
     if (result === "error") return { error: "host invocation failed", latestLedger: 1 };
@@ -151,7 +151,7 @@ describe("loadAssets (wiring)", () => {
               ],
             },
     })));
-    vi.spyOn(rpc.Server.prototype, "getLatestLedger").mockResolvedValue({ sequence: 3_000_000 } as never);
+    vi.spyOn(rpc.Server.prototype, "_getLatestLedger").mockResolvedValue({ sequence: 3_000_000 } as never);
     vi.spyOn(rpc.Server.prototype, "getEvents").mockResolvedValue({
       events: [transferEvent(USDC_SAC, [
         nativeToScVal("transfer", { type: "symbol" }),
@@ -192,7 +192,7 @@ describe("loadAssets (wiring)", () => {
       `nido:testnet:assets:known:${SELF}`,
       JSON.stringify([{ contractId: JUNK_TOKEN, sac: false, source: "events" }]),
     );
-    vi.spyOn(rpc.Server.prototype, "getLatestLedger").mockResolvedValue({ sequence: 3_000_000 } as never);
+    vi.spyOn(rpc.Server.prototype, "_getLatestLedger").mockResolvedValue({ sequence: 3_000_000 } as never);
     vi.spyOn(rpc.Server.prototype, "getEvents").mockResolvedValue({
       events: [transferEvent(SEP41_TOKEN, [
         nativeToScVal("transfer", { type: "symbol" }),
@@ -233,7 +233,7 @@ describe("loadAssets (wiring)", () => {
       JSON.stringify([{ contractId: SEP41_TOKEN, code: "WERT", sac: false, source: "events" }]),
     );
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
-    vi.spyOn(rpc.Server.prototype, "getLatestLedger").mockRejectedValue(new Error("rpc down"));
+    vi.spyOn(rpc.Server.prototype, "_getLatestLedger").mockRejectedValue(new Error("rpc down"));
     vi.spyOn(rpc.Server.prototype, "getLedgerEntries").mockResolvedValue({
       latestLedger: 1,
       entries: [],
@@ -260,7 +260,7 @@ describe("loadAssets (wiring)", () => {
       JSON.stringify([{ contractId: SEP41_TOKEN, code: "WERT", sac: false, source: "events" }]),
     );
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
-    vi.spyOn(rpc.Server.prototype, "getLatestLedger").mockResolvedValue({ sequence: 3_000_000 } as never);
+    vi.spyOn(rpc.Server.prototype, "_getLatestLedger").mockResolvedValue({ sequence: 3_000_000 } as never);
     vi.spyOn(rpc.Server.prototype, "getEvents").mockResolvedValue({
       events: spray.map((cid) => transferEvent(cid, [
         nativeToScVal("transfer", { type: "symbol" }),
@@ -294,7 +294,7 @@ describe("loadAssets (wiring)", () => {
 
   it("shows XLM at 0 when discovery and the curated list fail but the balance read is up", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
-    vi.spyOn(rpc.Server.prototype, "getLatestLedger").mockRejectedValue(new Error("rpc down"));
+    vi.spyOn(rpc.Server.prototype, "_getLatestLedger").mockRejectedValue(new Error("rpc down"));
     vi.spyOn(rpc.Server.prototype, "getLedgerEntries").mockResolvedValue({
       latestLedger: 1,
       entries: [],
@@ -306,7 +306,7 @@ describe("loadAssets (wiring)", () => {
 
   it("rejects when the balance read itself fails (the card shows its error state)", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
-    vi.spyOn(rpc.Server.prototype, "getLatestLedger").mockRejectedValue(new Error("rpc down"));
+    vi.spyOn(rpc.Server.prototype, "_getLatestLedger").mockRejectedValue(new Error("rpc down"));
     vi.spyOn(rpc.Server.prototype, "getLedgerEntries").mockRejectedValue(new Error("rpc down"));
 
     await expect(loadAssets(SELF)).rejects.toThrow("rpc down");

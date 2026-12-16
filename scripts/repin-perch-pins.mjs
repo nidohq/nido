@@ -40,7 +40,18 @@ const contract = (name, key) =>
 
 const registry = field('registry.id', manifest.registry?.id, CONTRACT);
 const testnet = {
-  webauthnVerifier: contract('perch-webauthn-verifier', 'address'),
+  // The perch/verifiers deployment (stellar-registry/perch#68): the account
+  // constructor refuses an admin passkey under any other.
+  webauthnVerifier: field(
+    'verifiers.contracts.perch-webauthn-verifier.address',
+    manifest.verifiers?.contracts?.['perch-webauthn-verifier']?.address,
+    CONTRACT,
+  ),
+  webauthnVerifierName: field(
+    'verifiers.contracts.perch-webauthn-verifier.name',
+    manifest.verifiers?.contracts?.['perch-webauthn-verifier']?.name,
+    /^perch-webauthn-verifier@(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})$/,
+  ),
   statelessRegistry: registry,
   docCompiler: contract('perch-doc-compiler', 'address'),
   interpreter: contract('perch-interpreter', 'address'),

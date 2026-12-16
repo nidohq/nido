@@ -11,8 +11,8 @@ import { relayerOutcomeBlocksRetry, signatureExpirationOffset } from "./relayerC
 // the SDK's own injector default (so a value built here matches a signature the
 // SDK injector expires with its default).
 describe("signatureExpirationOffset (relayer/offset parity)", () => {
-  it("uses the tight relayer window when the relayer is active", () => {
-    expect(signatureExpirationOffset(true)).toBe(RELAYER_EXPIRATION_OFFSET);
+  it("uses the tight relayer window on the relayer path", () => {
+    expect(signatureExpirationOffset("relayer")).toBe(RELAYER_EXPIRATION_OFFSET);
   });
 
   it("non-relayer offset equals the SDK injector default (frontend/SDK parity)", () => {
@@ -20,7 +20,7 @@ describe("signatureExpirationOffset (relayer/offset parity)", () => {
     // diverged from the SDK's injector default, a hash built here would not
     // match a signature the SDK injector expires with its (unspecified →
     // default) offset, and __check_auth would reject it.
-    expect(signatureExpirationOffset(false)).toBe(DEFAULT_EXPIRATION_OFFSET);
+    expect(signatureExpirationOffset("classic")).toBe(DEFAULT_EXPIRATION_OFFSET);
   });
 
   it("relayer window is strictly tighter than the default (leaves the browser)", () => {

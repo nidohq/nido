@@ -33,7 +33,10 @@ offered to pay, not the fee it was charged in the end. That is why the grant
 rows above say "bid".
 
 A first grant costs more than later ones because it writes the account's
-policy document for the first time.
+policy document for the first time. An account set up with a post-quantum key
+wrote its document during setup, in a second relayer-paid transaction, so the
+table's creation and first-grant figures, measured before that key existed, do
+not describe it.
 
 If the shared budget is used up, the relayer refuses with
 `FEE_LIMIT_EXCEEDED` and nothing is sent. See

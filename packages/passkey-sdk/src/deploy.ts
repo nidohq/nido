@@ -12,7 +12,7 @@ import type { NetworkConfig } from "./types.js";
  * Returns SHA-256 hash of the credential ID bytes as a Buffer.
  */
 export function getContractSalt(credentialId: Uint8Array): Buffer {
-  return hash(Buffer.from(credentialId));
+  return Buffer.from(hash(Buffer.from(credentialId)));
 }
 
 /**

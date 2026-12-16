@@ -158,7 +158,7 @@ describe("fetchIssuerHomeDomain", () => {
   afterEach(() => vi.restoreAllMocks());
 
   const entry = (domain: string) => ({
-    val: { account: () => ({ homeDomain: () => domain }) },
+    val: { type: "account", account: { homeDomain: domain } },
   });
 
   it("reads the issuer account's home_domain from its ledger entry", async () => {

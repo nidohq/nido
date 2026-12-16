@@ -128,7 +128,13 @@ fn new_account_reads() {
         PerchAccountClient::new(&w.env, &handed).get_context_rule(&w.rule_id(&handed, "admin"));
     assert_eq!(
         admin.signers,
-        soroban_sdk::vec![&w.env, owner.signer(&w.env, &w.verifier)],
+        soroban_sdk::vec![
+            &w.env,
+            nido_integration_tests::same_xdr::<_, perch_smart_account::Signer>(
+                &w.env,
+                &owner.signer(&w.env, &w.verifier)
+            )
+        ],
         "the admin key is the owner's"
     );
 

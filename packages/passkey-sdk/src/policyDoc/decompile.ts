@@ -22,6 +22,7 @@ import type { Op, RpnProgram } from '@stellar-registry/perch-interpreter';
 import type { ChainRule, ChainSigner } from '../policyBlocks/types.js';
 import { PROGRAM_VERSION } from './lower.js';
 import type { DecompileContext, DecompiledRule, DecompileResult } from './types.js';
+import { withVerifierName } from '../perch/deployment.js';
 
 /** Decompile chain rules into a best-effort document view. Pure — the caller
  *  supplies fetched context (programs, spending limits) via `ctx`. */
@@ -222,7 +223,7 @@ class SignerIdAllocator {
       decl = { id, address: signer.address };
     } else {
       id = `key-${++this.externalCount}`;
-      decl = { id, verifier: signer.verifier, key: bytesToHex(signer.publicKey) };
+      decl = withVerifierName({ id, verifier: signer.verifier, key: bytesToHex(signer.publicKey) });
     }
     this.byIdentity.set(identity, id);
     this.decls.set(id, decl);

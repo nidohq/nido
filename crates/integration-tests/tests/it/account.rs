@@ -113,11 +113,12 @@ fn each_document_replaces_the_whole_rule_set() {
     assert_eq!(w.account(&alice).applied_doc_hash(), Some(hash));
 }
 
-/// A capped rule installs Perch's interpreter AND Perch's stock spending
-/// limit, both at the content addresses the account derives from its
-/// build-time pins (never an address the document or an admin supplies).
+/// A capped rule carries its cap in the account's stored rule, metered from
+/// the transfer amount, rather than installing a policy (perch#100): the OZ
+/// record holds no policy at all, so neither a document nor an admin can
+/// point the meter anywhere else.
 #[test]
-fn a_capped_rule_installs_the_spending_limit_beside_the_interpreter() {
+fn a_capped_rule_stores_its_cap_in_the_rule() {
     let w = world();
     let alice = minted(&w);
     let json = w.doc(&alice, None).json(&w).replace(
@@ -131,20 +132,12 @@ fn a_capped_rule_installs_the_spending_limit_beside_the_interpreter() {
         0,
     )
     .expect("capped document");
-    let rule = w
-        .account(&alice)
-        .get_context_rule(&w.rule_id(&alice.address, "app"));
-    assert_eq!(rule.policies.len(), 2, "interpreter + spending limit");
-    assert!(rule
-        .policies
-        .contains(perch_smart_account::infra::perch_spending_limit::address(
-            &w.env
-        )));
-    assert!(rule
-        .policies
-        .contains(perch_smart_account::infra::perch_interpreter::address(
-            &w.env
-        )));
+    let id = w.rule_id(&alice.address, "app");
+    let rule = w.account(&alice).get_context_rule(&id);
+    assert_eq!(rule.policies.len(), 0, "a cap installs no policy");
+    let stored = w.account(&alice).rule_set().get_unchecked(id);
+    let cap = stored.cap().get(0).expect("the rule carries the cap");
+    assert_eq!((cap.0, cap.1), (10, 1000), "limit and period from the document");
 }
 
 /// Only the admin rule's signers can change the document: the `device`

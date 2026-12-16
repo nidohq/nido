@@ -115,6 +115,70 @@ jobs:
       - name: shellcheck
         run: shellcheck -s bash -x -S warning scripts/perch-src.sh scripts/stellar-rpc.sh scripts/perch-infra.sh scripts/deploy-factory.sh scripts/check-factory.sh
 
+  registry:
+    name: Registry component (build, drift, size, Node)
+    # aarch64-apple-darwin, the host packages/registry/dist is built on: cargo
+    # mixes `rustc -vV`, host triple included, into each crate's metadata
+    # hash, which changes the wasm. On another host, run the build only to
+    # test, and take the bytes to commit from this job's registry-dist
+    # artifact.
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The toolchain rust-toolchain.toml pins, so the component builds to the
+      # bytes committed in packages/registry/dist.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: registry
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Only jco-transpile and the Stellar SDK are needed here, so the
+      # workspace's postinstall package builds are skipped.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Clippy (pedantic) on the component
+        run: cargo clippy --locked -p nido-registry-component --target wasm32-unknown-unknown -- -Dclippy::pedantic
+
+      - name: Build the component
+        run: npm run build:component -w @nidohq/registry
+
+      # dist/ is committed because the site builds with npm alone; it must be
+      # exactly what the source builds.
+      - name: Committed bindings match the source
+        run: |
+          git status --porcelain -- packages/registry/dist
+          test -z "$(git status --porcelain -- packages/registry/dist)"
+
+      - name: Size budget
+        run: npm run size -w @nidohq/registry
+
+      - name: Node test against the built component
+        run: npm test -w @nidohq/registry
+
+      # On drift, the bindings this runner built, to compare or commit.
+      - name: Upload the built bindings
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registry-dist
+          path: packages/registry/dist
+
   unit:
     name: Unit (TestAuthenticator)
     runs-on: ubuntu-latest
@@ -146,10 +210,20 @@ jobs:
       # the e2e job).
       - name: Frontend docs section
         run: npx vitest run --root packages/frontend src/lib/docs
+      # The sign-in list's storage: keys that refuse an unset network, setup
+      # expiry that keeps the address, the storage bridge and its ownership
+      # probe, and the list's one-time migration.
+      - name: Wallet storage and sign-in list
+        run: |
+          npx vitest run --root packages/passkey-sdk src/storage.test.ts
+          npx vitest run --root packages/frontend src/lib/nidoSharedStorage.test.ts src/lib/bridgeSyncConfirm.test.ts src/lib/accountMigration.test.ts src/lib/runAccountMigration.test.ts src/lib/storageNamespace.test.ts src/lib/accountLinks.test.ts src/lib/signInListHandoff.test.ts src/lib/pendingCleanup.test.ts
 
   e2e:
     name: E2E (fast UI + CDP)
-    runs-on: ubuntu-latest
+    # Pinned: `playwright install --with-deps` only knows the Ubuntu releases
+    # its version supports, and failed on every run once ubuntu-latest began
+    # moving to Ubuntu 26 (Nov 2026). Unpin once Playwright supports it.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -171,14 +245,28 @@ jobs:
       # deployment and the recovery pages say so (recovery-pages.spec.ts).
       - name: Build frontend
         env:
+          PUBLIC_STELLAR_NETWORK: testnet
           PUBLIC_PERCH_DEPLOYMENT: none
         run: npx astro build --root ./packages/frontend
       # The same pages against a fixture deployment, for the specs that
       # drive a recovery page over a mocked chain (tests/support/perchRpcMock.mts).
       - name: Build frontend (fixture Perch deployment)
+        env:
+          PUBLIC_STELLAR_NETWORK: testnet
         run: |
           PUBLIC_PERCH_DEPLOYMENT="$(cat tests/support/perch-fixture-deployment.json)" \
             npx astro build --root ./packages/frontend --outDir ./dist-perch
+      # Built for mainnet against a fixture deployment, with a relayer, for the
+      # specs that run account setup end to end over a mocked chain and
+      # relayer (tests/support/setupFlowMock.ts).
+      - name: Build frontend (mainnet, fixture Perch deployment)
+        env:
+          PUBLIC_STELLAR_NETWORK: mainnet
+          PUBLIC_RELAYER_URL: https://relayer.nido.test
+          PUBLIC_RELAYER_SIM_SOURCE: GD6ROJBYLKQMOW3E7N4M2YBPUHMZD7PL65VRHRMO24BOVSBV5H3BQRSL
+        run: |
+          PUBLIC_PERCH_DEPLOYMENT="$(cat tests/support/perch-fixture-deployment.mainnet.json)" \
+            npx astro build --root ./packages/frontend --outDir ./dist-mainnet
       - name: Fast UI e2e tier (shim — chromium/firefox/webkit)
         run: npx playwright test --grep @fast
       - name: Chromium CDP virtual-authenticator fidelity lane

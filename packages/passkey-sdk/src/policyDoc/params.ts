@@ -39,12 +39,11 @@ let spendingLimitSpec: Spec | undefined;
 function installParamsType(spec: Spec, contract: string): xdr.ScSpecTypeDef {
   const input = spec
     .getFunc('install')
-    .inputs()
-    .find((i) => i.name().toString() === 'install_params');
+    .inputs.find((i) => i.name.toString() === 'install_params');
   if (!input) {
     throw new Error(`policyDoc: ${contract} spec has no install(install_params, …) input`);
   }
-  return input.type();
+  return input.type;
 }
 
 /**

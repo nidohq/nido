@@ -42,6 +42,8 @@ import {
   adminRules,
   nextAdminRuleName,
   adminBaseline,
+  HYBRID_ADMIN_NOTE,
+  hybridEditProblem,
   recoveryEditProblem,
   removeAdminRule,
   upsertSessionRule,
@@ -56,6 +58,7 @@ import { bytesToHex, truncate } from '../lib/policy/policyView.js';
 import { summarizeDoc } from '../lib/policy/docView.js';
 import { renderDocDiffHtml, renderDocPreviewHtml } from './PolicyInspector.js';
 import { NETWORK_PASSPHRASE } from '../lib/network.js';
+import { isHybridDoc } from '../lib/pqKey/hybrid.js';
 
 interface BuilderOptions {
   account: string;
@@ -407,6 +410,9 @@ export function mountPolicyBuilder(container: HTMLElement, opts: BuilderOptions)
 
   function renderAdminPanel(): void {
     const defaultName = baselineDoc !== null ? nextAdminRuleName(baselineDoc) : 'admin-2';
+    // A post-quantum account takes no further admin key: the add form gives
+    // way to the note, and only a staged removal can be submitted.
+    const noAdd = pendingRemoval === null && isHybridDoc(baselineDoc);
     adminWrap.innerHTML = `
       <form class="nido-form pol-builder" novalidate>
         <p class="mut" style="font-size:12.5px;margin:0 0 4px;line-height:1.55;">
@@ -420,7 +426,9 @@ export function mountPolicyBuilder(container: HTMLElement, opts: BuilderOptions)
         <div class="pol-field-label" style="margin-top:6px;">Admin keys — any may act</div>
         <div id="pol-adm-list">${baselineLoaded && baselineDoc !== null ? adminKeyRows() : `<span class="mut" style="font-size:12.5px;">${esc(baselineBlocked ?? 'Reading the applied document…')}</span>`}</div>
 
-        <div id="pol-adm-add" ${pendingRemoval !== null ? 'hidden' : ''}>
+        <div id="pol-adm-hybrid-note" class="alert" role="note" ${noAdd ? '' : 'hidden'} style="margin-top:10px;">${esc(HYBRID_ADMIN_NOTE)}</div>
+
+        <div id="pol-adm-add" ${pendingRemoval !== null || noAdd ? 'hidden' : ''}>
           <div class="pol-field-label" style="margin-top:10px;">Add an admin key</div>
           <fieldset class="pol-fieldset">
             <label class="pol-radio"><input type="radio" name="adm-source" value="new-passkey" checked /> New passkey (created on this device when you submit)</label>
@@ -465,7 +473,7 @@ export function mountPolicyBuilder(container: HTMLElement, opts: BuilderOptions)
         <div id="pol-adm-errors" class="alert danger" role="alert" hidden style="margin-top:10px;"></div>
 
         <div class="actions" style="display:flex;gap:8px;margin-top:14px;">
-          <button type="submit" id="pol-adm-submit" class="btn soft sm">${pendingRemoval !== null ? 'Apply removal' : 'Add admin key'}</button>
+          <button type="submit" id="pol-adm-submit" class="btn soft sm" ${noAdd ? 'hidden' : ''}>${pendingRemoval !== null ? 'Apply removal' : 'Add admin key'}</button>
         </div>
         <p id="pol-adm-status" class="mut" style="font-size:12px;margin-top:8px;"></p>
       </form>`;
@@ -519,6 +527,7 @@ export function mountPolicyBuilder(container: HTMLElement, opts: BuilderOptions)
         return showNone(e instanceof Error ? e.message : String(e));
       }
     } else {
+      if (isHybridDoc(baselineDoc)) return showNone('—');
       const draft = collectAdminDraft();
       if (draft === null) {
         // New-passkey mode: the key material appears at submit time.
@@ -585,6 +594,12 @@ export function mountPolicyBuilder(container: HTMLElement, opts: BuilderOptions)
           updateAdminPreview();
         },
       });
+      return;
+    }
+
+    // Before a passkey is created for an admin key the account can't take.
+    if (isHybridDoc(baselineDoc)) {
+      showAdminErrors([HYBRID_ADMIN_NOTE]);
       return;
     }
 
@@ -726,9 +741,9 @@ export function mountPolicyBuilder(container: HTMLElement, opts: BuilderOptions)
         return;
       }
       const doc = args.buildDoc();
-      const recoveryProblem = recoveryEditProblem(baselineDoc, doc);
-      if (recoveryProblem !== undefined) {
-        args.showErrors([recoveryProblem]);
+      const editProblem = recoveryEditProblem(baselineDoc, doc) ?? hybridEditProblem(baselineDoc, doc);
+      if (editProblem !== undefined) {
+        args.showErrors([editProblem]);
         setStatus('');
         return;
       }

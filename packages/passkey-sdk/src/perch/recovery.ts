@@ -27,7 +27,7 @@
  */
 
 import { Buffer } from 'buffer';
-import { Client as AccountClient } from '@nidohq/perch-account';
+import type { Client as AccountClient } from '@nidohq/perch-account';
 import { Client as CompilerClient } from '@nidohq/perch-doc-compiler';
 import { Client as PoolClient } from '@nidohq/perch-zk-pool';
 import {
@@ -56,6 +56,7 @@ import { extractXdrOperations } from '../assembledTx.js';
 import { DEFAULT_EXPIRATION_OFFSET } from '../auth.js';
 import type { TxBuild } from '../policyBlocks/types.js';
 import { readAccountSnapshot } from './account.js';
+import { accountClient } from './accountClient.js';
 import type { PerchDeployment } from './deployment.js';
 import {
   sortReplacements,
@@ -284,7 +285,7 @@ export class PerchRecovery {
   }
 
   private account(account: string): AccountClient {
-    return new AccountClient({
+    return accountClient({
       contractId: account,
       networkPassphrase: this.args.deployment.network,
       rpcUrl: this.args.rpcUrl,

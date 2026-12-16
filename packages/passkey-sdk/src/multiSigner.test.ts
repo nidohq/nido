@@ -18,6 +18,13 @@ function fakePasskeySig(): PasskeySignature {
   };
 }
 
+/** `scv`'s map entries (it must be a map). */
+const mapOf = (scv: xdr.ScVal) => xdr.expectUnionVariant(scv, 'scvMap').map ?? [];
+/** A map entry's symbol key. */
+const symOf = (e: xdr.ScMapEntry) => xdr.expectUnionVariant(e.key, 'scvSymbol').sym.toString();
+/** The `signers` map of an `AuthPayload`. */
+const signersOf = (scv: xdr.ScVal) => mapOf(mapOf(scv).find((e) => symOf(e) === 'signers')!.val);
+
 describe('buildAuthPayloadScVal', () => {
   it('builds an AuthPayload with one delegated friend signer', () => {
     const scv = buildAuthPayloadScVal({
@@ -43,9 +50,7 @@ describe('buildAuthPayloadScVal', () => {
       contextRuleIds: [0],
       signers: [{ kind: 'delegated', address: FRIEND_A }],
     });
-    const map = scv.map();
-    expect(map).toBeTruthy();
-    const keys = map!.map((e) => e.key().sym().toString());
+    const keys = mapOf(scv).map(symOf);
     expect(keys).toEqual(['context_rule_ids', 'signers']);
   });
 
@@ -63,11 +68,7 @@ describe('buildAuthPayloadScVal', () => {
       { kind: 'delegated', address: FRIEND_B },
     ];
     const scv = buildAuthPayloadScVal({ contextRuleIds: [3], signers });
-    const signersMap = scv
-      .map()!
-      .find((e) => e.key().sym().toString() === 'signers')!
-      .val()
-      .map()!;
+    const signersMap = signersOf(scv);
     expect(signersMap.length).toBe(3);
   });
 
@@ -86,15 +87,11 @@ describe('buildAuthPayloadScVal', () => {
         },
       ],
     });
-    const signerKey = scv
-      .map()!
-      .find((e) => e.key().sym().toString() === 'signers')!
-      .val()
-      .map()![0].key();
+    const signerKey = signersOf(scv)[0]!.key;
     // Signer::External(verifier, pubkey) => Vec[Symbol, Address, Bytes]
-    const vec = signerKey.vec()!;
-    expect(vec[0].sym().toString()).toBe('External');
-    const decodedPub = new Uint8Array(vec[2].bytes());
+    const vec = xdr.expectUnionVariant(signerKey, 'scvVec').vec!;
+    expect(xdr.expectUnionVariant(vec[0]!, 'scvSymbol').sym.toString()).toBe('External');
+    const decodedPub = xdr.expectUnionVariant(vec[2]!, 'scvBytes').bytes.toBytes();
     expect(Array.from(decodedPub)).toEqual(Array.from(pubkey));
   });
 
@@ -103,7 +100,7 @@ describe('buildAuthPayloadScVal', () => {
       contextRuleIds: [9],
       signers: [{ kind: 'delegated', address: FRIEND_A }],
     });
-    const restored = xdr.ScVal.fromXDR(scv.toXDR());
-    expect(restored.toXDR().toString('base64')).toBe(scv.toXDR().toString('base64'));
+    const restored = xdr.ScVal.fromXdr(scv.toXdr());
+    expect(restored.toXdr('base64')).toBe(scv.toXdr('base64'));
   });
 });

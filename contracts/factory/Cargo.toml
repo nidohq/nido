@@ -21,3 +21,4 @@ perch-registry-resolve = { workspace = true }
 soroban-sdk = { workspace = true, features = ["testutils"] }
 ed25519-dalek = "2"
 serde_json = "1"
+perch-testkit = { workspace = true }

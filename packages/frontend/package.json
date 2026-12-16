@@ -13,20 +13,24 @@
     "@creit.tech/stellar-wallets-kit": "^2.2.0",
     "@nidohq/factory": "*",
     "@nidohq/passkey-sdk": "*",
+    "@nidohq/registry": "*",
     "@nidohq/spending-limit-policy": "*",
     "@nidohq/status-message": "*",
     "@nidohq/stellar-wallets-kit-module": "*",
     "@noble/curves": "^2.2.0",
     "@noble/hashes": "^2.2.0",
-    "@stellar-registry/perch-interpreter": "^0.1.0",
-    "@stellar-registry/perch-zk": "0.1.0",
-    "@stellar/stellar-sdk": "^15.1.0",
+    "@noble/post-quantum": "0.6.1",
+    "@stellar-registry/perch-interpreter": "^0.2.0",
+    "@stellar-registry/perch-zk": "0.2.0",
+    "@stellar/stellar-sdk": "^17.0.1",
     "astro": "^5.3.0",
-    "buffer": "^6.0.3"
+    "buffer": "^6.0.3",
+    "qrcode": "^1.5.3"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.6",
     "@types/jsdom": "^21.1.7",
+    "@types/qrcode": "^1.5.6",
     "jsdom": "^25.0.1",
     "typescript": "^5.9.3",
     "vitest": "^4.1.7"

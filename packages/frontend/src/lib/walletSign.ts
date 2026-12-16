@@ -32,8 +32,10 @@ import {
   loadCredential,
   buildAuthHash,
   computeAuthDigest,
+  injectAuthPayloadXdr,
   injectPasskeySignature,
   injectSignedAuthPayload,
+  webAuthnSigDataBytes,
   identifyAssertionSigner,
   parseAssertionResponse,
   perch,
@@ -48,6 +50,10 @@ import {
   type DefaultRuleAuthInfo,
 } from './policyChainFetch.js';
 import { signatureExpirationOffset } from './relayerClient';
+import { submitPathFor } from './submitPath';
+import { NO_DEVICE_PASSKEY } from './devicePasskey.js';
+import { mainKeyCosigner, otherDeviceHint } from './pqKey/cosign';
+import { prfEvalExtension, prfResult } from './pqKey/prf';
 import { deriveMessageChallenge } from './messageSigning.js';
 import { RPC_URL, NETWORK_PASSPHRASE, latestLedgerSequence } from './network.js';
 import {
@@ -55,6 +61,8 @@ import {
   authEntryExpiryProblem,
   authTreeProblem,
   describeAuthTree,
+  proofMessageProblem,
+  proofShapeProblem,
   reviewAuthEntry,
   type AuthNode,
 } from './signing/authReview.js';
@@ -134,7 +142,9 @@ async function simulateAccountAuth(
     .setTimeout(0)
     .build();
 
-  const sim = await server.simulateTransaction(simTx);
+  // Classic address credentials, as before stellar-sdk 17 (whose default is
+  // CAP-71's address-bound v2); the signer handles either.
+  const sim = await server.simulateTransaction(simTx, undefined, undefined, false);
   if (rpc.Api.isSimulationError(sim)) {
     throw new Error(`Simulation failed: ${(sim as rpc.Api.SimulateTransactionErrorResponse).error}`);
   }
@@ -158,11 +168,13 @@ export async function previewTransactionAuth(args: {
   const networkPassphrase = args.networkPassphrase ?? NETWORK_PASSPHRASE;
   const tx = parseSorobanTx(args.txXdr, networkPassphrase);
   const { authEntry } = await simulateAccountAuth(new rpc.Server(RPC_URL), tx, args.account, networkPassphrase);
-  const invocation = authEntry.rootInvocation();
+  const invocation = authEntry.rootInvocation;
+  const shape = proofShapeProblem(invocation);
+  if (shape) throw new Error(shape);
   const tree = describeAuthTree(invocation, args.account, args.nameRegistry);
   const problem = authTreeProblem(tree, args.account);
   if (problem) throw new Error(problem);
-  return { invocationXdr: invocation.toXDR('base64'), tree };
+  return { invocationXdr: invocation.toXdr('base64'), tree };
 }
 
 /**
@@ -186,7 +198,7 @@ export async function signTransactionXdr(args: {
 }): Promise<string> {
   const networkPassphrase = args.networkPassphrase ?? NETWORK_PASSPHRASE;
   const cred = loadCredential(args.account);
-  if (!cred) throw new Error('No passkey registered for this account.');
+  if (!cred) throw new Error(NO_DEVICE_PASSKEY);
 
   const tx = parseSorobanTx(args.txXdr, networkPassphrase);
 
@@ -204,6 +216,9 @@ export async function signTransactionXdr(args: {
     );
   }
   const verifierAddress = resolved.verifier;
+  // A hybrid rule's other signer is this passkey's derived ML-DSA key: one
+  // prompt signs for both (pqKey/cosign.ts), so it needs no other passkey.
+  const cosigner = await mainKeyCosigner(args.account, resolved.signers, cred.publicKey);
 
   // Preflight (issue #87): read the resolved rule BEFORE the WebAuthn ceremony.
   // A policy-less multi-signer rule is N-of-N under OZ semantics — one passkey
@@ -213,7 +228,7 @@ export async function signTransactionXdr(args: {
   // passkey ceremony below) or explain in human terms why signing can't work.
   let ruleInfo: DefaultRuleAuthInfo | null = null;
   try {
-    ruleInfo = await fetchDefaultRuleAuthInfo(args.account, resolved.ruleId);
+    if (!cosigner) ruleInfo = await fetchDefaultRuleAuthInfo(args.account, resolved.ruleId);
   } catch {
     // Rule unreadable — fall back to the single-signature ceremony rather
     // than blocking signing on a transient read failure.
@@ -238,10 +253,12 @@ export async function signTransactionXdr(args: {
     networkPassphrase,
   );
   // Sign only what the user reviewed: the same tree, and one a dApp may ask for.
-  const invocation = authEntry.rootInvocation();
+  const invocation = authEntry.rootInvocation;
+  const shape = proofShapeProblem(invocation);
+  if (shape) throw new Error(shape);
   const problem = authTreeProblem(describeAuthTree(invocation, args.account), args.account);
   if (problem) throw new Error(problem);
-  if (invocation.toXDR('base64') !== args.reviewedInvocationXdr) {
+  if (invocation.toXdr('base64') !== args.reviewedInvocationXdr) {
     throw new Error(
       'What this transaction asks your account to authorize changed after you ' +
         'reviewed it. Nothing was signed; reload to review it again.',
@@ -250,12 +267,12 @@ export async function signTransactionXdr(args: {
   const lastLedger = successSim.latestLedger;
   // SECURITY (F6): the signed XDR this function returns is ALWAYS relayer-
   // submitted by runSign (the dApp raw-xdr path ships the signed auth entry to
-  // the external Channels relayer). In relayer mode bound the auth-entry
+  // the external Channels relayer). On the relayer path bound the auth-entry
   // validity to the same tight ~10-minute window primaryPasskeySigner uses, so
   // a relayer holding the body can't replay it for ~14h. The offset MUST be
   // identical between buildAuthHash and the injector(s) or the digest the
   // contract recomputes won't match this signature.
-  const expirationOffset = signatureExpirationOffset();
+  const expirationOffset = signatureExpirationOffset(submitPathFor(args.account));
   const signaturePayload = buildAuthHash(authEntry, networkPassphrase, lastLedger, expirationOffset);
   const contextRuleIds = [resolved.ruleId];
   // Sign in the account's own digest dialect (addr_oz_v1 for a redeployed
@@ -263,12 +280,32 @@ export async function signTransactionXdr(args: {
   const scheme = await perch.authDigestScheme({ account: args.account, rpcUrl: RPC_URL, networkPassphrase });
   const challengeBytes = computeAuthDigest(args.account, signaturePayload, contextRuleIds, scheme);
 
-  const assembledTx = rpc.assembleTransaction(simTx, successSim).build();
+  // Reassigned with the signed copy: stellar-sdk 17 transactions are immutable.
+  let assembledTx = rpc.assembleTransaction(simTx, successSim).build();
 
-  if (requiredSignatures <= 1) {
+  if (cosigner) {
+    // Hybrid rule: the passkey and its derived ML-DSA key, from one prompt.
+    const { signature: parsedSig, prfOutput } = await runIdentifiedAssertionCeremony(
+      challengeBytes,
+      cred.credentialId,
+      { prfSalt: cosigner.derivation.prfSalt, hints: otherDeviceHint(args.account) },
+    );
+    assembledTx = injectAuthPayloadXdr(
+      assembledTx,
+      perch.buildAuthPayload({ account: args.account, revision: resolved.revision, ruleIds: contextRuleIds }, [
+        {
+          signer: { kind: 'external', verifier: verifierAddress, key: hex2buf(cred.publicKey) },
+          signature: webAuthnSigDataBytes(parsedSig),
+        },
+        cosigner.sign(args.account, prfOutput, new Uint8Array(challengeBytes)),
+      ]),
+      lastLedger,
+      expirationOffset,
+    );
+  } else if (requiredSignatures <= 1) {
     // Single-passkey ceremony (the overwhelmingly common case).
     const parsedSig = await runAssertionCeremony(challengeBytes, cred.credentialId);
-    injectPasskeySignature(
+    assembledTx = injectPasskeySignature(
       assembledTx,
       parsedSig,
       verifierAddress,
@@ -289,7 +326,7 @@ export async function signTransactionXdr(args: {
       storedCred: cred,
       onStatus: args.onStatus,
     });
-    injectSignedAuthPayload(assembledTx, signers, lastLedger, expirationOffset, contextRuleIds);
+    assembledTx = injectSignedAuthPayload(assembledTx, signers, lastLedger, expirationOffset, contextRuleIds);
   }
 
   // Re-simulate in enforce mode to recompute the footprint that __check_auth
@@ -300,14 +337,9 @@ export async function signTransactionXdr(args: {
   }
   const successFinalSim = finalSim as rpc.Api.SimulateTransactionSuccessResponse;
   const newSorobanData = successFinalSim.transactionData.build();
-  const newResourceFee = BigInt(newSorobanData.resourceFee().toString());
-  const classicFee =
-    BigInt(assembledTx.fee) -
-    BigInt(
-      (assembledTx.toEnvelope().v1().tx().ext().value() as xdr.SorobanTransactionData | undefined)
-        ?.resourceFee()
-        .toString() ?? '0',
-    );
+  const newResourceFee = newSorobanData.resourceFee;
+  const ext = xdr.expectUnionVariant(assembledTx.toEnvelope(), 'envelopeTypeTx').v1.tx.ext;
+  const classicFee = BigInt(assembledTx.fee) - (ext.type === 'sorobanData' ? ext.sorobanData.resourceFee : 0n);
   const refitted = TransactionBuilder.cloneFrom(assembledTx, {
     fee: (classicFee + newResourceFee).toString(),
     sorobanData: newSorobanData,
@@ -328,6 +360,18 @@ async function runAssertionCeremony(
   challenge: Uint8Array,
   credentialId?: Uint8Array,
 ): Promise<PasskeySignature> {
+  return (await runIdentifiedAssertionCeremony(challenge, credentialId)).signature;
+}
+
+/** {@link runAssertionCeremony}, also returning the id of the credential the
+ *  authenticator used (in a discoverable ceremony, the one the user picked),
+ *  and with `opts.prfSalt` the PRF output the same prompt gave (`null` for
+ *  none). `opts.hints` lets the browser offer a phone over QR first. */
+export async function runIdentifiedAssertionCeremony(
+  challenge: Uint8Array,
+  credentialId?: Uint8Array,
+  opts: { prfSalt?: Uint8Array; hints?: string[] } = {},
+): Promise<{ credentialId: Uint8Array; signature: PasskeySignature; prfOutput: Uint8Array | null }> {
   const challengeBuf = new ArrayBuffer(challenge.byteLength);
   new Uint8Array(challengeBuf).set(challenge);
   let assertion: PublicKeyCredential | null;
@@ -345,7 +389,9 @@ async function runAssertionCeremony(
           : {}),
         userVerification: 'required',
         timeout: 60000,
-      },
+        ...(opts.prfSalt ? { extensions: prfEvalExtension(opts.prfSalt) } : {}),
+        ...(opts.hints ? { hints: opts.hints } : {}),
+      } as PublicKeyCredentialRequestOptions,
     })) as PublicKeyCredential | null;
   } catch (e) {
     if (e instanceof DOMException && e.name === 'NotAllowedError') {
@@ -355,11 +401,15 @@ async function runAssertionCeremony(
   }
   if (!assertion) throw new Error('Passkey signing was cancelled.');
   const response = assertion.response as AuthenticatorAssertionResponse;
-  return parseAssertionResponse({
-    authenticatorData: response.authenticatorData,
-    clientDataJSON: response.clientDataJSON,
-    signature: response.signature,
-  });
+  return {
+    credentialId: new Uint8Array(assertion.rawId),
+    signature: parseAssertionResponse({
+      authenticatorData: response.authenticatorData,
+      clientDataJSON: response.clientDataJSON,
+      signature: response.signature,
+    }),
+    prfOutput: opts.prfSalt ? prfResult(assertion.getClientExtensionResults()).first : null,
+  };
 }
 
 /**
@@ -465,7 +515,7 @@ async function collectMultiPasskeySignatures(args: {
  */
 async function passkeyAssertEnvelope(account: string, challenge32: Uint8Array): Promise<string> {
   const cred = loadCredential(account);
-  if (!cred) throw new Error('No passkey registered for this account.');
+  if (!cred) throw new Error(NO_DEVICE_PASSKEY);
   if (challenge32.byteLength !== 32) throw new Error('challenge must be 32 bytes');
 
   const challengeBuf = new ArrayBuffer(32);
@@ -521,9 +571,17 @@ function base64urlJson(o: unknown): string {
  * base64url-JSON WebAuthn assertion envelope (see `passkeyAssertEnvelope`).
  */
 export async function signMessageRaw(args: { account: string; message: string }): Promise<string> {
+  const refused = proofMessageProblem(args.message);
+  if (refused) throw new Error(refused);
   const digest = deriveMessageChallenge(args.message);
   return passkeyAssertEnvelope(args.account, digest);
 }
+
+/** Why `signAuthEntry` can't sign for a hybrid account. */
+export const HYBRID_AUTH_ENTRY =
+  'This Nido approves with two signatures, its passkey and its post-quantum key, and an ' +
+  "auth-entry signature can only carry the passkey's. Ask the app to send the whole " +
+  'transaction (signTransaction) instead.';
 
 /**
  * Sign a Soroban auth-entry preimage with the primary passkey, after the
@@ -538,12 +596,17 @@ export async function signMessageRaw(args: { account: string; message: string })
 export async function signAuthEntryXdr(args: { account: string; authEntryXdr: string }): Promise<string> {
   const { hash } = await import('@stellar/stellar-sdk');
   const cred = loadCredential(args.account);
-  if (!cred) throw new Error('No passkey registered for this account.');
+  if (!cred) throw new Error(NO_DEVICE_PASSKEY);
   // Resolve the passkey's actual rule (a recovered account's key is not in
   // rule 0) so the digest binds the correct context_rule_ids.
   const resolved = await resolveSignerRule(args.account, cred.publicKey);
   if (!resolved) {
     throw new Error('This passkey is not registered on any authorization rule of the account.');
+  }
+  // The envelope carries the passkey's assertion only; a hybrid rule also
+  // needs the derived ML-DSA key's signature, which it has no place for.
+  if (await mainKeyCosigner(args.account, resolved.signers, cred.publicKey)) {
+    throw new Error(HYBRID_AUTH_ENTRY);
   }
   // The same checks the review ran, enforced here: a Soroban authorization
   // for this network, with a tree a dApp may ask for, expiring soon.

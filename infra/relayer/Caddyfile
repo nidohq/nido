@@ -37,7 +37,7 @@
 		# supply its own Fly-Client-IP it would rotate the header per request and
 		# defeat the bucket -- confirm fly-proxy strips any inbound copy. Even
 		# trusted, per-IP keying is evadable by an attacker with an IPv6 /64
-		# (billions of source addresses), so the GLOBAL FEE_LIMIT (100 XLM/24h) is
+		# (billions of source addresses), so the GLOBAL FEE_LIMIT (1,000 XLM/24h) is
 		# the true drain backstop; this limiter raises the cost of abuse, it is not
 		# a hard per-client fee guarantee.
 		rate_limit {

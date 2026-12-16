@@ -25,7 +25,7 @@ function setupKeypair(secret: Uint8Array): Keypair {
 
 /** The setup public key for `secret`: `get_c_address`'s argument. */
 export function setupPublicKey(secret: Uint8Array): Buffer {
-  return setupKeypair(secret).rawPublicKey();
+  return Buffer.from(setupKeypair(secret).rawPublicKey());
 }
 
 /**
@@ -35,13 +35,15 @@ export function setupPublicKey(secret: Uint8Array): Buffer {
  */
 export function setupBindingDigest(networkPassphrase: string, factory: string, key: Uint8Array): Buffer {
   if (key.length !== 65) throw new Error('A passkey public key is 65 bytes');
-  return hash(
-    Buffer.concat([
-      Buffer.from(BIND_DOMAIN),
-      hash(Buffer.from(networkPassphrase)),
-      StrKey.decodeContract(factory),
-      Buffer.from(key),
-    ]),
+  return Buffer.from(
+    hash(
+      Buffer.concat([
+        Buffer.from(BIND_DOMAIN),
+        hash(Buffer.from(networkPassphrase)),
+        StrKey.decodeContract(factory),
+        Buffer.from(key),
+      ]),
+    ),
   );
 }
 
@@ -53,5 +55,5 @@ export function signSetupBinding(
   factory: string,
   key: Uint8Array,
 ): Buffer {
-  return setupKeypair(secret).sign(setupBindingDigest(networkPassphrase, factory, key));
+  return Buffer.from(setupKeypair(secret).sign(setupBindingDigest(networkPassphrase, factory, key)));
 }

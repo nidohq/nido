@@ -46,7 +46,7 @@ from `git` against the tree.
 | Perch source | The rev of the root `Cargo.toml`'s Perch git dependencies at that commit (`scripts/perch-src.sh --rev`). Every commit-pinned Perch link in Nido's documents names it. | Every Perch git dependency in `Cargo.toml` and every Perch entry in `Cargo.lock` names it, and `scripts/perch-src.sh` checks out exactly it; `scripts/check-perch-drift.sh` fails otherwise. |
 | OZ `stellar-accounts` fork | theahaco/stellar-contracts-OZ at rev `33726766a1fd5e7e3d2977d79f64ee29e1ea3ca9`, the same rev in Nido's and Perch's `Cargo.toml`. | `Cargo.lock` (`source = "git+…?rev=3372676…"`). |
 | `admin-sep` | crates.io `0.27.0`. | `Cargo.lock` checksum `b45f70e98918c7ecfcda164bc45811cfc282be96f38e57e1198f401d9466eb7a`. |
-| Toolchains | `rust-toolchain.toml` at the Nido commit (Nido's wasm and tests); Perch's [`scripts/zk-toolchain.sh`](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/scripts/zk-toolchain.sh) at the Perch commit (`nargo`, `bb`, each download checked against a pinned SHA-256). | Both files at the recorded commits. Pins and known gaps: [SUPPLY_CHAIN.md](./SUPPLY_CHAIN.md). |
+| Toolchains | `rust-toolchain.toml` at the Nido commit (Nido's wasm and tests); Perch's [`scripts/zk-toolchain.sh`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/scripts/zk-toolchain.sh) at the Perch commit (`nargo`, `bb`, each download checked against a pinned SHA-256). | Both files at the recorded commits. Pins and known gaps: [SUPPLY_CHAIN.md](./SUPPLY_CHAIN.md). |
 | npm packages | `package-lock.json` at the Nido commit. The Perch packages the wallet runs are below. | `npm ci` refuses a tarball whose integrity differs. |
 | Audit date | Recorded with the handoff. | |
 
@@ -66,7 +66,7 @@ of that package at the pinned commit (the build the wallet ran when perch-zk
 was an npm workspace). The wallet runs the published perch-js `0.4.0` tarball, built at
 tag `perch-js-v0.4.0`; `packages/perch-js` at the pinned commit declares
 `0.4.0`, and Perch's manifest,
-[`docs/audit-scope.md`](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/docs/audit-scope.md), records that `src/` at that tag equals
+[`docs/audit-scope.md`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/audit-scope.md), records that `src/` at that tag equals
 the pinned source. `packages/perch-interpreter-js` declares `0.1.0`, the
 published version. A single-commit snapshot carries no tags, so the published
 tarballs cannot be diffed against the pinned source by tag within it. This audit reviews the
@@ -83,7 +83,7 @@ this audit.
 
 | Artifact | Record |
 | --- | --- |
-| Perch's testnet stack | Perch's manifest [`deployments/testnet.json`](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/deployments/testnet.json) at the Perch source commit: the build commit (`source.commit`, with `dirty`), the build toolchain (`toolchain`), and every contract's version, `sha256`, and address. |
+| Perch's testnet stack | Perch's manifest [`deployments/testnet.json`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/deployments/testnet.json) at the Perch source commit: the build commit (`source.commit`, with `dirty`), the build toolchain (`toolchain`), and every contract's version, `sha256`, and address. |
 | Nido's testnet factory | [DEPLOYED.md](../DEPLOYED.md#nidos-factory): wasm hash, build commit, toolchain, verifier pin, admin. |
 
 The deployed Perch wasm was built from `source.commit`, which can be an
@@ -113,7 +113,7 @@ ZK verifier delta, the Perch JavaScript source, Perch's artifact selection).
 Perch's two units are a boundary for Perch's audit; a later Perch backend
 still needs its own integration review in Nido. Perch's map of its paths to
 the two units is its audit manifest,
-[`docs/audit-scope.md`](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/docs/audit-scope.md).
+[`docs/audit-scope.md`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/audit-scope.md).
 
 | Item | Path or identity | Stream |
 | --- | --- | --- |
@@ -121,19 +121,19 @@ the two units is its audit manifest,
 | Name registry | `contracts/name-registry/`: name ownership and release | Nido integration |
 | `admin-sep` 0.27.0 | `admin` and `set_admin` for the factory (which overrides `set_admin` to emit `admin_changed`, and does not use `Upgradable`), and `admin`, `set_admin`, and `upgrade` for the name registry and the multisig and spending-limit policies. About 50 lines. `admin()` reads the stored admin with `unwrap_unchecked`, and `set_admin` requires no authorization while no admin is stored; the factory's constructor stores one. | Explicit dependency review: read in full |
 | Passkey SDK | `packages/passkey-sdk/`: `src/perch/` (statement encodings, recovery builders, document helpers, proving), `src/policyDoc/`, WebAuthn parsing, auth-entry signing | Nido integration |
-| Wallet | `packages/frontend/`: recovery pages (`src/lib/recovery/`), onboarding and the setup secret (`src/pages/new-account/`, `src/lib/createNido.ts`), signing flows, the storage bridge, `public/_headers` | Nido integration |
+| Wallet | `packages/frontend/`: recovery pages (`src/lib/recovery/`), onboarding and the setup secret (`src/pages/new-account/`, `src/lib/createNido.ts`), the post-quantum key derived from the passkey and its hybrid setup (`src/lib/pqKey/`, `src/lib/newAccount/hybridSetup.ts`), signing flows, the storage bridge, `public/_headers` | Nido integration |
 | Wallets Kit module | `packages/stellar-wallets-kit-module/`: dApp signing handoff | Nido integration |
 | Infrastructure | `infra/relayer/` (fee sponsorship and submission, the channels plugin, key custody), `infra/nido-resolver/` (name resolution), `frontend/worker-proxy-nido/` (subdomain proxy, security headers) | Nido integration |
 | Integration harness | `crates/integration-tests/`: that it runs under enforcing authorization with real proofs and that its fixtures cannot drift silently (`src/zk.rs`) | Nido integration |
 | `@stellar-registry/perch` (perch-js; npm `0.4.0`, pinned source `0.4.0`, see manifest note) | Statement and document encodings, `applyDocument`, rule selection, signing digests. | Source at the pinned commit: explicit dependency review. The published tarball vs an audited source: post-audit release gate ([DEFERRED.md](./DEFERRED.md#npm-publishing-of-perch-zk-and-the-contract-clients)). The wallet's use of it: Nido integration |
 | `@stellar-registry/perch-interpreter` 0.1.0 | Interpreter install parameters and bindings the SDK uses (`src/policyDoc/params.ts`) | Nido integration; tarball against source: explicit dependency review |
-| `perch-zk` | [`packages/perch-zk`](https://github.com/stellar-registry/perch/tree/2258433aa340428d65676cd269c8e4240674deb1/packages/perch-zk): in-page proving and the circuit artifact it ships | Source: explicit dependency review; the wallet's use of it: Nido integration |
+| `perch-zk` | [`packages/perch-zk`](https://github.com/stellar-registry/perch/tree/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/packages/perch-zk): in-page proving and the circuit artifact it ships | Source: explicit dependency review; the wallet's use of it: Nido integration |
 | Generated Perch clients | `packages/contract-bindings/perch-*`, generated from the deployed wasm (`just bindings-perch`) | Nido integration (provenance) |
-| Artifact selection | `just perch-infra` (runs Perch's [`scripts/fetch-infra-wasm.sh`](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/scripts/fetch-infra-wasm.sh) `--stack`), `scripts/check-perch-drift.sh`, `scripts/deploy-factory.sh`, `packages/passkey-sdk/src/perch/deployment.ts` (`perch.TESTNET`) and its test. Perch's own artifact selection (`fetch-infra-wasm.sh`, `build-stack.sh`, `verify-deployment.sh`) is in Perch's explicit dependency review. | Nido integration |
-| Perch contracts | `perch-account`, `perch-smart-account` (recovery and capability paths), `perch-recovery`, `perch-zk-pool`, `perch-zk-adapter`, `perch-doc-compiler`, `perch-interpreter`, `perch-webauthn-verifier`, in Perch's [`crates/`](https://github.com/stellar-registry/perch/tree/2258433aa340428d65676cd269c8e4240674deb1/crates) | Perch core |
-| Circuit | Perch's [`circuits/`](https://github.com/stellar-registry/perch/tree/2258433aa340428d65676cd269c8e4240674deb1/circuits), specialist review: soundness, domain separation, nullifier binding | Perch core |
-| ZK verifier delta | Perch's `UltraKeccakZKFlavor` delta on NethermindEth's UltraHonk verifier, in Perch's `vendor/ultrahonk-soroban-verifier/`: `src/zk.rs` (new), `src/lib.rs` (+3 lines: the module and its re-exports), and visibility-only changes to `src/transcript.rs`, `src/sumcheck.rs`, `src/utils.rs`, and `src/verifier.rs`, as listed in its [`NOTICE`](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/vendor/ultrahonk-soroban-verifier/NOTICE). Not audited. | Explicit dependency review (cryptographic specialist) |
-| Upstream UltraHonk verifier | The rest of Perch's [`vendor/ultrahonk-soroban-verifier/`](https://github.com/stellar-registry/perch/tree/2258433aa340428d65676cd269c8e4240674deb1/vendor/ultrahonk-soroban-verifier): NethermindEth's verifier at the upstream commit its `NOTICE` names, audited by OpenZeppelin for the non-ZK flavor only. Confirm the vendored bytes are upstream's (`UPSTREAM.sha256`, `CHECKSUMS.sha256`, Perch's `crates/perch-zk-adapter/tests/vendor.rs`). | Explicit dependency review: provenance only |
+| Artifact selection | `just perch-infra` (runs Perch's [`scripts/fetch-infra-wasm.sh`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/scripts/fetch-infra-wasm.sh) `--stack`), `scripts/check-perch-drift.sh`, `scripts/deploy-factory.sh`, `packages/passkey-sdk/src/perch/deployment.ts` (`perch.TESTNET`) and its test. Perch's own artifact selection (`fetch-infra-wasm.sh`, `build-stack.sh`, `verify-deployment.sh`) is in Perch's explicit dependency review. | Nido integration |
+| Perch contracts | `perch-account`, `perch-smart-account` (recovery and capability paths), `perch-recovery`, `perch-zk-pool`, `perch-zk-adapter`, `perch-doc-compiler`, `perch-interpreter`, `perch-webauthn-verifier`, `perch-mldsa-verifier`, in Perch's [`crates/`](https://github.com/stellar-registry/perch/tree/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/crates) | Perch core |
+| Circuit | Perch's [`circuits/`](https://github.com/stellar-registry/perch/tree/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/circuits), specialist review: soundness, domain separation, nullifier binding | Perch core |
+| ZK verifier delta | Perch's `UltraKeccakZKFlavor` delta on NethermindEth's UltraHonk verifier, in Perch's `vendor/ultrahonk-soroban-verifier/`: `src/zk.rs` (new, 1,030 lines: the whole ZK verifier, `UltraHonkZkVerifier`), `src/lib.rs` (+3 lines: the module and its re-exports), visibility-only changes (`fn` → `pub(crate) fn`) to twelve functions in `src/transcript.rs` (8), `src/sumcheck.rs` (2), `src/utils.rs` (1), and `src/verifier.rs` (1), two `Cargo.toml` changes (the `soroban-sdk` pin and the dropped `[dev-dependencies]`), and a "Perch delta" section prepended to `README.md`, as listed in its [`NOTICE`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/vendor/ultrahonk-soroban-verifier/NOTICE). The new verification logic is `src/zk.rs` alone: every step the two flavors share calls the audited functions. Not audited. Why the ZK flavor is needed: THREAT_MODEL 13. | Explicit dependency review (cryptographic specialist) |
+| Upstream UltraHonk verifier | The rest of Perch's [`vendor/ultrahonk-soroban-verifier/`](https://github.com/stellar-registry/perch/tree/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/vendor/ultrahonk-soroban-verifier): NethermindEth's verifier at the upstream commit its `NOTICE` names, audited by OpenZeppelin for the non-ZK flavor only. Confirm the vendored bytes are upstream's. `UPSTREAM.sha256` records upstream's file hashes at that commit, and `CHECKSUMS.sha256` pins every vendored file. Perch's `crates/perch-zk-adapter/tests/vendor.rs` reverses the `src/` and `README.md` edits above and requires each of those files to hash to `UPSTREAM.sha256`, and allows no other new file besides `src/zk.rs`, `Cargo.toml`, `NOTICE`, and the two hash lists. `Cargo.toml` is not in `UPSTREAM.sha256`: it is pinned by `CHECKSUMS.sha256` only, so its two changes need a manual diff against upstream. The test runs in Perch CI's `rust` job (`cargo test --workspace`), not in Nido's CI. Locally, in a Perch checkout, run `cargo test -p perch-zk-adapter --test vendor`. | Explicit dependency review: provenance only |
 | Rule reconciler, install paths, caps, spending limit | `perch-smart-account/src/rules.rs`, the install half of `apply`, the caps in `perch-doc-compiler`, `perch-spending-limit` (all in Perch's `crates/`) | Perch OZ materialization |
 | OZ fork #3: CAP-0071 delegated auth | [theahaco/stellar-contracts-OZ#3](https://github.com/theahaco/stellar-contracts-OZ/pull/3), in the rev above | Explicit dependency review |
 | OZ fork #4: `_no_events` mutations | [theahaco/stellar-contracts-OZ#4](https://github.com/theahaco/stellar-contracts-OZ/pull/4), in the rev above | Explicit dependency review |
@@ -163,7 +163,7 @@ Named exclusions:
    that indexes each threat's STRIDE category, invariants, release gate, and
    status.
 4. Perch's recovery specification,
-   [`docs/recovery/spec.md`](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/docs/recovery/spec.md): the single source of truth for
+   [`docs/recovery/spec.md`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/recovery/spec.md): the single source of truth for
    recovery semantics.
 5. [SECURITY_INVARIANTS.md](./SECURITY_INVARIANTS.md): each property and the
    test that pins it.
@@ -174,7 +174,7 @@ Named exclusions:
 9. [RUNBOOKS.md](./RUNBOOKS.md) and [MAINNET_READINESS.md](./MAINNET_READINESS.md):
    how it is built, deployed, and operated, and what is still open.
 10. Perch's audit manifest,
-    [`docs/audit-scope.md`](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/docs/audit-scope.md), for the Perch streams.
+    [`docs/audit-scope.md`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/audit-scope.md), for the Perch streams.
 
 Not in the reading order, because they are historical records rather than
 descriptions of current behaviour: `docs/APPLICATION.md` (the funding
@@ -212,9 +212,17 @@ specification intends:
    its deployment before activating an account it set up (SECURITY_INVARIANTS
    W11), so it refuses such an account, but accounts other clients create
    through the factory are not covered.
-2. **The ZK verifier delta.** Proofs are zero-knowledge, verified by Perch's
+2. **The ZK verifier delta.** Recovery proofs are public, and the audited
+   verifier implements only the non-ZK flavor, whose proofs are sound but
+   not hiding. Proofs are therefore zero-knowledge, verified by Perch's
    unaudited `UltraKeccakZKFlavor` delta on the audited verifier
-   (THREAT_MODEL 13). Is it sound?
+   (THREAT_MODEL 13). The unit to audit is the delta row above, chiefly
+   `src/zk.rs`, against Barretenberg v0.87.0's ZK verifier; the vendored
+   `README.md` maps each function to its Barretenberg source. The rest of
+   the verifier needs provenance only. Is the delta sound? Does it accept
+   only proofs Barretenberg's ZK verifier accepts, with every ZK-only proof
+   element bound to the transcript? Does the adapter refuse every proof
+   that is not a ZK proof?
 3. **Guardian checks.** Is what the guardian page verifies (W2, W3) enough for
    a guardian who follows its instructions?
 4. **Setup key.** The address derives from a one-time setup key, and the

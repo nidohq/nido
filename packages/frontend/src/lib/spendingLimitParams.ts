@@ -119,13 +119,12 @@ export function spendingLimitParamsScVal(
 ): xdr.ScVal {
   const installParams = spec
     .getFunc("install")
-    .inputs()
-    .find((input) => input.name().toString() === "install_params");
+    .inputs.find((input) => input.name.toString() === "install_params");
   if (!installParams) {
     throw new Error("spending-limit-policy spec has no install(install_params, …) input");
   }
   return spec.nativeToScVal(
     { period_ledgers: periodLedgers, spending_limit: stroops },
-    installParams.type(),
+    installParams.type,
   );
 }

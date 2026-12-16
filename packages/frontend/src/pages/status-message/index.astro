@@ -632,13 +632,14 @@ import Icon from "../../components/Icon.astro";
         // internal simulate. Re-running rpc.assembleTransaction on it
         // hits the cross-bundle `instanceof Transaction` check and
         // throws "expected a 'Transaction', got: [object Object]".
-        const authTxn = tx.built!;
+        const builtTxn = tx.built!;
 
         // Inject the session-passkey signature in OZ v0.7 AuthPayload
         // shape, threading the same contextRuleIds so the chain-side
         // recomputed digest matches our signature.
-        injectPasskeySignature(
-          authTxn,
+        // stellar-sdk 17 transactions are immutable: keep the signed copy.
+        const authTxn = injectPasskeySignature(
+          builtTxn,
           parsed,
           verifierAddress,
           sessionPubkey,
@@ -666,7 +667,7 @@ import Icon from "../../components/Icon.astro";
         }
         const successSim2 = sim2 as rpc.Api.SimulateTransactionSuccessResponse;
         const newSorobanData = successSim2.transactionData.build();
-        const newResourceFee = BigInt(newSorobanData.resourceFee().toString());
+        const newResourceFee = newSorobanData.resourceFee;
 
         // Round-trip authTxn through XDR to materialize a Transaction in
         // the PAGE's @stellar/stellar-sdk module instance — otherwise
@@ -677,13 +678,11 @@ import Icon from "../../components/Icon.astro";
         // The signed auth entries are part of the XDR so they survive
         // the round-trip intact.
         const reparsedAuthTxn = TransactionBuilder.fromXDR(
-          authTxn.toEnvelope().toXDR('base64'),
+          authTxn.toEnvelope().toXdr('base64'),
           NETWORK_PASSPHRASE,
         ) as Transaction;
-        const oldResourceFee = BigInt(
-          (reparsedAuthTxn.toEnvelope().v1().tx().ext().value() as xdr.SorobanTransactionData | undefined)
-            ?.resourceFee().toString() ?? '0'
-        );
+        const ext = xdr.expectUnionVariant(reparsedAuthTxn.toEnvelope(), 'envelopeTypeTx').v1.tx.ext;
+        const oldResourceFee = ext.type === 'sorobanData' ? ext.sorobanData.resourceFee : 0n;
         const classicFee = BigInt(reparsedAuthTxn.fee) - oldResourceFee;
         const finalTx = TransactionBuilder.cloneFrom(reparsedAuthTxn, {
           fee: (classicFee + newResourceFee).toString(),
@@ -697,7 +696,7 @@ import Icon from "../../components/Icon.astro";
 
         const sendResult = await server.sendTransaction(finalTx);
         if (sendResult.status === "ERROR") {
-          throw new Error(`Transaction rejected: ${sendResult.errorResult?.toXDR("base64") ?? "unknown"}`);
+          throw new Error(`Transaction rejected: ${sendResult.errorResult?.toXdr("base64") ?? "unknown"}`);
         }
 
         $statusValue.textContent = "Waiting for confirmation...";
@@ -915,7 +914,7 @@ import Icon from "../../components/Icon.astro";
 
         const sendResult = await server.sendTransaction(signedTx);
         if (sendResult.status === "ERROR") {
-          throw new Error(`Rejected: ${sendResult.errorResult?.toXDR("base64") ?? "unknown"}`);
+          throw new Error(`Rejected: ${sendResult.errorResult?.toXdr("base64") ?? "unknown"}`);
         }
 
         kitSetStatus("Waiting for confirmation…");

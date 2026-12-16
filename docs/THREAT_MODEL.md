@@ -11,7 +11,7 @@ by STRIDE category with its release gate and status; this file holds the
 analysis.
 
 Recovery's own threat model, by profile, is Perch's:
-[Perch recovery spec §2](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/docs/recovery/spec.md#2-roles-and-trust). "§" and "D" numbers below are that
+[Perch recovery spec §2](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/recovery/spec.md#2-roles-and-trust). "§" and "D" numbers below are that
 spec's sections and decisions. This file adds what Nido's contracts, wallet,
 and infrastructure bring.
 
@@ -21,6 +21,7 @@ and infrastructure bring.
 | --- | --- | --- |
 | Funds | The user's `perch-account` | Theft. |
 | Passkey private key | The user's authenticator; never leaves it | Full control under `Loss`; ordinary activity under `Protected`. |
+| ML-DSA key of a hybrid account (nidohq/nido#409) | Derived in the page from the passkey's PRF output during each signing ceremony; never stored | Nothing alone: every rule of a hybrid account also needs the passkey's signature. Whoever can run the passkey with user verification can derive it, so holding the passkey is still full control, and a copy made then outlives the access. |
 | Recovery kit (ZK secret) | A JSON file the user downloads | The ZK factor: alone under `ZkOnly`, half of `Combined`. |
 | Guardian accounts | Each guardian's own Nido or G wallet | One guardian's share of the quorum. |
 | Setup secret (the setup key's seed, carried as `salt`) | URL fragment, a `nido_setup_<account>` cookie on the parent domain (30 minutes), and the browser's `nido:<network>:pending` storage until the account exists. The relayer sees only the setup PUBLIC key and the setup key's signature over the user's passkey | Whoever holds it can bind its own passkey to the address first (F6 stops everyone else). The wallet then refuses that address rather than activate or fund it (W11), so the owner loses the address, not funds. |
@@ -175,14 +176,63 @@ and infrastructure bring.
     succeed (L6, D1).
 12. **Supply-chain attacker.** Swaps a dependency, the Perch pin, or the
     proving toolchain. See [SUPPLY_CHAIN.md](./SUPPLY_CHAIN.md).
-13. **The ZK verifier.** Proofs are Barretenberg's zero-knowledge flavor
-    (`UltraKeccakZKFlavor`), so a published proof hides the secret, and the
-    adapter refuses any other flavor. The verifier is NethermindEth's audited
-    UltraHonk verifier plus Perch's delta for that flavor (one new file and
-    visibility-only changes). **The delta is not audited**; Perch lists its
-    audit as a release criterion
-    ([Perch ZK README](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/docs/zk/README.md); MAINNET_READINESS D5). Until then,
-    recovery's ZK factor rests on that unaudited code.
+13. **The ZK verifier.** A ZK recovery proof travels in the arguments of a
+    public transaction, so anyone can read it. It proves knowledge of the
+    recovery secret. The circuit's private inputs are the secret, the
+    account, the enrollment id, the statement digest, and the Merkle path
+    ([Perch circuit](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/zk/circuit.md#relation)). Every one of them except the
+    secret is public or readable from the chain. The secret is 253 uniformly
+    random bits: the wallet draws it with `newZkCredential`
+    (`packages/passkey-sdk/src/perch/zk.ts`), which calls `randomSecret` in Perch's
+    [`packages/perch-zk/src/field.ts`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/packages/perch-zk/src/field.ts).
+    Perch's spec §3.1 requires at least 128 bits, because its commitment is
+    public and a guessable secret can be found offline.
+
+    **Why the zero-knowledge flavor.** Proofs are Barretenberg's
+    zero-knowledge flavor, `UltraKeccakZKFlavor`. Before committing to each
+    witness polynomial, it adds random values to the polynomial, which
+    Barretenberg does for "ensuring the commitment and evaluation of a
+    polynomial don't leak information about the coefficients"
+    ([`Polynomial::mask`](https://github.com/AztecProtocol/aztec-packages/blob/v0.87.0/barretenberg/cpp/src/barretenberg/polynomials/polynomial.hpp#L267-L281),
+    called only when `Flavor::HasZK` in
+    [`OinkProver`](https://github.com/AztecProtocol/aztec-packages/blob/v0.87.0/barretenberg/cpp/src/barretenberg/ultra_honk/oink_prover.cpp#L259-L262)).
+    It also masks the sumcheck round univariates with random Libra
+    polynomials
+    ([`sumcheck.hpp`](https://github.com/AztecProtocol/aztec-packages/blob/v0.87.0/barretenberg/cpp/src/barretenberg/sumcheck/sumcheck.hpp#L259-L260);
+    [Libra, ePrint 2019/317](https://eprint.iacr.org/2019/317)). The
+    audited verifier implements only the non-ZK `UltraKeccakFlavor`, which
+    applies no masking. Its proof carries commitments to the witness
+    polynomials and their evaluations as computed, and those polynomials hold
+    the secret and every hash state computed from it. A non-ZK proof is sound
+    but not hiding. It is a deterministic function of the witness (Perch's
+    `lost_key` non-ZK fixture reproduces byte for byte), and nothing bounds
+    what it reveals about the secret. No specific attack that recovers the
+    secret from one is claimed here. The same secret backs cancellation,
+    reconfiguration, and upgrade proofs until a completion spends its
+    nullifier, so one credential can publish several proofs.
+
+    **What is checked.** The adapter accepts only ZK proofs. It rejects any
+    proof that is not 16,224 bytes long and verifies with
+    `UltraHonkZkVerifier` alone (Perch's
+    [`crates/perch-zk-adapter/src/contract.rs`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/crates/perch-zk-adapter/src/contract.rs#L22-L24),
+    `verify` and `verify_proof`). A valid non-ZK proof of the same statement
+    is refused, as is one re-encoded in the ZK layout without masking
+    (`non_zk_proofs_are_refused` in `crates/perch-zk-adapter/tests/zk_verifier.rs`).
+    The verifier is NethermindEth's UltraHonk verifier, audited by
+    OpenZeppelin for the non-ZK flavor only, plus Perch's delta for the ZK
+    flavor: one new file and visibility-only changes, itemized in
+    AUDIT_SCOPE.md. A test checks that every other byte of the upstream
+    files is upstream's; `Cargo.toml` is pinned by hash but not compared
+    with upstream.
+
+    **The trade-off.** **The delta is not audited**, and recovery's ZK factor
+    rests on it: a bug in it could let a forged proof pass as the recovery
+    factor. The audited non-ZK verifier is not a drop-in alternative. It
+    would remove the unaudited code but publish proofs that do not hide the
+    secret. The choice is between an unaudited verifier delta and proofs that
+    are not hiding. Nido keeps the ZK flavor and puts the delta in audit scope
+    (AUDIT_SCOPE question 2). Perch lists its audit as a release criterion
+    ([Perch ZK README](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/zk/README.md#open-release-criteria); MAINNET_READINESS D5).
 14. **Malicious dApp or link.** Anyone can send the user a link into their
     own account's wallet pages, or open `/sign/` from a dApp, with whatever
     parameters they like. The requesting dApp's origin is itself only a URL
@@ -231,16 +281,51 @@ and infrastructure bring.
     them over plain http — must not read those keys or plant entries. Every
     response carries `Strict-Transport-Security` with `includeSubDomains`.
     The bridge page alone may be framed, under an enforced
-    `frame-ancestors https://*.nido.fyi`, and its handler answers only a
-    message from the window embedding it, from an https origin one label
-    below the apex whose label is a valid contract address or name-shaped
-    (the built-in dApps and `relay` excluded). It returns the account list,
-    cached names, and at most one setup key, the requester's own; it accepts
-    only the requester's own entries; ids are checked as contract StrKeys and
-    escaped where rendered (`packages/frontend/src/lib/nidoSharedStorage.ts`,
+    `frame-ancestors https://*.nido.fyi https://nido.fyi`, and its handler
+    answers only a message from the window embedding it. On the apex, that is
+    an https origin one label below the apex whose label is a valid contract
+    address or name-shaped (the built-in dApps and `relay` excluded). It
+    returns the account list, cached names, and at most one setup key, the
+    requester's own; it accepts only the requester's own entries; ids are
+    checked as contract StrKeys and escaped where rendered. An accepted
+    account entry is only a report: the apex lists it, and offers it to a
+    dApp, only if it finishes a setup the apex's account registry reserved
+    and the chain shows an account there
+    (`packages/frontend/src/lib/registry/apexList.ts`), or if this
+    browser's passkey proves ownership. A proof is the account's passkey
+    signing, on the account's own `/sign/prove/` page, a challenge the apex
+    issued and keeps in this browser (single-use, about five minutes),
+    under a domain prefix no other signing path uses; every dApp path on
+    `/sign/` refuses a message with that prefix and an authorization of
+    that shape. The apex checks the assertion's challenge, origin, rpId and
+    flags and its P-256 signature against a signer of a self-admin rule
+    (scoped to the account, any function, no conditions or cap, not
+    expired) chosen from the account's stored rule set, never by a fixed id,
+    as `getLedgerEntries` reads it
+    (`packages/frontend/src/lib/registry/proofVerifier.ts`). It does not run
+    the account's `__check_auth`: policies, thresholds and other rules are
+    not consulted, so a proof shows this browser holds an admin passkey,
+    not that the account would authorize anything. Nothing is submitted,
+    and every transaction is still checked on chain. On an account
+    origin, the same page answers only its own apex, and only whether that
+    origin holds the account's passkey record (the sign-in list's migration
+    asks) (`packages/frontend/src/lib/nidoSharedStorage.ts`,
     `public/_headers`, `frontend/worker-proxy-nido/index.js`;
     `tests/e2e/ui/storage-bridge.spec.ts` runs it under the production
-    headers). A name-shaped label is indistinguishable from a registered
+    headers). A framed bridge or probe that can't see its origin's
+    first-party mark, set only by that origin's top-level pages, is looking
+    at storage the browser keeps apart for frames (WebKit): it stores nothing
+    and answers that it is separated, or that it can't tell. There, a new
+    account reaches the apex's list through the apex's top-level hand-off
+    page (`/new-account/finish/`, `packages/frontend/src/lib/signInListHandoff.ts`),
+    which any link can open: it lists only an address the apex's
+    registry holds as a setup this browser reserved there, once the chain shows the
+    account `create_account` makes for the passkey key in the link, and it
+    returns only to that account's own pages or a validated name's page.
+    The outcome comes back in the return link, which any link can also
+    imitate: the account's page acts on it only with the single-use nonce it
+    stored when it started the hand-off, and only a listed outcome is stored.
+    A name-shaped label is indistinguishable from a registered
     name's wallet origin and the registry reserves no labels, so a service
     on one can read the account list and names, though no setup key. HSTS
     protects only after a first https visit; the domain is not preloaded.
@@ -365,7 +450,7 @@ post-audit work, its entry in [DEFERRED.md](./DEFERRED.md).
   BN254, and Poseidon2 functions.
 - The host's CAP-0071 delegated-auth and invoker-auth behaviour, as pinned by
   Perch's tests
-  ([Perch CAP-0071 notes](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/docs/recovery/cap-0071.md)).
+  ([Perch CAP-0071 notes](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/recovery/cap-0071.md)).
 - The OZ `stellar-accounts` fork at the pinned revision: `do_check_auth`,
   context rules, nonces.
 - Perch's WebAuthn verifier, controller, pool, adapter, compiler, and

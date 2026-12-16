@@ -37,11 +37,10 @@ The perch PolicyDoc is nido's policy source of truth at the doc layer:
 `packages/passkey-sdk/src/policyDoc/` builds docs, lowers them onto OZ context
 rules (stock policies where the shape fits, the perch interpreter otherwise),
 and decompiles chain rules back to a doc view — its module docs are the
-authoritative reference. `@stellar-registry/perch` and
-`@stellar-registry/perch-interpreter` come from npm (a root `overrides` entry
-keeps the interpreter's and perch-zk's bindings on the workspace's single
-`@stellar/stellar-sdk` copy — the #72 dual-SDK hazard); `@stellar-registry/perch-zk`
-comes from npm at the version the pin carries. Perch contract addresses are derived, not deployed
+authoritative reference. `@stellar-registry/perch`,
+`@stellar-registry/perch-interpreter` and `@stellar-registry/perch-zk` (at the
+version the pin carries) come from npm, all on the workspace's single
+`@stellar/stellar-sdk` copy — the #72 dual-SDK hazard. Perch contract addresses are derived, not deployed
 by nido — see DEPLOYED.md "Perch policy layer (0.2.1 era)" and
 `src/policyDoc/deployment.ts`; frozen golden vectors live in
 `src/policyDoc/testdata/`. The frontend's doc surface lives under
@@ -59,7 +58,7 @@ a Claude.ai artifact) or browse the whole site's styling offline via
 `design-export/_index.html`.
 
 ```bash
-cd packages/frontend && npm run build && node scripts/export-design.mjs
+cd packages/frontend && PUBLIC_STELLAR_NETWORK=testnet npm run build && node scripts/export-design.mjs
 ```
 
 It's a static snapshot of *design*, not a running app: the landing page

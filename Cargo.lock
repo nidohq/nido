@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "admin-sep"
-version = "0.27.0"
+version = "0.28.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b45f70e98918c7ecfcda164bc45811cfc282be96f38e57e1198f401d9466eb7a"
+checksum = "36b88b36fa938775bc6397d989d7c0fc8ffa0502734ea0d28e45cae0050c750f"
 dependencies = [
  "soroban-sdk",
 ]
@@ -37,6 +37,12 @@ checksum = "819e7219dbd41043ac279b19830f2efc897156490d7fd6ea916720117ee66311"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "anyhow"
+version = "1.0.105"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "arbitrary"
@@ -180,7 +186,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "246a225cc6131e9ee4f24619af0f19d67761fff15d7ccc22e42b80846e69449a"
 dependencies = [
  "num-traits",
- "rand",
+ "rand 0.8.7",
 ]
 
 [[package]]
@@ -214,6 +220,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "bit-set"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c"
+dependencies = [
+ "bit-vec",
+]
+
+[[package]]
+name = "bit-vec"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72503af1e72be411d74ca45cd6b309878fcb35354e252fc2a3a8bda3a97082a0"
+dependencies = [
+ "borsh",
+ "serde",
+]
+
+[[package]]
+name = "bitflags"
+version = "2.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -229,6 +260,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "borsh"
+version = "1.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "553c5d846a6ba5150c65e3b1b8ec073bcf1abc20f9b7220de384a4443ea4e20a"
+dependencies = [
+ "borsh-derive",
+ "bytes",
+ "cfg_aliases",
+]
+
+[[package]]
+name = "borsh-derive"
+version = "1.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12cdfe656708a01f89b451a7d36466e6fe6c414de0aa18fc54f864f6f9ca9f56"
+dependencies = [
+ "once_cell",
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.3",
 ]
 
 [[package]]
@@ -251,6 +306,12 @@ name = "byteorder"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
+
+[[package]]
+name = "bytes"
+version = "1.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "bytes-lit"
@@ -281,6 +342,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
 
 [[package]]
+name = "cfg_aliases"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
+
+[[package]]
 name = "cfg_eval"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -289,6 +356,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "chacha20"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.0",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -314,6 +392,12 @@ name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+
+[[package]]
+name = "core_detect"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "cpufeatures"
@@ -362,7 +446,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0dc92fb57ca44df6db8059111ab3af99a63d5d0f8375d9972e319a379c6bab76"
 dependencies = [
  "generic-array",
- "rand_core",
+ "rand_core 0.6.4",
  "subtle",
  "zeroize",
 ]
@@ -631,7 +715,7 @@ checksum = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
 dependencies = [
  "curve25519-dalek 4.1.3",
  "ed25519",
- "rand_core",
+ "rand_core 0.6.4",
  "serde",
  "sha2",
  "subtle",
@@ -670,7 +754,7 @@ dependencies = [
  "group",
  "pem-rfc7468",
  "pkcs8",
- "rand_core",
+ "rand_core 0.6.4",
  "sec1",
  "subtle",
  "zeroize",
@@ -703,6 +787,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
 
 [[package]]
+name = "errno"
+version = "0.3.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
+dependencies = [
+ "libc",
+ "windows-sys",
+]
+
+[[package]]
 name = "escape-bytes"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -715,12 +809,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40404c3f5f511ec4da6fe866ddf6a717c309fdbb69fbbad7b0f3edab8f2e835f"
 
 [[package]]
+name = "fastrand"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
 name = "ff"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c0b50bfb653653f9ca9095b427bed08ab8d75a137839d9ad64eb11810d5b6393"
 dependencies = [
- "rand_core",
+ "rand_core 0.6.4",
  "subtle",
 ]
 
@@ -747,6 +847,12 @@ name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
+
+[[package]]
+name = "foldhash"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "futures-core"
@@ -797,13 +903,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "getrandom"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "r-efi",
+ "rand_core 0.10.1",
+]
+
+[[package]]
 name = "group"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0f9ef7462f7c099f518d754361858f86d8a07af53ba9af0fe635bbccb151a63"
 dependencies = [
  "ff",
- "rand_core",
+ "rand_core 0.6.4",
  "subtle",
 ]
 
@@ -836,6 +954,9 @@ name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+dependencies = [
+ "foldhash",
+]
 
 [[package]]
 name = "heapless"
@@ -915,6 +1036,12 @@ checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
 dependencies = [
  "cc",
 ]
+
+[[package]]
+name = "id-arena"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d3067d79b975e8844ca9eb072e16b31c3c1c36928edf9c6789548c524d0d954"
 
 [[package]]
 name = "ident_case"
@@ -999,6 +1126,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "leb128fmt"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
+
+[[package]]
 name = "libc"
 version = "0.2.189"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1009,6 +1142,12 @@ name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
+name = "linux-raw-sys"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "log"
@@ -1040,6 +1179,7 @@ dependencies = [
  "admin-sep",
  "ed25519-dalek",
  "perch-registry-resolve",
+ "perch-testkit",
  "serde_json",
  "soroban-sdk",
  "soroban-sdk-tools",
@@ -1062,6 +1202,7 @@ dependencies = [
  "perch-recovery",
  "perch-recovery-interface",
  "perch-smart-account",
+ "perch-testkit",
  "perch-zk-pool",
  "perch-zk-primitives",
  "perch-zk-prover",
@@ -1097,6 +1238,26 @@ version = "0.1.0"
 dependencies = [
  "soroban-sdk",
  "stellar-accounts",
+]
+
+[[package]]
+name = "nido-registry"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "stellar-strkey 0.0.16",
+ "stellar-xdr",
+]
+
+[[package]]
+name = "nido-registry-component"
+version = "0.1.0"
+dependencies = [
+ "nido-registry",
+ "wit-bindgen",
 ]
 
 [[package]]
@@ -1197,18 +1358,25 @@ dependencies = [
 
 [[package]]
 name = "perch-account"
-version = "0.5.1"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+version = "0.6.0"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
  "perch-smart-account",
  "soroban-sdk",
- "stellar-accounts",
+]
+
+[[package]]
+name = "perch-account-types"
+version = "0.1.0"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
+dependencies = [
+ "soroban-sdk",
 ]
 
 [[package]]
 name = "perch-compile"
 version = "0.1.1"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
  "perch-ir",
  "perch-program",
@@ -1217,23 +1385,32 @@ dependencies = [
 
 [[package]]
 name = "perch-doc-compiler"
-version = "0.3.5"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+version = "0.4.0"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
  "hex",
- "perch-compile",
+ "perch-account-types",
  "perch-ir",
- "perch-program",
  "perch-recovery-interface",
+ "perch-registry-resolve",
+ "perch-rule-eval",
  "soroban-sdk",
  "soroban-sdk-tools",
+]
+
+[[package]]
+name = "perch-ed25519-verifier"
+version = "10.0.3"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
+dependencies = [
+ "soroban-sdk",
  "stellar-accounts",
 ]
 
 [[package]]
 name = "perch-interpreter"
-version = "0.1.6"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+version = "0.2.0"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
  "perch-program",
  "soroban-sdk",
@@ -1243,7 +1420,7 @@ dependencies = [
 [[package]]
 name = "perch-ir"
 version = "0.1.1"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
  "hex",
  "hifijson",
@@ -1253,7 +1430,7 @@ dependencies = [
 [[package]]
 name = "perch-program"
 version = "0.1.1"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
  "soroban-flux",
  "soroban-sdk",
@@ -1261,20 +1438,19 @@ dependencies = [
 
 [[package]]
 name = "perch-recovery"
-version = "0.1.5"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+version = "0.2.0"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
  "perch-doc-compiler",
  "perch-recovery-interface",
  "soroban-sdk",
  "soroban-sdk-tools",
- "stellar-accounts",
 ]
 
 [[package]]
 name = "perch-recovery-interface"
 version = "0.1.0"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
  "soroban-sdk",
  "soroban-sdk-tools",
@@ -1283,7 +1459,7 @@ dependencies = [
 [[package]]
 name = "perch-registry-resolve"
 version = "0.1.1"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
  "perch-registry-resolve-macro",
  "soroban-sdk",
@@ -1292,7 +1468,7 @@ dependencies = [
 [[package]]
 name = "perch-registry-resolve-macro"
 version = "0.1.1"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1302,22 +1478,73 @@ dependencies = [
 ]
 
 [[package]]
+name = "perch-rule-eval"
+version = "0.1.0"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
+dependencies = [
+ "hex",
+ "perch-account-types",
+ "perch-ir",
+ "rule-eval",
+ "soroban-facade",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "perch-smart-account"
 version = "0.1.1"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
+ "perch-account-types",
  "perch-doc-compiler",
  "perch-recovery-interface",
  "perch-registry-resolve",
+ "perch-rule-eval",
+ "rule-eval",
  "soroban-sdk",
  "soroban-sdk-tools",
+]
+
+[[package]]
+name = "perch-spending-limit"
+version = "0.1.5"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
+dependencies = [
+ "soroban-sdk",
+ "stellar-accounts",
+]
+
+[[package]]
+name = "perch-testkit"
+version = "0.1.1"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
+dependencies = [
+ "arbitrary",
+ "base64",
+ "hex",
+ "p256",
+ "perch-account",
+ "perch-account-types",
+ "perch-compile",
+ "perch-doc-compiler",
+ "perch-ed25519-verifier",
+ "perch-interpreter",
+ "perch-ir",
+ "perch-program",
+ "perch-recovery",
+ "perch-rule-eval",
+ "perch-smart-account",
+ "perch-spending-limit",
+ "rule-eval",
+ "sha2",
+ "soroban-sdk",
  "stellar-accounts",
 ]
 
 [[package]]
 name = "perch-zk-pool"
-version = "0.1.4"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+version = "0.2.0"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
  "perch-zk-primitives",
  "soroban-sdk",
@@ -1327,7 +1554,7 @@ dependencies = [
 [[package]]
 name = "perch-zk-primitives"
 version = "0.1.0"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
  "perch-recovery-interface",
  "soroban-poseidon",
@@ -1337,7 +1564,7 @@ dependencies = [
 [[package]]
 name = "perch-zk-prover"
 version = "0.1.0"
-source = "git+https://github.com/stellar-registry/perch?rev=2258433aa340428d65676cd269c8e4240674deb1#2258433aa340428d65676cd269c8e4240674deb1"
+source = "git+https://github.com/stellar-registry/perch?rev=aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c#aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
 dependencies = [
  "perch-recovery-interface",
  "perch-zk-primitives",
@@ -1398,6 +1625,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "proc-macro-crate"
+version = "3.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f"
+dependencies = [
+ "toml_edit",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1405,6 +1641,32 @@ checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "proptest"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8530004ccb15eae51c7e40009fbe317f341f804db54dc033eec1c50be28cfa0"
+dependencies = [
+ "bit-set",
+ "bit-vec",
+ "bitflags",
+ "chacha20",
+ "core_detect",
+ "num-traits",
+ "rand 0.10.4",
+ "rand_xorshift",
+ "regex-syntax",
+ "rusty-fork",
+ "tempfile",
+ "unarray",
+]
+
+[[package]]
+name = "quick-error"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1d01941d82fa2ab50be1e79e6714289dd7cde78eba4c074bc5a4374f650dfe0"
 
 [[package]]
 name = "quote"
@@ -1416,6 +1678,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "r-efi"
+version = "6.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
 name = "rand"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1423,7 +1691,17 @@ checksum = "22f6172bdec972074665ed81ed53b71da00bfc44b65a753cfde883ec4c702a1a"
 dependencies = [
  "libc",
  "rand_chacha",
- "rand_core",
+ "rand_core 0.6.4",
+]
+
+[[package]]
+name = "rand"
+version = "0.10.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+dependencies = [
+ "getrandom 0.4.3",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -1433,7 +1711,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88"
 dependencies = [
  "ppv-lite86",
- "rand_core",
+ "rand_core 0.6.4",
 ]
 
 [[package]]
@@ -1442,7 +1720,22 @@ version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
 dependencies = [
- "getrandom",
+ "getrandom 0.2.17",
+]
+
+[[package]]
+name = "rand_core"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "rand_xorshift"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
+dependencies = [
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -1466,6 +1759,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex-syntax"
+version = "0.8.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
 name = "rfc6979"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1474,6 +1773,11 @@ dependencies = [
  "hmac",
  "subtle",
 ]
+
+[[package]]
+name = "rule-eval"
+version = "0.1.0"
+source = "git+https://github.com/stellar-registry/soroban-rule-core?rev=a3c92ba074dcac4052727b7599e5fd8674af6c0a#a3c92ba074dcac4052727b7599e5fd8674af6c0a"
 
 [[package]]
 name = "rustc_version"
@@ -1485,10 +1789,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustix"
+version = "1.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+dependencies = [
+ "bitflags",
+ "errno",
+ "libc",
+ "linux-raw-sys",
+ "windows-sys",
+]
+
+[[package]]
 name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "rusty-fork"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc6bf79ff24e648f6da1f8d1f011e9cac26491b619e6b9280f2b47f1774e6ee2"
+dependencies = [
+ "fnv",
+ "quick-error",
+ "tempfile",
+ "wait-timeout",
+]
 
 [[package]]
 name = "ryu"
@@ -1671,7 +2000,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77549399552de45a898a580c1b41d445bf730df867cc44e6c0233bbc4b8329de"
 dependencies = [
  "digest 0.10.7",
- "rand_core",
+ "rand_core 0.6.4",
 ]
 
 [[package]]
@@ -1688,9 +2017,9 @@ checksum = "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90"
 
 [[package]]
 name = "soroban-builtin-sdk-macros"
-version = "27.0.1"
+version = "29.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b77bc93d930032c487cb1506b6ed166b2af49db76d52678ec4887ac621ecce01"
+checksum = "d5696749a648fe7f29c5c1a1583d6d395ffbe69f9b9b9a4609801877a1c7d6df"
 dependencies = [
  "itertools",
  "proc-macro2",
@@ -1700,12 +2029,12 @@ dependencies = [
 
 [[package]]
 name = "soroban-env-common"
-version = "27.0.1"
+version = "29.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b22e9981cdd444f3aa6734bc58d76195bf7eca3ccf1dd432b875af5d02da068"
+checksum = "bea9253502d02a9068a3d187c003116c97a1e9de6117e76b7382258dada0c4c8"
 dependencies = [
  "arbitrary",
- "crate-git-revision 0.0.6",
+ "crate-git-revision 0.0.9",
  "ethnum",
  "num-derive",
  "num-traits",
@@ -1714,14 +2043,14 @@ dependencies = [
  "soroban-wasmi",
  "static_assertions",
  "stellar-xdr",
- "wasmparser",
+ "wasmparser 0.116.1",
 ]
 
 [[package]]
 name = "soroban-env-guest"
-version = "27.0.1"
+version = "29.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b6072f99ca6bf8e8d5b04e05d083dac785e5357d9c0f36a6658f819c2fd7d67"
+checksum = "084dc57a7eb025c86061afe6d81cbe6435bc09a51c7bc6cde65b2f56d540af2e"
 dependencies = [
  "soroban-env-common",
  "static_assertions",
@@ -1729,9 +2058,9 @@ dependencies = [
 
 [[package]]
 name = "soroban-env-host"
-version = "27.0.1"
+version = "29.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c06afd7c75ce150ce53e4d77a77645b18e3fb61856a0ddc42bfcecdc39fa3b9"
+checksum = "e545c3ba835e63894f23dae1e5f1e0221b0b15ae2f119ddeb88c5eb2b4ae9751"
 dependencies = [
  "ark-bls12-381",
  "ark-bn254",
@@ -1743,7 +2072,7 @@ dependencies = [
  "ed25519-dalek",
  "elliptic-curve",
  "generic-array",
- "getrandom",
+ "getrandom 0.2.17",
  "hex-literal",
  "hmac",
  "k256",
@@ -1751,7 +2080,7 @@ dependencies = [
  "num-integer",
  "num-traits",
  "p256",
- "rand",
+ "rand 0.8.7",
  "rand_chacha",
  "sec1",
  "sha2",
@@ -1761,14 +2090,14 @@ dependencies = [
  "soroban-wasmi",
  "static_assertions",
  "stellar-strkey 0.0.13",
- "wasmparser",
+ "wasmparser 0.116.1",
 ]
 
 [[package]]
 name = "soroban-env-macros"
-version = "27.0.1"
+version = "29.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "647811bdd28a3ec40296987f6635781e5e1141c8f5affbbd53ba12b6295b7bb6"
+checksum = "622821b8a1913f85fe66bbfbf0a0a3b3b4d1c71b5bd3e98afbed73ef7563f1ca"
 dependencies = [
  "itertools",
  "proc-macro2",
@@ -1780,10 +2109,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "soroban-facade"
+version = "0.1.0"
+source = "git+https://github.com/stellar-registry/soroban-rule-core?rev=a3c92ba074dcac4052727b7599e5fd8674af6c0a#a3c92ba074dcac4052727b7599e5fd8674af6c0a"
+dependencies = [
+ "rule-eval",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "soroban-flux"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9273167cce4d4005c4eca46c3bb271ba4e681867b180bdc3f403ceb90170a731"
+source = "git+https://github.com/nidohq/soroban-flux?rev=c486b6c1a3dc66e07d08be1a71e30ec002cb04ba#c486b6c1a3dc66e07d08be1a71e30ec002cb04ba"
 dependencies = [
  "soroban-flux-rs",
  "soroban-sdk",
@@ -1792,8 +2129,7 @@ dependencies = [
 [[package]]
 name = "soroban-flux-attrs"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4df45e0f79a81e49575d06735b62cad640416707a861857c37f3296525f8b8f"
+source = "git+https://github.com/nidohq/soroban-flux?rev=c486b6c1a3dc66e07d08be1a71e30ec002cb04ba#c486b6c1a3dc66e07d08be1a71e30ec002cb04ba"
 dependencies = [
  "soroban-flux-attrs-impl",
 ]
@@ -1801,8 +2137,7 @@ dependencies = [
 [[package]]
 name = "soroban-flux-attrs-impl"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d97635fd8b4f88b15f93402c2b329d02997fe905a7c186d4e4f0d4bc9ccdef16"
+source = "git+https://github.com/nidohq/soroban-flux?rev=c486b6c1a3dc66e07d08be1a71e30ec002cb04ba#c486b6c1a3dc66e07d08be1a71e30ec002cb04ba"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1812,17 +2147,16 @@ dependencies = [
 [[package]]
 name = "soroban-flux-rs"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0aa1ac5938cc3889555907b666e70e612ce32c65744ef6dbea8121b54458ce00"
+source = "git+https://github.com/nidohq/soroban-flux?rev=c486b6c1a3dc66e07d08be1a71e30ec002cb04ba#c486b6c1a3dc66e07d08be1a71e30ec002cb04ba"
 dependencies = [
  "soroban-flux-attrs",
 ]
 
 [[package]]
 name = "soroban-ledger-snapshot"
-version = "27.0.5"
+version = "29.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b071cbdc453b3fc425bcb7666a4c88f4fc3d09b4abdb1a2b9abb6d017d3ee06a"
+checksum = "76086b30da4ad888d991f40ca28215cff394132aeaacecfa42e88d4e2cbcfd2b"
 dependencies = [
  "serde",
  "serde_json",
@@ -1834,18 +2168,17 @@ dependencies = [
 
 [[package]]
 name = "soroban-poseidon"
-version = "27.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b241822373adc51c23d5412e412b3b91b0d6b6bba146584946391aa32667820d"
+version = "28.0.0"
+source = "git+https://github.com/bitswell-hq/stellar__rs-soroban-poseidon?rev=f2226191bf442dafa9972ca37db8975013d965a2#f2226191bf442dafa9972ca37db8975013d965a2"
 dependencies = [
  "soroban-sdk",
 ]
 
 [[package]]
 name = "soroban-sdk"
-version = "27.0.5"
+version = "29.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a8575f7d2b50faa0dfdf60bb488496cb3ddb75d71467b385ce9cf1c4b19bc51"
+checksum = "6a3b97a76c88f413859bb670903b63af54d7ddb03303a5bd585fee8b9f2a3d8f"
 dependencies = [
  "arbitrary",
  "bytes-lit",
@@ -1853,7 +2186,7 @@ dependencies = [
  "ctor",
  "derive_arbitrary",
  "ed25519-dalek",
- "rand",
+ "rand 0.8.7",
  "rustc_version",
  "serde",
  "serde_json",
@@ -1867,9 +2200,9 @@ dependencies = [
 
 [[package]]
 name = "soroban-sdk-macros"
-version = "27.0.5"
+version = "29.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fe1f819f2cabfc5d24cd5ea4931403d1cd8a0f8cb2c8f12828034b7aa931163"
+checksum = "c4ad070a31d327a4cbe4eca2ead25eb1905ae022ec1d0f5ebd216e1fe00f064e"
 dependencies = [
  "darling 0.20.11",
  "heck",
@@ -1879,17 +2212,17 @@ dependencies = [
  "quote",
  "sha2",
  "soroban-env-common",
- "soroban-spec",
- "soroban-spec-rust",
+ "soroban-spec 29.0.1",
+ "soroban-spec-rust 29.0.1",
  "stellar-xdr",
  "syn 2.0.119",
 ]
 
 [[package]]
 name = "soroban-sdk-tools"
-version = "0.1.3"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05e26a103c213e7c78ad76b0f1aa97150ae2639bc098ee6bdd242f0c94480774"
+checksum = "5a318fecd849f3183bc1ec486d07609e3e5682bbbd35c2b3e56f95228b7a993c"
 dependencies = [
  "soroban-sdk",
  "soroban-sdk-tools-macro",
@@ -1897,45 +2230,74 @@ dependencies = [
 
 [[package]]
 name = "soroban-sdk-tools-macro"
-version = "0.1.3"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "636e634a4e43c7003d7bcadfb93a8a757b1dcaf6f7844765493fd2fbfa5ca9d2"
+checksum = "844dd8d87b712d024c1927771c8668115796a1a8ab54082fa6fb57429db20b53"
 dependencies = [
  "darling 0.23.0",
  "heck",
  "proc-macro2",
  "quote",
  "sha2",
- "soroban-spec",
- "soroban-spec-rust",
+ "soroban-spec 28.0.0",
+ "soroban-spec-rust 28.0.0",
  "stellar-xdr",
  "syn 2.0.119",
 ]
 
 [[package]]
 name = "soroban-spec"
-version = "27.0.5"
+version = "28.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1340fc8ececace5546892ee6ce4d38555448b32fd0ce4b5f1fb0aa62aff93be"
+checksum = "2f48c8e183fc140ccd89e1fe1663cc605fb18641967c0bb591f64887599fde59"
 dependencies = [
  "base64",
  "sha2",
  "stellar-xdr",
  "thiserror",
- "wasmparser",
+ "wasmparser 0.116.1",
+]
+
+[[package]]
+name = "soroban-spec"
+version = "29.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "092d55c5563d973c681fb8016fb9bc47a9e8c3d3aa4a5dafcc1c3d4ebc415829"
+dependencies = [
+ "base64",
+ "sha2",
+ "stellar-xdr",
+ "thiserror",
+ "wasmparser 0.116.1",
 ]
 
 [[package]]
 name = "soroban-spec-rust"
-version = "27.0.5"
+version = "28.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "934be4593fbda64d7c08cfe2db0b0c34e00d9f00121821cc33ee6b3146be10c6"
+checksum = "40cd0021887fd047e9f63cea36da35b202881bc0e0dbcc067a146137ca46f192"
 dependencies = [
  "prettyplease",
  "proc-macro2",
  "quote",
  "sha2",
- "soroban-spec",
+ "soroban-spec 28.0.0",
+ "stellar-xdr",
+ "syn 2.0.119",
+ "thiserror",
+]
+
+[[package]]
+name = "soroban-spec-rust"
+version = "29.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "436d5b4febf91dcefec2366436363b1826a0c36e19296eb32bedfe41078d48ff"
+dependencies = [
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "sha2",
+ "soroban-spec 29.0.1",
  "stellar-xdr",
  "syn 2.0.119",
  "thiserror",
@@ -1943,9 +2305,9 @@ dependencies = [
 
 [[package]]
 name = "soroban-wasmi"
-version = "0.31.1-soroban.20.0.1"
+version = "0.31.1-soroban.29.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "710403de32d0e0c35375518cb995d4fc056d0d48966f2e56ea471b8cb8fc9719"
+checksum = "3c596eadd9cbbbef8a33972972bd3c482de5ad44f42a3e8f2c69be21ec8e6d00"
 dependencies = [
  "smallvec",
  "spin",
@@ -1985,7 +2347,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "stellar-accounts"
 version = "0.7.1"
-source = "git+https://github.com/theahaco/stellar-contracts-OZ.git?rev=33726766a1fd5e7e3d2977d79f64ee29e1ea3ca9#33726766a1fd5e7e3d2977d79f64ee29e1ea3ca9"
+source = "git+https://github.com/bitswell-hq/theahaco__stellar-contracts-OZ.git?rev=42089fc90684fdab33a85eac3e8311259b69a61b#42089fc90684fdab33a85eac3e8311259b69a61b"
 dependencies = [
  "serde",
  "serde-json-core",
@@ -2015,14 +2377,14 @@ dependencies = [
 
 [[package]]
 name = "stellar-xdr"
-version = "27.0.0"
+version = "28.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05ff843326969bdf1ef673dcdba94c08f4a3c8f1e58d6e6ef39b1bd4f749179a"
+checksum = "f93d09ff8b9f919b084f664003c4c546ac66a76affd5429460dbe29f4b326f8e"
 dependencies = [
  "arbitrary",
  "base64",
  "cfg_eval",
- "crate-git-revision 0.0.6",
+ "crate-git-revision 0.0.9",
  "escape-bytes",
  "ethnum",
  "hex",
@@ -2064,6 +2426,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom 0.4.3",
+ "once_cell",
+ "rustix",
+ "windows-sys",
 ]
 
 [[package]]
@@ -2132,10 +2507,46 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
 
 [[package]]
+name = "toml_datetime"
+version = "1.1.3+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
+name = "toml_edit"
+version = "0.25.21+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
+dependencies = [
+ "indexmap 2.14.0",
+ "toml_datetime",
+ "toml_parser",
+ "winnow",
+]
+
+[[package]]
+name = "toml_parser"
+version = "1.1.7+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
+dependencies = [
+ "winnow",
+]
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "unarray"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
 
 [[package]]
 name = "unicode-ident"
@@ -2158,6 +2569,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "wait-timeout"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09ac3b126d3914f9849036f826e054cbabdc8519970b8998ddaf3b5bd3c65f11"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -2212,6 +2632,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "wasm-encoder"
+version = "0.258.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f64765e43c000fae008a48db8b288e175e237fc9ce20a26586836878c1bee89f"
+dependencies = [
+ "leb128fmt",
+ "wasmparser 0.258.3",
+]
+
+[[package]]
+name = "wasm-metadata"
+version = "0.258.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47e10808eb27efde692f1b1706089fe19296728bf872291f5b4e0d50fba88f2f"
+dependencies = [
+ "anyhow",
+ "indexmap 2.14.0",
+ "wasm-encoder",
+ "wasmparser 0.258.3",
+]
+
+[[package]]
 name = "wasmi_arena"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2235,6 +2677,18 @@ version = "0.116.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a58e28b80dd8340cb07b8242ae654756161f6fc8d0038123d679b7b99964fa50"
 dependencies = [
+ "indexmap 2.14.0",
+ "semver",
+]
+
+[[package]]
+name = "wasmparser"
+version = "0.258.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe9269dd817e0e7021bf534ccd9761bc2d64778b6708e41228b8439d75eaa0b1"
+dependencies = [
+ "bitflags",
+ "hashbrown 0.17.1",
  "indexmap 2.14.0",
  "semver",
 ]
@@ -2305,6 +2759,113 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
 dependencies = [
  "windows-link",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.61.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
+dependencies = [
+ "windows-link",
+]
+
+[[package]]
+name = "winnow"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
+name = "wit-bindgen"
+version = "0.61.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e473fd0095479f9689ac7d2a52c427cc96bb2b973ace50238dfcc1ab1cd52d93"
+dependencies = [
+ "wit-bindgen-rust-macro",
+]
+
+[[package]]
+name = "wit-bindgen-core"
+version = "0.61.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87445680dfe6d6b5369e884bd63c03a3335268e855365b2fc3f7bcdce96a630e"
+dependencies = [
+ "anyhow",
+ "heck",
+ "wit-parser",
+]
+
+[[package]]
+name = "wit-bindgen-rust"
+version = "0.61.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72f2fe494de0d898216caf0fd0ae76af75753fcb3ff4f465b46131537cf24cf8"
+dependencies = [
+ "anyhow",
+ "heck",
+ "indexmap 2.14.0",
+ "prettyplease",
+ "syn 2.0.119",
+ "wasm-metadata",
+ "wit-bindgen-core",
+ "wit-component",
+]
+
+[[package]]
+name = "wit-bindgen-rust-macro"
+version = "0.61.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59283a01aec94f60f92ada22ffe182a5cea8acfce43be3be688de8d52df55312"
+dependencies = [
+ "anyhow",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+ "wit-bindgen-core",
+ "wit-bindgen-rust",
+]
+
+[[package]]
+name = "wit-component"
+version = "0.258.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0fca88950af0c1f42bc77e17315e48798b8d68340171b6d204f62bc19a878a6"
+dependencies = [
+ "anyhow",
+ "bitflags",
+ "indexmap 2.14.0",
+ "log",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "wasm-encoder",
+ "wasm-metadata",
+ "wasmparser 0.258.3",
+ "wit-parser",
+]
+
+[[package]]
+name = "wit-parser"
+version = "0.258.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72a2127663dcf3ee16614fb0e3c33d5c6c66fec9dad317a8b0fdd3869487a533"
+dependencies = [
+ "anyhow",
+ "hashbrown 0.17.1",
+ "id-arena",
+ "indexmap 2.14.0",
+ "log",
+ "semver",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "unicode-ident",
+ "wasmparser 0.258.3",
 ]
 
 [[package]]

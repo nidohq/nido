@@ -38,6 +38,7 @@ Front end:
 
 ```bash
 just test-e2e                                              # UI tier, no chain
+PUBLIC_STELLAR_NETWORK=testnet \
 PUBLIC_RELAYER_URL=https://nido.fly.dev \
 PUBLIC_RELAYER_SIM_SOURCE=GCYVFKNTVZA5AY3KJWPW4NU4247UDDFFOCT4C3WCOKUDQQABIZRZ46I3 \
   npx astro build --root ./packages/frontend
@@ -58,7 +59,7 @@ signs), and the passkey is seeded into the
 account's origin); every recovery step still runs through the wallet:
 
 ```bash
-npx astro build --root ./packages/frontend
+PUBLIC_STELLAR_NETWORK=testnet npx astro build --root ./packages/frontend
 NIDO_E2E_DIRECT_DEPLOY=1 npx playwright test --project=testnet-chromium perch-recovery account-policy-doc-apply
 ```
 
@@ -107,7 +108,7 @@ manifest (`deployments/<network>.json` in Perch). Nido doesn't deploy them.
 Before using a manifest:
 
 1. Run Perch's
-   [`scripts/verify-deployment.sh`](https://github.com/stellar-registry/perch/blob/2258433aa340428d65676cd269c8e4240674deb1/scripts/verify-deployment.sh) against it: by hash and
+   [`scripts/verify-deployment.sh`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/scripts/verify-deployment.sh) against it: by hash and
    address only, it checks each contract at its content address, its code
    hash, the registry's records, the account installed, and what consumers
    resolve.
@@ -361,7 +362,8 @@ accounts it shouldn't.
 
 **Defences in place.** A per-IP token bucket in Caddy (30 relays per minute
 per `Fly-Client-IP`) under the relayer's global 20 req/s; the channels
-plugin's `FEE_LIMIT` (100 XLM per 24 h, one global bucket); Prometheus metrics
+plugin's `FEE_LIMIT` (one global bucket per 24 h; the amount is in
+`infra/relayer/fly.toml` for testnet and `fly.mainnet.toml`); Prometheus metrics
 on `:8081`, scraped by Fly.
 
 Alert definitions (configure them in Fly's Grafana; confirm the metric names
@@ -504,6 +506,9 @@ user starts a recovery.
 
 ### User support
 
+- **New device, no passkey on it:** if the passkey synced (iCloud Keychain,
+  Google Password Manager), open `/security/` on the account's address and
+  choose "New device? Use your synced passkey". No recovery is needed.
 - **Lost passkey:** from a new device, open `/security/recover/` on the
   account's address and follow it.
 - **A recovery the owner didn't start:** `Loss` owners cancel it on
