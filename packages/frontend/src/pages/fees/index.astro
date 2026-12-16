@@ -77,7 +77,7 @@ import Icon from '../../components/Icon.astro';
     renewFeeBudget,
     type EnrollStep,
   } from '../../lib/feeAccount/enroll.js';
-  import { STATE_TEXT, UNAVAILABLE_TEXT, feeActions, formatXlm, closedText, payerText, type FeeAction } from '../../lib/feeAccount/text.js';
+  import { STATE_TEXT, UNAVAILABLE_TEXT, feeActions, formatXlm, closeProgressText, closedText, sweptText, payerText, type FeeAction } from '../../lib/feeAccount/text.js';
   import { relayerEnabled } from '../../lib/relayerClient.js';
   import { toast } from '../../lib/toast.js';
 
@@ -140,11 +140,12 @@ import Icon from '../../components/Icon.astro';
       $('fees-progress').textContent = text ?? '';
     };
 
-    let entryClosed = false;
+    let closeProgress: string | null = null;
 
     async function render(): Promise<void> {
       const view = await readFeeAccountView(acct, passkey, chain);
-      entryClosed = view.entry?.state === 'closed';
+      const entryClosed = view.entry?.state === 'closed';
+      closeProgress = view.record ? closeProgressText(view.record.source, entryClosed) : null;
       buttons.close.textContent = entryClosed
         ? 'Stop paying from your fee account'
         : 'End the budget for good and stop paying from it';
@@ -174,11 +175,11 @@ import Icon from '../../components/Icon.astro';
       $('fees-expires').textContent = ledgerDate(status.config.expires, view.ledger).toLocaleDateString();
     }
 
-    async function run(label: string, work: () => Promise<unknown>): Promise<void> {
+    async function run<T>(label: string | ((result: T) => string), work: () => Promise<T>): Promise<void> {
       for (const b of Object.values(buttons)) b.disabled = true;
       try {
-        await work();
-        toast({ msg: label, icon: 'check' });
+        const result = await work();
+        toast({ msg: typeof label === 'string' ? label : label(result), icon: 'check' });
       } catch (err) {
         toast({ msg: err instanceof Error ? err.message : String(err), icon: 'info', duration: 6000 });
       } finally {
@@ -206,8 +207,18 @@ import Icon from '../../components/Icon.astro';
       return run('Your fee budget is renewed', () => renewFeeBudget(acct, passkey, { chain }));
     });
     buttons.close.addEventListener('click', () => {
-      if (!entryClosed) progress('Confirm ending the budget with your passkey…');
-      return run(closedText(buildPayer()), () => closeFeeBudget(acct, passkey, { chain }));
+      progress(closeProgress);
+      return run(
+        ({ swept }: { swept: bigint | null }) => [closedText(buildPayer()), sweptText(swept)].filter(Boolean).join('. '),
+        () =>
+          closeFeeBudget(acct, passkey, {
+            chain,
+            readPrf: () =>
+              enrollPrf(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, acct, passkey), () =>
+                passkeyPrfSecret(acct, feeAccount.FEE_DERIVATION_V1.prfSalt),
+              ),
+          }),
+      );
     });
 
     await render().catch((err) => {
