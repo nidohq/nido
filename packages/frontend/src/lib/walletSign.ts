@@ -260,13 +260,8 @@ export async function signTransactionXdr(args: {
   // The strictest chosen rule sets the ceremony.
   let ruleInfo: DefaultRuleAuthInfo | null = null;
   for (const rule of cosigner ? [] : signing.rules) {
-    try {
-      const info = await ruleAuthInfo(args.account, rule);
-      if (!ruleInfo || requiredSignatureCount(info) > requiredSignatureCount(ruleInfo)) ruleInfo = info;
-    } catch {
-      // Rule unreadable — fall back to the single-signature ceremony rather
-      // than blocking signing on a transient read failure.
-    }
+    const info = await ruleAuthInfo(args.account, rule);
+    if (!ruleInfo || requiredSignatureCount(info) > requiredSignatureCount(ruleInfo)) ruleInfo = info;
   }
   const requiredSignatures = ruleInfo ? requiredSignatureCount(ruleInfo) : 1;
   if (ruleInfo && requiredSignatures > 1) {
