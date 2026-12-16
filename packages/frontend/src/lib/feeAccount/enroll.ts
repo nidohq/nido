@@ -18,9 +18,10 @@
  * live entry, in amount and for as long as the last of them lasts.
  *
  * After a recovery the account has a new passkey, so a new F: moving the
- * fee account closes every entry of another F that was opened before the
- * recovery completed and could still refill it, then turns the fee account
- * on for the new F as above. The recovery page marks the move pending here
+ * fee account creates the new F and sends the account its surplus as above,
+ * closes every entry of another F that was opened before the recovery
+ * completed and could still refill it, then opens and approves the new F's
+ * entry. The recovery page marks the move pending here
  * with how many entries the account had when it completed, and the Fees
  * page offers the move until a read finds no such entry left or the fee
  * account is turned on.
@@ -311,10 +312,12 @@ export function replacedEntries(
 
 /**
  * After a recovery, move the fee account to this browser's passkey
- * (`passkey`, hex): close each entry {@link replacedEntries} names for the
- * count the move was marked with, reading every close back before anything
- * is opened, then turn the fee account on for the new passkey's F, adopting
- * its live entry if an earlier attempt opened one.
+ * (`passkey`, hex): create the new passkey's F and send the account its
+ * surplus (F keeps enough to pay the calls that follow), close each entry
+ * {@link replacedEntries} names for the count the move was marked with,
+ * reading every close back before anything is opened, then open and approve
+ * the new F's entry, adopting its live entry if an earlier attempt opened
+ * one.
  */
 export async function moveFeeAccount(
   account: string,

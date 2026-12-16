@@ -11,7 +11,7 @@
  * 3. F submits the factory's `create_account` (`NewAccountChain.invokeAs`)
  *    and, for a hybrid account, the account's first document.
  * 4. `finishNewFeeAccount`: F sends the account its starting balance,
- *    keeping its reserve and the budget's `target`, then `enrollFeeAccount`
+ *    keeping `FEE_ACCOUNT_KEEPS` (config.ts), then `enrollFeeAccount`
  *    opens the account's entry and approves its allowance, two passkey
  *    prompts, paid by F.
  *
