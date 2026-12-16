@@ -762,6 +762,17 @@ describe("moving the fee account after a recovery", () => {
     expect(c.entries.map((e) => e.closed)).toEqual([true, false]);
   });
 
+  it("has the new passkey's F send the account its surplus before closing the replaced entries", async () => {
+    const store = memStore();
+    const c = fakeChain({ entries: [entryFor(OLD)] });
+    expect(await feeAccountToMove(ACCOUNT, c.chain, store)).toBe(true);
+    await moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
+    expect(c.funded).toEqual([F]);
+    expect(c.transfers).toEqual([{ from: F, to: ACCOUNT, amount: 10_000n * XLM - FEE_ACCOUNT_KEEPS, after: 0 }]);
+    expect(c.calls.map((x) => x.fn)).toEqual(["close", "open", "approve"]);
+    expect(c.calls.every((x) => x.payer === F)).toBe(true);
+  });
+
   it("marks the move with the account's entry count only when the recovered account has an entry to move", async () => {
     const store = memStore();
     const c = fakeChain({ ledger: 1234, entries: [entryFor(OLD, { closed: true }), entryFor(OLD, { expires: 999 })] });
