@@ -11,13 +11,15 @@ import { NETWORK_NAME } from '../network';
 /** `PUBLIC_FEE_ACCOUNT=true` turns the fee account on for this build. */
 export const FEE_ACCOUNT_FLAG: boolean = import.meta.env.PUBLIC_FEE_ACCOUNT === 'true';
 
-/** Perch's shared fee-budget contract on testnet (stellar-registry/perch#225),
- *  wasm sha256 81d286a92e490c28d6eee6c902cd1f18e0f6588ba7966ddf3ffd7251ef89c22e:
- *  an instance built from Perch main's source (83d1143, perch#227) and
- *  deployed for testnet. It moves to the address Perch publishes in
- *  `vendor/perch/deployments/testnet.json` once the fee budget is published
- *  through Perch's release path. No other network has one. */
-export const FEE_BUDGET_TESTNET = 'CAYP32PVC7JX6IAF3W7UEYQOCBQ2YVSTTPWHEU4E3YVPTVX7SHG4GZBL';
+/** Perch's shared fee-budget contract on testnet (stellar-registry/perch#225):
+ *  `perch-fee-budget` 0.2.0, wasm sha256
+ *  da45a8cf3d2acc2c7a750c1a7800335c879f1dfa3c8d0ab1924c8a237b3faac8, at its
+ *  content address in Perch's testnet registry
+ *  (CDZGU4AIND6QRCGAN72I7DCS2EKRZ76JSKYY7KKJR4CG5IR2AMFIBZTM). Perch's
+ *  `deployments/testnet.json` at Nido's Perch pin does not record it yet;
+ *  once it does, the address comes from there. No other network has one in
+ *  this build. */
+export const FEE_BUDGET_TESTNET = 'CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH';
 
 /** This build's fee-budget contract, or `''` where there is none. */
 export const FEE_BUDGET_CONTRACT: string = NETWORK_NAME === 'testnet' ? FEE_BUDGET_TESTNET : '';
