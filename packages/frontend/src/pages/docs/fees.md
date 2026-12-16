@@ -31,9 +31,9 @@ not expected fees. They do not describe mainnet costs.
 
 ## Your own fee account (testnet)
 
-The fee account is available on testnet builds that turn it on. The hosted
-testnet site turns it on once its deploy flag lands; until then its accounts
-stay on the relayer and its Fees page says the fee account is not enabled.
+The fee account is available on testnet builds that turn it on, the hosted
+testnet site among them. A build with it off keeps its accounts on the relayer,
+and its Fees page says the fee account is not enabled.
 On a build with it on, a Nido can pay its own network fees instead of the
 relayer. Each account gets a **fee account**: a plain Stellar account whose key only this
 passkey can produce (from the passkey's PRF output, or kept in this browser
