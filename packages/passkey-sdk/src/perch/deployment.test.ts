@@ -4,13 +4,12 @@ import { parse as parseToml } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
 import { MAINNET, manifestWebauthnVerifier, TESTNET, type PerchManifest } from './deployment';
 import { fromPerchManifest, parsePerchDeployment } from './parseDeployment';
+import { readPerch } from '../../../../tests/support/perchSrc.mts';
 
-// The submodule's manifest is the source of truth; TESTNET is Nido's copy of
+// The manifest at Nido's Perch pin is the source of truth; TESTNET is Nido's copy of
 // it plus Nido's factory. A Perch redeploy (or a testnet reset) fails here
 // until TESTNET follows.
-const manifest = JSON.parse(
-  readFileSync(new URL('../../../../vendor/perch/deployments/testnet.json', import.meta.url), 'utf8'),
-) as PerchManifest;
+const manifest = JSON.parse(readPerch('deployments/testnet.json')) as PerchManifest;
 
 // What `scripts/deploy-factory.sh` read back from the factory it deployed.
 // `scripts/check-factory.sh` checks it against the chain.
@@ -37,9 +36,9 @@ describe('TESTNET', () => {
   });
 
   it('names the ML-DSA verifier the pinned Perch released, at the address perch/verifiers derives for it', () => {
-    const crate = parseToml(
-      readFileSync(new URL('../../../../vendor/perch/crates/perch-mldsa-verifier/Cargo.toml', import.meta.url), 'utf8'),
-    ) as { package: { version: unknown } };
+    const crate = parseToml(readPerch('crates/perch-mldsa-verifier/Cargo.toml')) as {
+      package: { version: unknown };
+    };
     expect(typeof crate.package.version).toBe('string');
     expect(TESTNET.mldsaVerifierName).toBe(`perch-mldsa-verifier@${crate.package.version}`);
     expect(TESTNET.mldsaVerifier).toBe(verifierAddress(TESTNET.network, PUBLISHED_MLDSA_WASM));
@@ -74,9 +73,7 @@ describe("Nido's testnet factory", () => {
   });
 });
 
-const mainnetManifest = JSON.parse(
-  readFileSync(new URL('../../../../vendor/perch/deployments/mainnet.json', import.meta.url), 'utf8'),
-) as PerchManifest;
+const mainnetManifest = JSON.parse(readPerch('deployments/mainnet.json')) as PerchManifest;
 
 const mainnetFactory = JSON.parse(
   readFileSync(new URL('./factory.mainnet.json', import.meta.url), 'utf8'),

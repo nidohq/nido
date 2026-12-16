@@ -43,7 +43,7 @@ two with a comma only when a change truly spans both:
 | `factory` | `contracts/factory`, which deploys Perch accounts |
 | `contracts` | Nido's other contracts under `contracts/`: policies, the name registry, status message |
 | `relayer` | `infra/relayer`, the relayer that pays transaction fees, and its channels plugin |
-| `perch` | The Perch stack as Nido uses it: the `vendor/perch` pin, Perch infra caches, policy docs |
+| `perch` | The Perch stack as Nido uses it: the Perch pin (`Cargo.toml` git rev), Perch infra caches, policy docs |
 | `infra` | The other services under `infra/` (resolver, invite, demo service, Redis) and deployment config |
 | `examples` | `examples/`, the sample dApps |
 | `docs` | `docs/` and the top-level Markdown files |

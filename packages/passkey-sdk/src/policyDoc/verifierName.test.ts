@@ -1,15 +1,13 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { checkVerifiers, docHash, UnverifiedVerifier } from '@stellar-registry/perch';
 import { MAINNET, TESTNET, verifierNameFor, withVerifierName, type PerchManifest } from '../perch/deployment.js';
 import { buildPolicyDoc } from './build.js';
+import { readPerch } from '../../../../tests/support/perchSrc.mts';
 
 // Since stellar-registry/perch#68 the doc compiler refuses an account document
 // (one with a self-admin rule) whose external signer names its verifier by
 // address alone, and binds `verifier-name` into doc_hash.
-const manifest = JSON.parse(
-  readFileSync(new URL('../../../../vendor/perch/deployments/testnet.json', import.meta.url), 'utf8'),
-) as PerchManifest;
+const manifest = JSON.parse(readPerch('deployments/testnet.json')) as PerchManifest;
 const KEY = `04${'11'.repeat(64)}`;
 const OTHER_VERIFIER = 'CDEV5YPS5IITPLQPYTKJGWBNZ2YZ7FQZIJNSHUMJRBE4QWYK2IVK4EJT';
 

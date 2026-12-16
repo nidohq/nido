@@ -2,7 +2,7 @@
  * Where to find a Nido account's Perch stack on a network.
  *
  * Perch's release workstream (stellar-registry/perch#99 WS4) publishes one
- * deployment manifest per network (`vendor/perch/deployments/<network>.json`):
+ * deployment manifest per network (Perch's `deployments/<network>.json`):
  * the content-addressed doc compiler, interpreter, spending limit, and
  * WebAuthn verifier, the constructorless recovery controller, ZK pool, and ZK
  * adapter, and the account wasm hash. `fromPerchManifest`
@@ -56,8 +56,8 @@ export interface PerchDeployment {
   accountWasmHash: string;
 }
 
-/** Perch's testnet release (`vendor/perch/deployments/testnet.json`, at the
- *  submodule's pin) and Nido's factory, as its record (`factory.testnet.json`,
+/** Perch's testnet release (`deployments/testnet.json` at Nido's
+ *  Perch pin) and Nido's factory, as its record (`factory.testnet.json`,
  *  written by `scripts/deploy-factory.sh`) names it. The ML-DSA verifier is
  *  not in that manifest yet: its name is the pinned crate's release, and its
  *  address the one `perch/verifiers` derives from that name and the wasm
@@ -81,8 +81,8 @@ export const TESTNET: PerchDeployment = {
   accountWasmHash: 'b7cbceb23296d8fb4ee06f1aa4fbf05ca2b92479019e498c2f610ecf2581215c',
 };
 
-/** Perch's mainnet release (`vendor/perch/deployments/mainnet.json`, at the
- *  submodule's pin) and Nido's factory, as its record (`factory.mainnet.json`,
+/** Perch's mainnet release (`deployments/mainnet.json` at Nido's
+ *  Perch pin) and Nido's factory, as its record (`factory.mainnet.json`,
  *  written by `scripts/deploy-factory.sh`) names it.
  *
  *  The current stack (perch-account 0.6.0, perch/verifiers, the ML-DSA

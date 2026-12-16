@@ -11,8 +11,7 @@ by STRIDE category with its release gate and status; this file holds the
 analysis.
 
 Recovery's own threat model, by profile, is Perch's:
-[Perch recovery spec §2](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/recovery/spec.md#2-roles-and-trust)
-(`vendor/perch/docs/recovery/spec.md`). "§" and "D" numbers below are that
+[Perch recovery spec §2](https://github.com/stellar-registry/perch/blob/489237f2b59a6f270e28b23602093ada31330a3e/docs/recovery/spec.md#2-roles-and-trust). "§" and "D" numbers below are that
 spec's sections and decisions. This file adds what Nido's contracts, wallet,
 and infrastructure bring.
 
@@ -175,18 +174,17 @@ and infrastructure bring.
     state; nobody is paid to, and the wallet does not renew it or run the
     explicit restoration workflow, though automatic restoration can still
     succeed (L6, D1).
-12. **Supply-chain attacker.** Swaps a dependency, the Perch submodule, or the
+12. **Supply-chain attacker.** Swaps a dependency, the Perch pin, or the
     proving toolchain. See [SUPPLY_CHAIN.md](./SUPPLY_CHAIN.md).
 13. **The ZK verifier.** A ZK recovery proof travels in the arguments of a
     public transaction, so anyone can read it. It proves knowledge of the
     recovery secret. The circuit's private inputs are the secret, the
     account, the enrollment id, the statement digest, and the Merkle path
-    ([Perch circuit](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/zk/circuit.md#relation)
-    (`vendor/perch/docs/zk/circuit.md`)). Every one of them except the
+    ([Perch circuit](https://github.com/stellar-registry/perch/blob/489237f2b59a6f270e28b23602093ada31330a3e/docs/zk/circuit.md#relation)). Every one of them except the
     secret is public or readable from the chain. The secret is 253 uniformly
     random bits: the wallet draws it with `newZkCredential`
     (`packages/passkey-sdk/src/perch/zk.ts`), which calls `randomSecret` in Perch's
-    [`packages/perch-zk/src/field.ts`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/packages/perch-zk/src/field.ts).
+    [`packages/perch-zk/src/field.ts`](https://github.com/stellar-registry/perch/blob/489237f2b59a6f270e28b23602093ada31330a3e/packages/perch-zk/src/field.ts).
     Perch's spec §3.1 requires at least 128 bits, because its commitment is
     public and a guessable secret can be found offline.
 
@@ -216,7 +214,7 @@ and infrastructure bring.
     **What is checked.** The adapter accepts only ZK proofs. It rejects any
     proof that is not 16,224 bytes long and verifies with
     `UltraHonkZkVerifier` alone (Perch's
-    [`crates/perch-zk-adapter/src/contract.rs`](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/crates/perch-zk-adapter/src/contract.rs#L22-L24),
+    [`crates/perch-zk-adapter/src/contract.rs`](https://github.com/stellar-registry/perch/blob/489237f2b59a6f270e28b23602093ada31330a3e/crates/perch-zk-adapter/src/contract.rs#L22-L24),
     `verify` and `verify_proof`). A valid non-ZK proof of the same statement
     is refused, as is one re-encoded in the ZK layout without masking
     (`non_zk_proofs_are_refused` in `crates/perch-zk-adapter/tests/zk_verifier.rs`).
@@ -234,8 +232,7 @@ and infrastructure bring.
     secret. The choice is between an unaudited verifier delta and proofs that
     are not hiding. Nido keeps the ZK flavor and puts the delta in audit scope
     (AUDIT_SCOPE question 2). Perch lists its audit as a release criterion
-    ([Perch ZK README](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/zk/README.md#open-release-criteria)
-    (`vendor/perch/docs/zk/README.md`); MAINNET_READINESS D5).
+    ([Perch ZK README](https://github.com/stellar-registry/perch/blob/489237f2b59a6f270e28b23602093ada31330a3e/docs/zk/README.md#open-release-criteria); MAINNET_READINESS D5).
 14. **Malicious dApp or link.** Anyone can send the user a link into their
     own account's wallet pages, or open `/sign/` from a dApp, with whatever
     parameters they like. The requesting dApp's origin is itself only a URL
@@ -453,8 +450,7 @@ post-audit work, its entry in [DEFERRED.md](./DEFERRED.md).
   BN254, and Poseidon2 functions.
 - The host's CAP-0071 delegated-auth and invoker-auth behaviour, as pinned by
   Perch's tests
-  ([Perch CAP-0071 notes](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/recovery/cap-0071.md)
-  (`vendor/perch/docs/recovery/cap-0071.md`)).
+  ([Perch CAP-0071 notes](https://github.com/stellar-registry/perch/blob/489237f2b59a6f270e28b23602093ada31330a3e/docs/recovery/cap-0071.md)).
 - The OZ `stellar-accounts` fork at the pinned revision: `do_check_auth`,
   context rules, nonces.
 - Perch's WebAuthn verifier, controller, pool, adapter, compiler, and

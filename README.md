@@ -70,7 +70,7 @@ limited-scope signing.
 | Wallets Kit module | `packages/stellar-wallets-kit-module/` | `@creit.tech/stellar-wallets-kit` module for dApp wallet selectors |
 | Contract bindings | `packages/contract-bindings/` | Generated TypeScript clients for the Soroban contracts |
 | Smart contracts | `contracts/` | Factory, name registry, status message, and pre-Perch policy contracts |
-| Perch | `vendor/perch/` | Submodule: the account, WebAuthn verifier, recovery controller, ZK pool and adapter, doc compiler, and the testnet deployment manifest Nido builds on |
+| Perch | `Cargo.toml` (git dependencies at one rev) | [stellar-registry/perch](https://github.com/stellar-registry/perch) at the pinned rev: the account, WebAuthn verifier, recovery controller, ZK pool and adapter, doc compiler, and the testnet deployment manifest Nido builds on; scripts and tests read its source through `scripts/perch-src.sh` |
 | Account registry | `crates/registry/`, `packages/registry/` | Rust core of the wallet's account list (record format, state machine, merge rule, no I/O), built as a WebAssembly component with JavaScript bindings. Only the wallet's apex pages load it (`packages/frontend/src/lib/registry/`) |
 | Integration tests | `crates/integration-tests/` | Cross-contract Rust tests with synthetic WebAuthn assertions |
 | End-to-end tests | `tests/` | Browser, support, and testnet test harnesses |
@@ -84,9 +84,9 @@ limited-scope signing.
 | Name Registry | Human-readable account name registry |
 | Multisig, Spending Limit, Pre-auth Sweep policies | Pre-Perch OZ policies; a Perch document can't attach them |
 | Status Message | Small demo contract used by the example dApp |
-| Perch account (`vendor/perch`) | The user's account: one policy document, `apply_doc`, seven-day upgrades |
-| Perch WebAuthn verifier (`vendor/perch`) | P-256/WebAuthn verifier every passkey names; no admin |
-| Perch recovery, ZK pool, ZK adapter (`vendor/perch`) | Guardian, ZK, or combined recovery under the `Loss` or `Protected` profile |
+| Perch account | The user's account: one policy document, `apply_doc`, seven-day upgrades |
+| Perch WebAuthn verifier | P-256/WebAuthn verifier every passkey names; no admin |
+| Perch recovery, ZK pool, ZK adapter | Guardian, ZK, or combined recovery under the `Loss` or `Protected` profile |
 
 Accounts build on
 [OpenZeppelin Stellar Contracts](https://docs.openzeppelin.com/stellar-contracts/accounts/smart-account)
@@ -100,16 +100,16 @@ through Perch, and Soroban's native authorization model.
 - Rust and Cargo
 - [`just`](https://github.com/casey/just)
 - [Stellar CLI](https://developers.stellar.org/docs/tools/developer-tools/cli/install-cli)
-  with `curl` and `jq` (for `just perch-infra`; it falls back to another
+  with `curl`, `git` and `jq` (for `just perch-infra`; it falls back to another
   testnet RPC while the manifest's is down, see
   [docs/RUNBOOKS.md](./docs/RUNBOOKS.md) "RPC endpoints")
 - `stellar-scaffold` for scaffold-based contract workflows
 
-Fetch the Perch submodule and its build inputs, then install dependencies from
-the repo root:
+Fetch Perch's build inputs (the first run also fetches Perch's source at the
+pinned rev into `target/perch-src/`), then install dependencies from the repo
+root:
 
 ```bash
-git submodule update --init
 just perch-infra
 npm install
 ```
@@ -235,8 +235,7 @@ For deeper implementation details, read [ARCHITECTURE.md](./ARCHITECTURE.md).
   [security invariants](./docs/SECURITY_INVARIANTS.md),
   [deferred work](./docs/DEFERRED.md), [supply chain](./docs/SUPPLY_CHAIN.md),
   [runbooks](./docs/RUNBOOKS.md), [mainnet readiness](./docs/MAINNET_READINESS.md)
-- [Perch recovery specification](https://github.com/stellar-registry/perch/blob/aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c/docs/recovery/spec.md)
-  (`vendor/perch/docs/recovery/spec.md`)
+- [Perch recovery specification](https://github.com/stellar-registry/perch/blob/489237f2b59a6f270e28b23602093ada31330a3e/docs/recovery/spec.md)
 - [Status Message dApp guide](./examples/status-message-dapp/README.md)
 - [Wallets Kit module guide](./packages/stellar-wallets-kit-module/README.md)
 

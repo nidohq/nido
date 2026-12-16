@@ -25,7 +25,7 @@ only lines to review closely. "None." -->
 
 ## Provenance
 
-<!-- How the content is checked against its source: `just check-vendor-drift`, a
+<!-- How the content is checked against its source: `just check-perch-drift`, a
 checksum, a test. For vendored code: upstream URL and tag/sha, license, local delta. -->
 
 ## After merge
