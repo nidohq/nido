@@ -33,7 +33,7 @@ afterEach(() => localStorage.clear());
 
 describe("enrolledFeeAccount", () => {
   /** The testnet instance pinned before the repin. */
-  const PREVIOUS_BUDGETS = "CCBSCQRH2AHYNHJIDAUIJRKTR22IPOSKMGF2IS6T34T42AFKW46CR3UV";
+  const PREVIOUS_BUDGETS = "CAYP32PVC7JX6IAF3W7UEYQOCBQ2YVSTTPWHEU4E3YVPTVX7SHG4GZBL";
   const record = feeAccount.feeAccountRecord(F, "prf-v1", 0);
 
   it("leaves an account enrolled on the previous fee-budget instance not enrolled, on the build's path", () => {

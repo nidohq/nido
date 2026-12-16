@@ -25,7 +25,7 @@ const XLM = 10_000_000n;
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 7));
 const PASSKEY = "ab".repeat(32);
 /** The testnet instance pinned before the repin. */
-const PREVIOUS_BUDGETS = "CCBSCQRH2AHYNHJIDAUIJRKTR22IPOSKMGF2IS6T34T42AFKW46CR3UV";
+const PREVIOUS_BUDGETS = "CAYP32PVC7JX6IAF3W7UEYQOCBQ2YVSTTPWHEU4E3YVPTVX7SHG4GZBL";
 const PRF = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 const F = feeAccount.deriveFeeKeypair(PRF).publicKey();
 
