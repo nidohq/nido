@@ -311,7 +311,7 @@ function keptKeyFor(
 
 /** Whether closing asks the passkey for F's PRF output, a prompt of its
  *  own: only for a `prf-v1` F whose key this browser does not keep, in a
- *  browser that can be asked (`enrollPrf`). */
+ *  browser that can be asked (`enrollReadsPrf`). */
 export function closeReadsPrf(
   account: string,
   passkey: string,
