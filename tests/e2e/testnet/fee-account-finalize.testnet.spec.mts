@@ -14,7 +14,8 @@ import { accountUrl, perch } from '@nidohq/passkey-sdk';
 // "away". The page must then offer a tap to continue, not an error, and
 // that tap must finish with exactly the two prompts.
 //
-// Needs a testnet build with the flag (see fee-account.testnet.spec.mts).
+// Needs a testnet build with the fee account on (`PUBLIC_FEE_ACCOUNT=true`),
+// as fee-account.testnet.spec.mts does.
 
 const PORT = Number(process.env.E2E_PORT || 4399);
 const accountOrigin = (account: string) =>
