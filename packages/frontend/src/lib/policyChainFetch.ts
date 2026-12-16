@@ -436,6 +436,15 @@ export async function fetchDefaultRuleAuthInfo(
       ? rules.find((r) => !r.recovery && r.name === 'admin' && r.contract === account)
       : rules.find((r) => r.id === ruleId);
   if (!installed) throw new Error(`no ${ruleId === undefined ? 'admin' : `#${ruleId}`} rule on ${account}`);
+  return ruleAuthInfo(account, installed);
+}
+
+/** {@link fetchDefaultRuleAuthInfo} for a rule already read from
+ *  `configuration()`. */
+export async function ruleAuthInfo(
+  account: string,
+  installed: perch.ConfiguredRule,
+): Promise<DefaultRuleAuthInfo> {
   const rule = chainRuleOf(installed);
 
   const externalSigners = rule.signers

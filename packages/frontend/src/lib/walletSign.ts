@@ -46,8 +46,8 @@ import {
 } from '@nidohq/passkey-sdk';
 import {
   resolveSignerRule,
-  fetchDefaultRuleAuthInfo,
   readAccountConfiguration,
+  ruleAuthInfo,
   selectContextRules,
   type DefaultRuleAuthInfo,
 } from './policyChainFetch.js';
@@ -261,7 +261,7 @@ export async function signTransactionXdr(args: {
   let ruleInfo: DefaultRuleAuthInfo | null = null;
   for (const rule of cosigner ? [] : signing.rules) {
     try {
-      const info = await fetchDefaultRuleAuthInfo(args.account, rule.id);
+      const info = await ruleAuthInfo(args.account, rule);
       if (!ruleInfo || requiredSignatureCount(info) > requiredSignatureCount(ruleInfo)) ruleInfo = info;
     } catch {
       // Rule unreadable — fall back to the single-signature ceremony rather
