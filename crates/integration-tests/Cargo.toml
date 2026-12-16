@@ -48,3 +48,4 @@ serde_json = "1"
 # crate is not a `#[contract]`/cdylib, so linking the rlib causes no wasm-export
 # collision; the policy under test is still deployed from its wasm bytes.
 nido-preauth-sweep-policy = { path = "../../contracts/preauth-sweep-policy" }
+nido-registry-name-policy = { path = "../../contracts/registry-name-policy" }

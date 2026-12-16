@@ -155,9 +155,10 @@ model
 
 ## Nido's pre-Perch policies
 
-`nido-multisig-policy`, `nido-spending-limit-policy`, and
-`nido-preauth-sweep-policy` keep their mechanics tests
-(`multisig_recovery.rs`, `spending_limit_policy.rs`, `preauth_sweep_policy.rs`,
+`nido-multisig-policy`, `nido-spending-limit-policy`,
+`nido-preauth-sweep-policy`, and `nido-registry-name-policy` keep their
+mechanics tests (`multisig_recovery.rs`, `spending_limit_policy.rs`,
+`preauth_sweep_policy.rs`, `registry_name_policy.rs`,
 `scoped_session_key.rs`; Mocked), run on a smart account through the OZ
 library. A Perch document can't attach them, so no account the factory mints
 uses them, and they carry no invariant here (MAINNET_READINESS D6).

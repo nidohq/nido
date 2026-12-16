@@ -1194,6 +1194,7 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "nido-preauth-sweep-policy",
+ "nido-registry-name-policy",
  "p256",
  "perch-account",
  "perch-doc-compiler",
@@ -1258,6 +1259,14 @@ version = "0.1.0"
 dependencies = [
  "nido-registry",
  "wit-bindgen",
+]
+
+[[package]]
+name = "nido-registry-name-policy"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
+ "stellar-accounts",
 ]
 
 [[package]]
