@@ -201,9 +201,12 @@ import { NETWORK_LABEL } from "../../lib/network";
             <span class="check-text">Your Nido is ready</span>
           </div>
         </div>
-        <!-- Shown when "Finalizing your wallet" fails; resumes only that step. -->
+        <!-- Shown when "Finalizing your wallet" stops; resumes only that step.
+             After a refused or closed fee-budget prompt it reads "Continue",
+             above it the confirmations left (finalizeContinueText). -->
+        <p id="finalize-note" role="status" class="mut hidden" style="margin:22px 0 0; max-width:340px; font-size:13.5px; line-height:1.45; text-align:center;"></p>
         <button id="finalize-retry" type="button" class="btn acc hidden" style="margin-top:22px; width:100%; max-width:340px;">
-          <span>Try again</span>
+          <span id="finalize-retry-label">Try again</span>
         </button>
         <!-- Shown when the post-quantum approval closed or failed: try again,
              or go on passkey-only (the key can be added later). -->
@@ -351,7 +354,9 @@ import { NETWORK_LABEL } from "../../lib/network";
   import { verifyHybridSetup } from "../../lib/newAccount/verifyNewAccount";
   import { FEE_BUDGET_CONTRACT, feeAccountEnabled } from "../../lib/feeAccount/config";
   import { rpcFeeChain } from "../../lib/feeAccount/chain";
-  import { confirmFeeKey, derivedFromCreate, feeAccountPrf, finishNewFeeAccount } from "../../lib/feeAccount/create";
+  import { confirmFeeKey, derivedFromCreate, feeAccountPrf, finalizeRefusal, finishNewFeeAccount } from "../../lib/feeAccount/create";
+  import type { EnrollStep } from "../../lib/feeAccount/enroll";
+  import { finalizeContinueText } from "../../lib/feeAccount/text";
   import { createFeeAccount } from "../../lib/feeAccount/enroll";
   import { perchDeployment } from "../../lib/recovery/deployment";
 
@@ -482,6 +487,8 @@ import { NETWORK_LABEL } from "../../lib/network";
   const $deployNestStatic = document.getElementById("deploy-nest-static")!;
   const $doneSection = document.getElementById("done-section")!;
   const $finalizeRetry = document.getElementById("finalize-retry") as HTMLButtonElement;
+  const $finalizeRetryLabel = document.getElementById("finalize-retry-label")!;
+  const $finalizeNote = document.getElementById("finalize-note")!;
   const $pqInfoRow = document.getElementById("pq-info-row")!;
   const $pqBrowserNotice = document.getElementById("pq-browser-notice")!;
   const $pqBrowserCopy = document.getElementById("pq-browser-copy") as HTMLButtonElement;
@@ -1624,15 +1631,21 @@ import { NETWORK_LABEL } from "../../lib/network";
   async function runFinalizeWallet() {
     clearError();
     $finalizeRetry.classList.add("hidden");
+    $finalizeNote.classList.add("hidden");
     $deployNestSpinning.style.display = "";
     $deployNestStatic.style.display = "none";
     setCheckProgress(4, 4);
+    let feeStep: EnrollStep | null = null;
     try {
       if (withFeeAccount) {
         // F sends the account its starting balance, then the account opens
         // its fee budget and approves its allowance (two passkey prompts),
         // all paid by F.
-        await finishNewFeeAccount(contractId!, feePasskey(), { chain: rpcFeeChain(), prf: await resumeFeePrf() });
+        await finishNewFeeAccount(contractId!, feePasskey(), {
+          chain: rpcFeeChain(),
+          prf: await resumeFeePrf(),
+          onStep: (step) => (feeStep = step),
+        });
       } else {
         await fundWallet(contractId!, fundingProgress, fundingDeps(new rpc.Server(RPC_URL)));
       }
@@ -1643,6 +1656,18 @@ import { NETWORK_LABEL } from "../../lib/network";
       $deployNestSpinning.style.display = "none";
       $deployNestStatic.style.display = "block";
       $finalizeRetry.classList.remove("hidden");
+      // Nothing tapped for the fee-budget prompts: a browser that refused
+      // one (Firefox, when this is not the active tab) or a closed prompt
+      // is not a failure. Say what is left; the tap that continues starts
+      // the prompts from a user gesture.
+      const refusal = withFeeAccount ? finalizeRefusal(fundingErr, feeStep) : null;
+      $finalizeRetryLabel.textContent = refusal ? "Continue" : "Try again";
+      if (refusal) {
+        $finalizeNote.textContent = finalizeContinueText(refusal.left);
+        $finalizeNote.classList.remove("hidden");
+        $finalizeRetry.scrollIntoView({ block: "nearest" });
+        return;
+      }
       showError(
         fundingErr instanceof Error
           ? `Couldn't finish setting up your wallet: ${fundingErr.message}`

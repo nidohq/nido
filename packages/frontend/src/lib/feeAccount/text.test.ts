@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNAVAILABLE_TEXT, closeProgressText, closedText, payerText, sweptText, turnOnText } from "./text";
+import { UNAVAILABLE_TEXT, closeProgressText, closedText, finalizeContinueText, payerText, sweptText, turnOnText } from "./text";
 
 describe("the Fees page's copy about who pays", () => {
   it("says a build without the fee account has it turned off, not that the network pays", () => {
@@ -63,5 +63,16 @@ describe("the Fees page's copy about F's balance once closed", () => {
 
   it("says F keeps its XLM where this browser has no key for it", () => {
     expect(sweptText(null)).toBe("Your fee account keeps its XLM: this browser has no key for it.");
+  });
+});
+
+describe("new-account setup's copy when its fee-budget prompts were refused or closed", () => {
+  it("says the Nido is created and funded, and how many confirmations are left", () => {
+    expect(finalizeContinueText(2)).toBe(
+      "Your Nido is created and funded. Two passkey confirmations are left to set up the budget that pays its network fees. Tap Continue when you're ready.",
+    );
+    expect(finalizeContinueText(1)).toBe(
+      "Your Nido is created and funded. One passkey confirmation is left to set up the budget that pays its network fees. Tap Continue when you're ready.",
+    );
   });
 });
