@@ -174,9 +174,9 @@ function feeFits(balance: bigint, unfunded: Unfunded | null): (fee: bigint) => v
  * ended, the account cannot fund it, or F cannot pay the refill's fee; it
  * then still pays. Either way F pays only while the fee leaves it
  * `REFILL_HEADROOM` above its reserve, so a later refill fits. Every fee F
- * pays is checked as refitted,
- * before F signs: one that does not fit is refused, as `FeeBudgetEnded`,
- * `FeeRefillFailed` or `FeeAccountTooLow` when F went without a refill.
+ * pays is checked as refitted, before F signs: one that does not fit is
+ * refused, as `FeeBudgetEnded`, `FeeRefillFailed` or `FeeAccountTooLow` when
+ * F went without a refill and as `FeeTooHigh` otherwise.
  */
 export async function feeAccountSubmitAndPoll(
   assembledTx: Transaction,
