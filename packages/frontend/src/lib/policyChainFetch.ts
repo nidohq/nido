@@ -295,6 +295,30 @@ export class NoRuleForContract extends Error {
   }
 }
 
+/** The rules chosen for one entry's contexts don't share one signer set, so
+ *  no single approval satisfies them all. */
+export class RulesNeedDifferentApprovals extends Error {
+  constructor(readonly ruleNames: string[]) {
+    super(
+      `This request touches contracts whose rules need different approvals ` +
+        `(rules ${ruleNames.map((n) => `"${n}"`).join(' and ')}), ` +
+        `so Nido can't sign it in one approval. Nothing was signed.`,
+    );
+    this.name = 'RulesNeedDifferentApprovals';
+  }
+}
+
+const signerSetOf = (rule: perch.ConfiguredRule): string =>
+  [
+    ...new Set(
+      rule.signers.map((sg) =>
+        sg.kind === 'external' ? `external:${sg.verifier}:${toHex(sg.key)}` : `delegated:${sg.address}`,
+      ),
+    ),
+  ]
+    .sort()
+    .join('|');
+
 /**
  * Pure selection over one configuration: for each context (a contract call,
  * in the entry's order, root first), a rule the passkey signs that the
@@ -303,7 +327,9 @@ export class NoRuleForContract extends Error {
  * scope). A rule is out when it is the recovery rule, expired before
  * `ledger`, or requires a different entry root. `null` when the passkey
  * signs no usable rule at all; `NoRuleForContract` names the first context
- * no rule covers. Exported for unit testing.
+ * no rule covers. One approval signs the whole entry, so the chosen rules
+ * must list the same signers and name the passkey under the same verifier:
+ * `RulesNeedDifferentApprovals` otherwise. Exported for unit testing.
  */
 export function selectContextRules(
   config: perch.Configuration,
@@ -329,10 +355,15 @@ export function selectContextRules(
     if (!pick) throw new NoRuleForContract(ctx.contract);
     return pick;
   });
+  const first = picks[0]!;
+  const rules = [...new Set(picks.map((p) => p.rule))];
+  if (picks.some((p) => p.verifier !== first.verifier || signerSetOf(p.rule) !== signerSetOf(first.rule))) {
+    throw new RulesNeedDifferentApprovals(rules.map((r) => r.name));
+  }
   return {
     ruleIds: picks.map((p) => p.rule.id),
-    rules: [...new Set(picks.map((p) => p.rule))],
-    verifier: picks[0]!.verifier,
+    rules,
+    verifier: first.verifier,
     revision: config.revision,
   };
 }

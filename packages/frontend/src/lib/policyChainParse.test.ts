@@ -3,6 +3,7 @@ import {
   chainRuleOf,
   NoRuleForContract,
   parseRule,
+  RulesNeedDifferentApprovals,
   selectContextRules,
   selectRemovableSigner,
   selectSignerRule,
@@ -251,6 +252,45 @@ describe("per-context rule selection for a dApp's authorization entry", () => {
     expect(selectContextRules(configOf(rule(6, "game", game, [key(1)], { validUntil: 100 })), owner, [call(game)], 100)?.ruleIds).toEqual([6]);
     const rooted = configOf(rule(7, "game", game, [key(1)], { authRoot: { contract: game, function: "play" } }));
     expect(selectContextRules(rooted, owner, [call(game)], 100)?.ruleIds).toEqual([7]);
+  });
+
+  const readable = /need different approvals \(rules "game" and "token"\), so Nido can't sign it in one approval/;
+  const refused = (config: ReturnType<typeof configOf>) => {
+    const select = () => selectContextRules(config, owner, [call(game), call(token, "transfer")], 100);
+    expect(select).toThrow(RulesNeedDifferentApprovals);
+    expect(select).toThrow(readable);
+    expect(select).toThrow("Nothing was signed.");
+  };
+
+  it("refuses an entry whose rules list different passkeys", () => {
+    refused(configOf(admin, rule(3, "game", game, [key(1), key(2)]), rule(4, "token", token, [key(1), key(3)])));
+  });
+
+  it("refuses an entry mixing a hybrid rule with a passkey-only rule", () => {
+    const hybrid = {
+      ...rule(3, "game", game, [key(1)]),
+      signers: [
+        { kind: "external" as const, verifier: "CVERIFIER", key: key(1) },
+        { kind: "external" as const, verifier: "CMLDSA", key: key(7) },
+      ],
+    };
+    refused(configOf(admin, hybrid, rule(4, "token", token, [key(1)])));
+  });
+
+  it("refuses an entry whose rules name the passkey under different verifiers", () => {
+    const elsewhere = {
+      ...rule(4, "token", token, []),
+      signers: [{ kind: "external" as const, verifier: "COTHERVERIFIER", key: key(1) }],
+    };
+    refused(configOf(admin, rule(3, "game", game, [key(1)]), elsewhere));
+  });
+
+  it("signs under distinct rules that list the same signers in another order", () => {
+    const config = configOf(admin, rule(3, "game", game, [key(1), key(2)]), rule(4, "token", token, [key(2), key(1)]));
+    const picked = selectContextRules(config, owner, [call(game), call(token, "transfer"), call(game, "settle")], 100);
+    expect(picked?.ruleIds).toEqual([3, 4, 3]);
+    expect(picked?.rules.map((r) => r.id)).toEqual([3, 4]);
+    expect(picked?.verifier).toBe("CVERIFIER");
   });
 
   it("is null when the passkey signs no usable rule at all", () => {
