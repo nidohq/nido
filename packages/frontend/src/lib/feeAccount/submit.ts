@@ -154,11 +154,12 @@ async function refill(
 type Unfunded = FeeBudgetEnded | FeeRefillFailed | FeeAccountTooLow;
 
 /**
- * Refuses a fee above what F can spend out of `balance`. When F went without
- * a refill it also keeps `REFILL_HEADROOM`, and the refusal is `unfunded`.
+ * Refuses a fee above what F can spend out of `balance`: everything above its
+ * reserve and `REFILL_HEADROOM`, so F can always pay its next refill's fee.
+ * When F went without a refill the refusal is `unfunded`.
  */
 function feeFits(balance: bigint, unfunded: Unfunded | null): (fee: bigint) => void {
-  const spendable = balance - FEE_ACCOUNT_RESERVE - (unfunded ? REFILL_HEADROOM : 0n);
+  const spendable = balance - FEE_ACCOUNT_RESERVE - REFILL_HEADROOM;
   return (fee) => {
     if (fee <= spendable) return;
     throw unfunded ?? new FeeTooHigh(fee, spendable);
@@ -171,8 +172,9 @@ function feeFits(balance: bigint, unfunded: Unfunded | null): (fee: bigint) => v
  * `low` and its entry is live, then re-simulate, sign and send
  * (`classicSubmitAndPoll`). F goes without a refill when the entry has
  * ended, the account cannot fund it, or F cannot pay the refill's fee; it
- * then still pays while the fee leaves it `REFILL_HEADROOM` above its
- * reserve, so a later refill fits. Every fee F pays is checked as refitted,
+ * then still pays. Either way F pays only while the fee leaves it
+ * `REFILL_HEADROOM` above its reserve, so a later refill fits. Every fee F
+ * pays is checked as refitted,
  * before F signs: one that does not fit is refused, as `FeeBudgetEnded`,
  * `FeeRefillFailed` or `FeeAccountTooLow` when F went without a refill.
  */

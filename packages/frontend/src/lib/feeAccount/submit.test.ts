@@ -40,6 +40,7 @@ vi.mock("../network", async (importOriginal) => ({
 
 import { FeeAccountTooLow, FeeBudgetEnded, FeeRefillFailed, FeeTooHigh, feeAccountSubmitAndPoll, withSequence } from "./submit";
 import type { EnrolledFeeAccount } from "./account";
+import { REFILL_HEADROOM } from "./config";
 
 function fnOf(tx: Transaction): string {
   const op = tx.operations[0] as unknown as { func: xdr.HostFunction };
@@ -223,8 +224,37 @@ describe("feeAccountSubmitAndPoll", () => {
       server({ balances: [3n * XLM] }),
     ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(FeeTooHigh);
-    expect((err as FeeTooHigh).spendable).toBe(2n * XLM);
+    expect((err as FeeTooHigh).spendable).toBe(2n * XLM - REFILL_HEADROOM);
     expect(h.submitted).toEqual([]);
+  });
+
+  it("keeps room for its next refill when F needs none: at 2 XLM, a fee leaving less than REFILL_HEADROOM is refused", async () => {
+    // F at `low` is not refilled; spending to its exact reserve would leave
+    // it unable to pay its own refill once it falls below `low`.
+    const err = await feeAccountSubmitAndPoll(
+      signedTx((XLM * 995n) / 1000n),
+      kp,
+      fee,
+      server({ balances: [2n * XLM] }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FeeTooHigh);
+    expect((err as FeeTooHigh).spendable).toBe(XLM - REFILL_HEADROOM);
+    expect(h.submitted).toEqual([]);
+
+    await feeAccountSubmitAndPoll(signedTx(XLM - REFILL_HEADROOM), kp, fee, server({ balances: [2n * XLM] }));
+    expect(h.submitted).toEqual([{ fn: "transfer", sequence: "501", signer: F }]);
+  });
+
+  it("keeps room for its next refill right after a refill: at 5 XLM, a fee near 4 XLM is refused", async () => {
+    const err = await feeAccountSubmitAndPoll(
+      signedTx((XLM * 3995n) / 1000n),
+      kp,
+      fee,
+      server({ balances: [XLM + XLM / 2n, 5n * XLM], sequence: "501" }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FeeTooHigh);
+    expect((err as FeeTooHigh).spendable).toBe(4n * XLM - REFILL_HEADROOM);
+    expect(h.submitted.map((s) => s.fn)).toEqual(["refill"]);
   });
 });
 
@@ -239,7 +269,7 @@ describe("feeAccountSubmitAndPoll: the fee F pays", () => {
     ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(FeeTooHigh);
     expect((err as FeeTooHigh).fee).toBe((XLM * 105n) / 100n);
-    expect((err as FeeTooHigh).spendable).toBe(XLM);
+    expect((err as FeeTooHigh).spendable).toBe(XLM - REFILL_HEADROOM);
     expect(h.submitted).toEqual([]);
   });
 
