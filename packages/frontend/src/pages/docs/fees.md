@@ -42,7 +42,10 @@ the Nido's transactions and has no authority over the Nido itself. It tops
 itself up from the Nido through a **fee budget** the owner approves:
 Perch's fee-budget contract lets it draw at most the budget's cap (50 XLM),
 only while it holds less than 2 XLM, back up to 5 XLM, and only until the
-budget expires (about six months).
+budget expires (about six months). Friendbot creates a fee account with far
+more than it needs, so when the fee account is turned on, and when it moves
+after a recovery, it sends the Nido everything above the few XLM it keeps
+(its reserve, one refill's target and one budget call).
 
 Who pays, by path:
 
@@ -58,8 +61,10 @@ Who pays, by path:
 On a build with the fee account on, the Fees page (`/fees/` on your Nido) shows the fee account's balance, how
 much of the budget it has spent and when the budget ends. From there you can
 renew a budget that ended or was used up, or close it for good and go back
-to the relayer. A closed budget never refills again; renewing opens a new
-one. After a recovery, the new passkey has a new fee account: the Fees page
+to the relayer. Closing also sends the fee account's XLM, above its reserve
+and one call, back to the Nido where this browser has the fee account's key;
+elsewhere the fee account keeps it. A closed budget never refills again;
+renewing opens a new one. After a recovery, the new passkey has a new fee account: the Fees page
 moves the budget to it, closing the replaced one first.
 
 ## Account creation and grants
