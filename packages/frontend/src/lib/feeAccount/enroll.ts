@@ -275,12 +275,13 @@ function feePayer(kp: Keypair, chain: FeeChain): () => Promise<Payer> {
   return async () => (budgetCallPayer(await chain.balance(kp.publicKey())) === 'fee-account' ? kp : 'classic');
 }
 
-const moveKey = (account: string) => nidoKey(`fee-account-move:${account}`);
+const moveKey = (account: string) => nidoKey(`fee-account-move:${FEE_BUDGET_CONTRACT}:${account}`);
 const defaultStore = (): Store | undefined => globalThis.localStorage;
 
 /** Mark `account` as recovered on this browser while it had `count`
  *  entries: those, opened before the recovery completed, have to move to
- *  the new passkey. */
+ *  the new passkey. The mark is kept per fee-budget contract, as the
+ *  record is: one made against another instance is never read here. */
 export function markFeeAccountMove(account: string, count: number, store: Store | undefined = defaultStore()): void {
   store?.setItem(moveKey(account), String(count));
 }

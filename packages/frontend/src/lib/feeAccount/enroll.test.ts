@@ -27,6 +27,8 @@ import { feeActions, formatXlm } from "./text";
 const XLM = 10_000_000n;
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 7));
 const PASSKEY = "ab".repeat(32);
+/** The testnet instance pinned before the repin. */
+const PREVIOUS_BUDGETS = "CAYP32PVC7JX6IAF3W7UEYQOCBQ2YVSTTPWHEU4E3YVPTVX7SHG4GZBL";
 const PRF = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 const F = feeAccount.deriveFeeKeypair(PRF).publicKey();
 
@@ -722,5 +724,26 @@ describe("moving the fee account after a recovery", () => {
     expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
     c.entries.push(entryFor(OTHER));
     expect((await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store)).toMove).toBe(0);
+  });
+
+  it.each([
+    ["the previous instance", `fee-account-move:${PREVIOUS_BUDGETS}:${ACCOUNT}`],
+    ["the account alone", `fee-account-move:${ACCOUNT}`],
+  ])("leaves the pinned instance's entries alone when a move was marked under %s", async (_name, rest) => {
+    for (const mark of ["1", "Infinity"]) {
+      const store = memStore();
+      store.setItem(nidoKey(rest), mark);
+      const c = fakeChain({ entries: [entryFor(OTHER)] });
+
+      expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
+      const view = await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store);
+      expect(view.toMove).toBe(0);
+      expect(feeActions(view)).toEqual(["turn-on"]);
+      await expect(
+        moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store }),
+      ).rejects.toThrow(/no move pending/);
+      expect(c.calls).toEqual([]);
+      expect(c.entries.map((e) => e.closed)).toEqual([false]);
+    }
   });
 });
