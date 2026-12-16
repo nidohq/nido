@@ -292,6 +292,16 @@ describe("a refused or closed passkey prompt at Finalizing", () => {
     expect(finalizeRefusal("NotAllowedError", "open")).toBeNull();
     expect(finalizeRefusal(null, null)).toBeNull();
   });
+
+  it("does not count a prompt refused outside open and approve", () => {
+    const refused = new DOMException("The request is not allowed.", "NotAllowedError");
+    expect(finalizeRefusal(refused, null)).toBeNull();
+    expect(finalizeRefusal(refused, "key")).toBeNull();
+    expect(finalizeRefusal(refused, "fund")).toBeNull();
+    expect(finalizeRefusal(refused, "done")).toBeNull();
+    expect(finalizeRefusal(refused, "open")).toEqual({ left: 2 });
+    expect(finalizeRefusal(refused, "approve")).toEqual({ left: 1 });
+  });
 });
 
 describe("an F derived from create()'s PRF output", () => {

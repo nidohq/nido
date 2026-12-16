@@ -113,11 +113,15 @@ export async function finishNewFeeAccount(
 
 /** What is left after `finishNewFeeAccount` threw `err`, its last step
  *  `step`, when `err` is a passkey prompt the browser refused or the user
- *  closed (WebAuthn's `NotAllowedError` or `AbortError`): the confirmations
- *  that finish it, two (open, then approve) or one (approve, the entry
- *  already open). `null` for any other failure. */
+ *  closed (WebAuthn's `NotAllowedError` or `AbortError`) at one of the two
+ *  prompts `finishNewFeeAccount` itself makes: two confirmations (open,
+ *  then approve) or one (approve, the entry already open). `null` for any
+ *  other failure, a prompt refused at any other step included (the PRF
+ *  read that comes before it after a reload). */
 export function finalizeRefusal(err: unknown, step: EnrollStep | null): { left: 1 | 2 } | null {
   const name = typeof err === 'object' && err !== null ? (err as { name?: unknown }).name : undefined;
   if (name !== 'NotAllowedError' && name !== 'AbortError') return null;
-  return { left: step === 'approve' ? 1 : 2 };
+  if (step === 'open') return { left: 2 };
+  if (step === 'approve') return { left: 1 };
+  return null;
 }
