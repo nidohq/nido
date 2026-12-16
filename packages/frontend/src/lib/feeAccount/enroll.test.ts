@@ -7,6 +7,7 @@ import {
   budgetCallPayer,
   budgetState,
   enrollFeeAccount,
+  closeReadsPrf,
   enrollPrf,
   ledgerDate,
   closeFeeBudget,
@@ -280,6 +281,51 @@ describe("enrollFeeAccount", () => {
       enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store }),
     ).rejects.toThrow(/allowance did not reach the chain/);
     expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBeNull();
+  });
+});
+
+describe("closeReadsPrf, against the PRF reads a Fees page close makes", () => {
+  const FIREFOX_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0";
+  const CHROME_MAC =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+  /** A close as the Fees page runs it (its PRF read through `enrollPrf`):
+   *  what `closeReadsPrf` said beforehand, and how often the passkey was
+   *  then asked for the PRF output. */
+  async function close(source: feeAccount.FeeKeySource, userAgent: string, kept?: Keypair) {
+    const t = fakeChain({ balances: { [F]: 4n * XLM }, entries: [entryFor(F)] });
+    const store = memStore();
+    const record = feeAccount.feeAccountRecord(F, source, 0);
+    feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, record, store);
+    if (kept) feeAccount.keepFeeKeypair(ACCOUNT, PASSKEY, kept, store);
+    const said = closeReadsPrf(ACCOUNT, PASSKEY, record, userAgent, store);
+    let asked = 0;
+    const read = async () => {
+      asked++;
+      return PRF;
+    };
+    await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: () => enrollPrf(record, read, userAgent, store), store });
+    return { said, asked };
+  }
+
+  it("says a passkey-derived F whose key is not kept here is read from the passkey", async () => {
+    expect(await close("prf-v1", CHROME_MAC)).toEqual({ said: true, asked: 1 });
+  });
+
+  it("says no read where this browser keeps the passkey-derived F's key", async () => {
+    expect(await close("prf-v1", CHROME_MAC, feeAccount.deriveFeeKeypair(PRF))).toEqual({ said: false, asked: 0 });
+  });
+
+  it("says a read where the key kept here is another F's", async () => {
+    expect(await close("prf-v1", CHROME_MAC, Keypair.random())).toEqual({ said: true, asked: 1 });
+  });
+
+  it("says no read in Firefox on a Mac, which would ask security keys alone", async () => {
+    expect(await close("prf-v1", FIREFOX_MAC)).toEqual({ said: false, asked: 0 });
+  });
+
+  it("says no read for an F recorded as kept in this browser", async () => {
+    expect(await close("local", CHROME_MAC)).toEqual({ said: false, asked: 0 });
   });
 });
 

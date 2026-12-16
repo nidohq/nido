@@ -289,10 +289,35 @@ export async function renewFeeBudget(
   return next;
 }
 
+/** The key this browser keeps for the record's F, or `null`. Reads, never
+ *  makes, a kept key. */
+function keptKeyFor(
+  account: string,
+  passkey: string,
+  record: feeAccount.FeeAccountRecord,
+  store?: Store,
+): Keypair | null {
+  const kept = feeAccount.keptFeeKeypair(account, passkey, store);
+  return kept?.publicKey() === record.feeAccount ? kept : null;
+}
+
+/** Whether closing asks the passkey for F's PRF output, a prompt of its
+ *  own: only for a `prf-v1` F whose key this browser does not keep, in a
+ *  browser that can be asked (`enrollPrf`). */
+export function closeReadsPrf(
+  account: string,
+  passkey: string,
+  record: feeAccount.FeeAccountRecord,
+  userAgent: string = currentUserAgent(),
+  store?: Store,
+): boolean {
+  if (record.source !== 'prf-v1' || keptKeyFor(account, passkey, record, store)) return false;
+  return !prfBlockedHere(userAgent, store);
+}
+
 /** F's key where this browser has it, for the record's F: a key this
- *  browser keeps for F, else (prf-v1) the passkey's PRF output. Reads, never
- *  makes, a kept key, and asks for the PRF output only when no kept key is
- *  F's. */
+ *  browser keeps for F, else (prf-v1) the passkey's PRF output, asked for
+ *  only when no kept key is F's. */
 async function feeKeyHere(
   account: string,
   passkey: string,
@@ -300,8 +325,8 @@ async function feeKeyHere(
   readPrf: () => Promise<Uint8Array | null>,
   store?: Store,
 ): Promise<Keypair | null> {
-  const kept = feeAccount.keptFeeKeypair(account, passkey, store);
-  if (kept?.publicKey() === record.feeAccount) return kept;
+  const kept = keptKeyFor(account, passkey, record, store);
+  if (kept) return kept;
   if (record.source !== 'prf-v1') return null;
   const prf = await readPrf();
   const derived = prf ? feeAccount.deriveFeeKeypair(prf) : null;

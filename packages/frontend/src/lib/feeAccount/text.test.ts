@@ -20,21 +20,21 @@ describe("the Fees page's copy about who pays", () => {
 });
 
 describe("the Fees page's copy while closing", () => {
-  it("announces both passkey prompts of a passkey-derived fee account whose entry is still open", () => {
-    expect(closeProgressText("prf-v1", false)).toBe(
+  it("announces both passkey prompts where the fee account's key is read from the passkey and the entry is still open", () => {
+    expect(closeProgressText(true, false)).toBe(
       "Confirm twice with your passkey: once to reach your fee account so its XLM comes back to your Nido, once to end the budget…",
     );
   });
 
-  it("announces the one prompt that reaches a passkey-derived fee account whose entry is already closed", () => {
-    expect(closeProgressText("prf-v1", true)).toBe(
+  it("announces the one prompt that reads the fee account's key where the entry is already closed", () => {
+    expect(closeProgressText(true, true)).toBe(
       "Confirm with your passkey so your fee account's XLM comes back to your Nido…",
     );
   });
 
-  it("announces only the close for a fee account whose key this browser keeps", () => {
-    expect(closeProgressText("local", false)).toBe("Confirm ending the budget with your passkey…");
-    expect(closeProgressText("local", true)).toBeNull();
+  it("announces only the close where the fee account's key is not read from the passkey", () => {
+    expect(closeProgressText(false, false)).toBe("Confirm ending the budget with your passkey…");
+    expect(closeProgressText(false, true)).toBeNull();
   });
 });
 

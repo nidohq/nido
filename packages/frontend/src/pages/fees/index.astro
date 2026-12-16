@@ -70,6 +70,7 @@ import Icon from '../../components/Icon.astro';
   import { rpcFeeChain } from '../../lib/feeAccount/chain.js';
   import {
     enrollFeeAccount,
+    closeReadsPrf,
     enrollPrf,
     ledgerDate,
     closeFeeBudget,
@@ -145,7 +146,7 @@ import Icon from '../../components/Icon.astro';
     async function render(): Promise<void> {
       const view = await readFeeAccountView(acct, passkey, chain);
       const entryClosed = view.entry?.state === 'closed';
-      closeProgress = view.record ? closeProgressText(view.record.source, entryClosed) : null;
+      closeProgress = view.record ? closeProgressText(closeReadsPrf(acct, passkey, view.record), entryClosed) : null;
       buttons.close.textContent = entryClosed
         ? 'Stop paying from your fee account'
         : 'End the budget for good and stop paying from it';

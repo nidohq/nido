@@ -16,9 +16,9 @@
  * 3. F submits the factory's `create_account` (`NewAccountChain.invokeAs`)
  *    and, for a hybrid account, the account's first document.
  * 4. `finishNewFeeAccount`: F sends the account its starting balance,
- *    keeping its reserve and the budget's `target`, then `enrollFeeAccount`
- *    opens the account's entry and approves its allowance, two passkey
- *    prompts, paid by F.
+ *    keeping its reserve, the budget's `target` and one budget call
+ *    (`FEE_ACCOUNT_KEEPS`), then `enrollFeeAccount` opens the account's
+ *    entry and approves its allowance, two passkey prompts, paid by F.
  *
  * Every step can run again: F is created once, the starting balance moves
  * only while F holds more than it keeps, and enrollment adopts the entry an
