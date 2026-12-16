@@ -186,11 +186,20 @@ async function approveAllowance(account: string, fee: string, payer: () => Promi
   }
 }
 
+/** F does not exist on chain yet, and this caller does not fund it: the
+ *  person sends it XLM first ("Fund your Nido"). Nothing was sent. */
+export class FeeAccountNotFunded extends Error {
+  constructor(readonly feeAccount: string) {
+    super('Your fee account has no XLM yet. Fund it to finish setting up.');
+    this.name = 'FeeAccountNotFunded';
+  }
+}
+
 /** F for `account` and `passkey`: derived from the passkey's PRF output, or
  *  a key kept in this browser where it has none. An F not yet recorded is
  *  recorded before anything is on chain, not yet enrolled, so a reload finds
  *  the same F; a record of the same F is kept as it is. Friendbot creates F
- *  if it does not exist. */
+ *  if it does not exist (unless `fund` is false). */
 export async function createFeeAccount(
   account: string,
   passkey: string,
@@ -201,6 +210,10 @@ export async function createFeeAccount(
      *  yet: keep F's key in this browser too (`keepFeeKeypair`), so F stays
      *  usable if a later read gives another. */
     keep?: boolean;
+    /** Have Friendbot create F when it does not exist yet (default). New
+     *  accounts pass `false`: the person funds F on the "Fund your Nido"
+     *  screen before setup, so F must already exist. */
+    fund?: boolean;
     store?: Store;
     onStep?(step: EnrollStep): void;
   },
@@ -215,6 +228,7 @@ export async function createFeeAccount(
   }
 
   if ((await chain.balance(fee)) === null) {
+    if (deps.fund === false) throw new FeeAccountNotFunded(fee);
     deps.onStep?.('fund');
     await chain.fund(fee);
     if ((await chain.balance(fee)) === null) throw new Error('The fee account was not created.');
