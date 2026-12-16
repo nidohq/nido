@@ -116,6 +116,12 @@ every call the account would authorize, sub-calls included, and refuses:
 
 - a transaction or auth entry that has the account call one of its own
   functions (`apply_doc`, `execute`, …) or deploy a contract in its name;
+- for `signTransaction`: a call on a contract that no rule on the account lets
+  the passkey approve. Each call the account authorizes is signed under a rule
+  scoped to that call's contract; the account's own admin rule covers only the
+  account itself, so the user needs a rule for your contract first. The error
+  names the contract. A transaction whose calls fall under rules with
+  different signers is refused too;
 - a request for a network other than the wallet's (testnet);
 - for `signAuthEntry`: anything but a Soroban authorization preimage, or one
   whose `signatureExpirationLedger` is already past or more than 720 ledgers
