@@ -257,7 +257,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   } from '../../lib/spendingLimitParams';
   import { stroopsToXlm } from '../../lib/money.js';
   import { runSign } from '../../lib/signing/runSign';
-  import { relayerOutcomeBlocksRetry } from '../../lib/relayerClient';
+  import { submitOutcomeBlocksRetry } from '../../lib/signing/submit';
   import { mountSteps } from '../../lib/progressSteps';
   import { EXPLORER_BASE, latestLedgerSequence } from '../../lib/network.js';
 
@@ -1188,8 +1188,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
         // fresh-payment retry (a lying/faulty relayer could induce a duplicate
         // payment). Name claims reconcile their own outcome on-chain below
         // (classifyClaim), so those are allowed through.
-        const uncertain =
-          e?.name === 'RelayerError' && relayerOutcomeBlocksRetry(e?.code, Boolean(claimName));
+        const uncertain = submitOutcomeBlocksRetry(err, Boolean(claimName));
         if (uncertain) {
           // The tx may still have landed — do NOT re-enable approve (double-send
           // risk). Keep the progress view so the ticker stays visible; surface
@@ -1199,7 +1198,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
           const explorerLink = hash && /^[0-9a-f]{64}$/i.test(hash)
             ? ` <a href="${EXPLORER_BASE}/tx/${hash}" target="_blank" rel="noopener">Check status on Stellar Expert →</a>`
             : '';
-          $err.innerHTML = e?.code === 'WAIT_TIMEOUT'
+          $err.innerHTML = e?.code === 'WAIT_TIMEOUT' || e?.name === 'SubmitOutcomeUnknown'
             ? `Still waiting for the network — this transaction may yet go through. Check the result before trying again.${explorerLink}`
             : `We couldn't confirm what happened to this transaction on-chain. Check whether it went through before trying again — retrying could pay twice.${explorerLink}`;
           $err.style.display = 'block';

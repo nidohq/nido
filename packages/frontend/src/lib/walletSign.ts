@@ -277,8 +277,9 @@ export async function signTransactionXdr(args: {
   // SECURITY (F6): on the relayer path runSign ships the signed auth entry to
   // the external Channels relayer, so bound its validity to the same tight
   // ~10-minute window primaryPasskeySigner uses: a relayer holding the body
-  // can't replay it for ~14h. On the fee-account path it never leaves the
-  // browser. The offset MUST be identical between buildAuthHash and the
+  // can't replay it for ~14h. On the fee-account path the signed entry goes
+  // to the RPC server for simulation and submission and no relayer holds it,
+  // so it keeps the default. The offset MUST be identical between buildAuthHash and the
   // injector(s) or the digest the contract recomputes won't match this
   // signature.
   const expirationOffset = signatureExpirationOffset(args.path);

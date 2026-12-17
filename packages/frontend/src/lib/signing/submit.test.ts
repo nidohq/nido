@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { classicSubmitAndPoll, relayerSubmitAndConfirm } from "./submit";
+import { SubmitOutcomeUnknown, classicSubmitAndPoll, relayerSubmitAndConfirm, submitOutcomeBlocksRetry } from "./submit";
 import { RelayerError, relayerOutcomeBlocksRetry } from "../relayerClient";
 import {
   TransactionBuilder,
@@ -272,5 +272,95 @@ describe("classicSubmitAndPoll: checking the refitted fee", () => {
     await classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server);
     expect(s.sent).toHaveLength(1);
     expect(s.sent[0]!.fee).toBe("5100");
+  });
+});
+
+// Once sendTransaction answers PENDING the network holds the signed
+// transaction: without a result read from the chain it may still land, and a
+// second approval would sign a new nonce and run the action twice.
+describe("classicSubmitAndPoll: an accepted transaction whose result can't be read", () => {
+  const submitter = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 5));
+  const HASH = "ab".repeat(32);
+
+  function server(opts: { send?: string; poll: () => Promise<{ status: string }> }) {
+    return {
+      simulateTransaction: async () => ({
+        _parsed: true,
+        latestLedger: 1,
+        minResourceFee: "100",
+        transactionData: new SorobanDataBuilder(),
+        result: { auth: [], retval: xdr.ScVal.scvVoid() },
+        events: [],
+      }),
+      sendTransaction: async () => ({ status: opts.send ?? "PENDING", hash: HASH }),
+      getTransaction: opts.poll,
+    } as unknown as rpc.Server;
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  it("throws SubmitOutcomeUnknown with the hash when polling ends still NOT_FOUND", async () => {
+    vi.useFakeTimers();
+    const poll = vi.fn(async () => ({ status: "NOT_FOUND" }));
+    const run = classicSubmitAndPoll(fakeSignedTx(), submitter, server({ poll })).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const err = await run;
+    expect(err).toBeInstanceOf(SubmitOutcomeUnknown);
+    expect((err as SubmitOutcomeUnknown).name).toBe("SubmitOutcomeUnknown");
+    expect((err as SubmitOutcomeUnknown).details.hash).toBe(HASH);
+    expect(poll.mock.calls.length).toBeGreaterThan(1);
+    expect(submitOutcomeBlocksRetry(err)).toBe(true);
+  });
+
+  it("throws SubmitOutcomeUnknown with the hash when a poll request fails", async () => {
+    const err = await classicSubmitAndPoll(
+      fakeSignedTx(),
+      submitter,
+      server({
+        poll: async () => {
+          throw new TypeError("Failed to fetch");
+        },
+      }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SubmitOutcomeUnknown);
+    expect((err as SubmitOutcomeUnknown).details.hash).toBe(HASH);
+    // Blocks a second approval, for a name claim too.
+    expect(submitOutcomeBlocksRetry(err)).toBe(true);
+    expect(submitOutcomeBlocksRetry(err, true)).toBe(true);
+  });
+
+  it("a transaction that failed on-chain is a plain error: it can be approved again", async () => {
+    const err = await classicSubmitAndPoll(
+      fakeSignedTx(),
+      submitter,
+      server({ poll: async () => ({ status: "FAILED" }) }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(SubmitOutcomeUnknown);
+    expect((err as Error).message).toBe(`Tx ${HASH} FAILED`);
+    expect(submitOutcomeBlocksRetry(err)).toBe(false);
+  });
+
+  it.each(["ERROR", "DUPLICATE", "TRY_AGAIN_LATER"])("a submit answered %s is a plain error and is never polled", async (send) => {
+    const poll = vi.fn(async () => ({ status: "SUCCESS" }));
+    const err = await classicSubmitAndPoll(fakeSignedTx(), submitter, server({ send, poll })).catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(SubmitOutcomeUnknown);
+    expect(submitOutcomeBlocksRetry(err)).toBe(false);
+    expect(poll).not.toHaveBeenCalled();
+  });
+});
+
+describe("submitOutcomeBlocksRetry", () => {
+  it("decides a RelayerError as relayerOutcomeBlocksRetry does", () => {
+    expect(submitOutcomeBlocksRetry(new RelayerError("x", "WAIT_TIMEOUT"), true)).toBe(true);
+    expect(submitOutcomeBlocksRetry(new RelayerError("x", "SUBMIT_UNKNOWN"))).toBe(true);
+    expect(submitOutcomeBlocksRetry(new RelayerError("x", "SUBMIT_UNKNOWN"), true)).toBe(false);
+    expect(submitOutcomeBlocksRetry(new RelayerError("x", "INVALID_PARAMS"))).toBe(false);
+  });
+
+  it("does not block on an error raised before anything was sent", () => {
+    expect(submitOutcomeBlocksRetry(new Error("Final simulation failed: boom"))).toBe(false);
+    expect(submitOutcomeBlocksRetry("cancelled")).toBe(false);
+    expect(submitOutcomeBlocksRetry(null)).toBe(false);
   });
 });

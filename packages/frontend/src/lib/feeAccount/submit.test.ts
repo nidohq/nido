@@ -23,16 +23,23 @@ const h = vi.hoisted(() => ({
   refitExtra: 0n,
   /** What it adds to a refill's fee. */
   refillExtra: 0n,
+  /** Calls (by function name) the network accepts without a readable result. */
+  unknownOutcome: [] as string[],
 }));
 
-vi.mock("../signing/submit", () => ({
-  classicSubmitAndPoll: async (tx: Transaction, kp: Keypair, _server: unknown, checkFee?: (fee: bigint) => void) => {
-    const fn = fnOf(tx);
-    checkFee?.(BigInt(tx.fee) + (fn === "refill" ? h.refillExtra : h.refitExtra));
-    h.submitted.push({ fn, sequence: tx.sequence, signer: kp.publicKey() });
-    return { status: "PENDING", hash: "h" };
-  },
-}));
+vi.mock("../signing/submit", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("../signing/submit");
+  return {
+    SubmitOutcomeUnknown: real.SubmitOutcomeUnknown,
+    classicSubmitAndPoll: async (tx: Transaction, kp: Keypair, _server: unknown, checkFee?: (fee: bigint) => void) => {
+      const fn = fnOf(tx);
+      checkFee?.(BigInt(tx.fee) + (fn === "refill" ? h.refillExtra : h.refitExtra));
+      h.submitted.push({ fn, sequence: tx.sequence, signer: kp.publicKey() });
+      if (h.unknownOutcome.includes(fn)) throw new real.SubmitOutcomeUnknown("h", "Tx h NOT_FOUND");
+      return { status: "PENDING", hash: "h" };
+    },
+  };
+});
 vi.mock("../network", async (importOriginal) => ({
   ...((await importOriginal()) as object),
   NETWORK_NAME: "testnet",
@@ -49,6 +56,7 @@ import {
   feeAccountSubmitAndPoll,
   withSequence,
 } from "./submit";
+import { SubmitOutcomeUnknown } from "../signing/submit";
 import type { EnrolledFeeAccount } from "./account";
 import { REFILL_HEADROOM } from "./config";
 
@@ -129,12 +137,31 @@ beforeEach(() => {
   h.ledger = 1000;
   h.refitExtra = 0n;
   h.refillExtra = 0n;
+  h.unknownOutcome = [];
 });
 
 describe("feeAccountSubmitAndPoll", () => {
   it("submits straight from F when it is at or above low", async () => {
     await feeAccountSubmitAndPoll(signedTx(XLM / 10n), kp, fee, server({ balances: [3n * XLM] }));
     expect(h.submitted).toEqual([{ fn: "transfer", sequence: "501", signer: F }]);
+  });
+
+  it("a refill with an unknown outcome is a plain error: the action was not sent, so it can be approved again", async () => {
+    h.unknownOutcome = ["refill"];
+    const err = await feeAccountSubmitAndPoll(signedTx(XLM / 10n), kp, fee, server({ balances: [XLM + XLM / 2n, 5n * XLM] })).catch(
+      (e: unknown) => e,
+    );
+    expect(h.submitted.map((s) => s.fn)).toEqual(["refill"]);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(SubmitOutcomeUnknown);
+    expect((err as Error).name).not.toBe("SubmitOutcomeUnknown");
+  });
+
+  it("the action's own unknown outcome reaches the caller as SubmitOutcomeUnknown", async () => {
+    h.unknownOutcome = ["transfer"];
+    await expect(
+      feeAccountSubmitAndPoll(signedTx(XLM / 10n), kp, fee, server({ balances: [3n * XLM] })),
+    ).rejects.toBeInstanceOf(SubmitOutcomeUnknown);
   });
 
   it("refills F first when it is below low, then submits at F's next sequence", async () => {

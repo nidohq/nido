@@ -14,7 +14,7 @@
 import { Account, Address, Contract, Keypair, Operation, Transaction, TransactionBuilder, rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
 import { feeAccount } from '@nidohq/passkey-sdk';
 import { NATIVE_SAC_ID, NETWORK_PASSPHRASE, latestLedgerSequence } from '../network';
-import { classicSubmitAndPoll } from '../signing/submit';
+import { SubmitOutcomeUnknown, classicSubmitAndPoll } from '../signing/submit';
 import { accountAuthEntry } from '../signing/authReview';
 import { FEE_ACCOUNT_INCLUSION_FEE, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT, REFILL_HEADROOM } from './config';
 import type { EnrolledFeeAccount } from './account';
@@ -145,7 +145,9 @@ export function feeAccountInvocation(signed: Transaction, account: string, f: st
 /**
  * F's `refill(C, index)`, submitted and confirmed. Returns the failure,
  * with nothing sent, when the account cannot fund it (simulation fails) or
- * F cannot pay the refill's fee out of `balance`.
+ * F cannot pay the refill's fee out of `balance`. A refill whose outcome is
+ * unknown throws a plain error: the action itself was not sent, so it can
+ * be approved again.
  */
 async function refill(
   server: rpc.Server,
@@ -171,6 +173,9 @@ async function refill(
     });
   } catch (e) {
     if (e === tooLow) return tooLow;
+    if (e instanceof SubmitOutcomeUnknown) {
+      throw new Error(`Your Nido's fee account refill was sent but not confirmed, so nothing else was sent. (${e.message})`);
+    }
     throw e;
   }
   return null;

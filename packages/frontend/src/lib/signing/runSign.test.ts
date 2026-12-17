@@ -6,6 +6,8 @@ const h = vi.hoisted(() => ({
   /** What the passkey prompt's PRF evaluation gives. */
   prf: new Uint8Array(32).fill(1) as Uint8Array | null,
   keyError: null as Error | null,
+  /** What F's submit does, when not the default confirmed send. */
+  feeSubmit: null as (() => Promise<unknown>) | null,
 }));
 
 vi.mock("../walletSign.js", () => ({
@@ -25,19 +27,28 @@ vi.mock("../feeAccount/account", () => ({
 }));
 vi.mock("../feeAccount/submit", () => ({
   feeAccountInvocation: vi.fn((_tx: unknown, account: string, f: string) => ({ __fromF: f, account })),
-  feeAccountSubmitAndPoll: vi.fn(async () => ({ status: "PENDING", hash: "feehash" })),
+  feeAccountSubmitAndPoll: vi.fn(async () => (h.feeSubmit ? h.feeSubmit() : { status: "PENDING", hash: "feehash" })),
 }));
-vi.mock("./submit", () => ({ relayerSubmitAndConfirm: vi.fn(async () => ({ hash: "dapphash" })) }));
+vi.mock("./submit", async (orig) => ({
+  ...(await orig<typeof import("./submit")>()),
+  relayerSubmitAndConfirm: vi.fn(async () => ({ hash: "dapphash" })),
+}));
 vi.mock("../primaryPasskeySigner", () => ({ signAndSubmit: vi.fn(async () => ({ hash: "ownhash" })) }));
 vi.mock("./operationBuilders", () => ({ buildOperation: vi.fn(async () => ({ __op: true })) }));
 vi.mock("@stellar/stellar-sdk", async (orig) => {
   const real = await orig<any>();
-  return { ...real, TransactionBuilder: { ...real.TransactionBuilder, fromXDR: () => ({ __tx: true }) } };
+  class TransactionBuilder extends real.TransactionBuilder {
+    static fromXDR() {
+      return { __tx: true };
+    }
+  }
+  return { ...real, TransactionBuilder };
 });
 
 import { runSign } from "./runSign";
 import { signTransactionXdr } from "../walletSign.js";
-import { relayerSubmitAndConfirm } from "./submit";
+import { Account, Contract, Keypair, Networks, SorobanDataBuilder, TransactionBuilder, xdr, type rpc } from "@stellar/stellar-sdk";
+import { classicSubmitAndPoll, relayerSubmitAndConfirm, submitOutcomeBlocksRetry } from "./submit";
 import { feeKeypairFor } from "../feeAccount/account";
 import { feeAccountInvocation, feeAccountSubmitAndPoll } from "../feeAccount/submit";
 const C1 = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
@@ -55,6 +66,7 @@ describe("runSign", () => {
     h.path = "relayer";
     h.prf = new Uint8Array(32).fill(1);
     h.keyError = null;
+    h.feeSubmit = null;
   });
   it("own action: builds op, signs+submits, returns hash", async () => {
     const out = await runSign({
@@ -118,5 +130,51 @@ describe("runSign", () => {
     await expect(runSign(dappReq, { reviewedInvocationXdr: "TREE" })).rejects.toThrow(/nothing was sent/);
     expect(feeAccountSubmitAndPoll).not.toHaveBeenCalled();
     expect(relayerSubmitAndConfirm).not.toHaveBeenCalled();
+  });
+
+  // The double-approve sequence: F's transaction is accepted, reading its
+  // result fails, and the user would approve again. The first may still land,
+  // so the page's retry decision must refuse the second approval.
+  it("dapp raw-xdr on the fee-account path: an accepted submit whose result can't be read blocks a second approval", async () => {
+    h.path = "fee-account";
+    const HASH = "cd".repeat(32);
+    const f = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 9));
+    const fromF = new TransactionBuilder(new Account(f.publicKey(), "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .addOperation(new Contract(C1).call("noop"))
+      .setTimeout(0)
+      .build();
+    const sent: string[] = [];
+    const server = {
+      simulateTransaction: async () => ({
+        _parsed: true,
+        latestLedger: 1,
+        minResourceFee: "100",
+        transactionData: new SorobanDataBuilder(),
+        result: { auth: [], retval: xdr.ScVal.scvVoid() },
+        events: [],
+      }),
+      sendTransaction: async () => {
+        sent.push(HASH);
+        return { status: "PENDING", hash: HASH };
+      },
+      getTransaction: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    } as unknown as rpc.Server;
+    h.feeSubmit = () => classicSubmitAndPoll(fromF, f, server);
+
+    const err = await runSign(dappReq, { reviewedInvocationXdr: "TREE" }).catch((e: unknown) => e);
+    expect(sent).toEqual([HASH]);
+    expect((err as { name: string }).name).toBe("SubmitOutcomeUnknown");
+    expect((err as { details: { hash: string } }).details.hash).toBe(HASH);
+    expect(submitOutcomeBlocksRetry(err)).toBe(true);
+  });
+
+  it("dapp raw-xdr on the fee-account path: a failure before anything is sent leaves approval open", async () => {
+    h.path = "fee-account";
+    h.keyError = new Error("This passkey gave no key for your Nido's fee account here, so nothing was sent.");
+    const err = await runSign(dappReq, { reviewedInvocationXdr: "TREE" }).catch((e: unknown) => e);
+    expect(feeAccountSubmitAndPoll).not.toHaveBeenCalled();
+    expect(submitOutcomeBlocksRetry(err)).toBe(false);
   });
 });
