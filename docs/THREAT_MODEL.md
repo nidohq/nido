@@ -263,7 +263,10 @@ and infrastructure bring.
       signs only a Soroban authorization preimage for its own network,
       expiring within 720 ledgers (about an hour), whose tree passes the same
       rules; the page shows the tree and says what the signature allows and
-      until when.
+      until when. On an account with a post-quantum key, the same prompt
+      also signs with the key derived from it, and the result is the
+      complete `AuthPayload` with both signatures: still a bearer
+      authorization, under the same limits.
     - **Network.** A request naming any other network passphrase is refused.
     - **Grants.** The grant card describes each contract-scoped rule the
       request adds or changes, one card per rule; a request that changes an

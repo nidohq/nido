@@ -119,12 +119,25 @@ every call the account would authorize, sub-calls included, and refuses:
 - a request for a network other than the wallet's (testnet);
 - for `signAuthEntry`: anything but a Soroban authorization preimage, or one
   whose `signatureExpirationLedger` is already past or more than 720 ledgers
-  (about an hour) ahead. Build auth entries with a short expiry;
-- `signAuthEntry` for an account with a post-quantum key (the default for new
-  testnet accounts where the passkey supports it). Such an account approves
-  with two signatures, and an auth-entry signature can carry only the
-  passkey's. Send the whole transaction with `signTransaction` instead, which
-  attaches both. `signMessage` still works: it uses the passkey alone.
+  (about an hour) ahead. Build auth entries with a short expiry.
+
+**What `signAuthEntry` returns.** `signedAuthEntry` is base64url-encoded JSON
+whose `type` says what it holds:
+
+- `nido-webauthn-assertion` (a passkey-only account): the passkey's WebAuthn
+  assertion (`publicKey`, `authenticatorData`, `clientData`, `signature`, all
+  hex). You build the account's `AuthPayload` from it, with the rule id the
+  digest was computed over in `context_rule_ids`.
+- `nido-auth-payload` (an account with a post-quantum key, the default for new
+  testnet accounts where the passkey supports it): `{ v: 1, authPayload }`,
+  where `authPayload` is the base64 XDR of the complete `AuthPayload` `ScVal`,
+  holding both the passkey's and the post-quantum key's signatures. Set it as
+  the entry's `SorobanAddressCredentials.signature`, unchanged, with the nonce
+  and `signatureExpirationLedger` of the preimage you sent. It is about 10 KB
+  (the post-quantum signature is about 5.3 KB), which matters only on the
+  full-page-redirect fallback, where it travels in the return URL.
+
+`signMessage` uses the passkey alone on every account.
 
 **Soroban only.** `signTransaction` expects a Soroban transaction (a single
 `InvokeHostFunction` op): it simulates to find the smart account's auth entry,

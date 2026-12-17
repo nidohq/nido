@@ -60,7 +60,11 @@ delegate flow uses).
 - **`signTransaction` / `signMessage` / `signAuthEntry`** open
   `<account>.<base>/sign/` in a popup and run the **primary-passkey ceremony**
   there (WebAuthn `rpId` must match the account subdomain, so the ceremony has
-  to run at that origin). The signed artifact is posted back.
+  to run at that origin). The signed artifact is posted back. For
+  `signAuthEntry` it is base64url JSON: a WebAuthn assertion
+  (`type: 'nido-webauthn-assertion'`) for a passkey-only account, or the
+  complete `AuthPayload` XDR (`type: 'nido-auth-payload'`) for an account with
+  a post-quantum key. See `docs/ADD-NIDO-TO-DAPP.md`.
 - **Round-trip transport: popup + `postMessage`.** The kit's methods are
   Promises that must *resolve with a value*, which a full-page redirect can't
   do (it tears down the calling page). So the wallet pages post their result

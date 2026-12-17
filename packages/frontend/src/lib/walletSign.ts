@@ -577,21 +577,30 @@ export async function signMessageRaw(args: { account: string; message: string })
   return passkeyAssertEnvelope(args.account, digest);
 }
 
-/** Why `signAuthEntry` can't sign for a hybrid account. */
-export const HYBRID_AUTH_ENTRY =
-  'This Nido approves with two signatures, its passkey and its post-quantum key, and an ' +
-  "auth-entry signature can only carry the passkey's. Ask the app to send the whole " +
-  'transaction (signTransaction) instead.';
+/** What `signAuthEntry` returns for a hybrid account: the complete
+ *  `AuthPayload` (the passkey's and the derived ML-DSA key's signatures over
+ *  one digest), as the base64 `ScVal` XDR the app sets as the auth entry's
+ *  address credentials' `signature`. */
+export interface AuthPayloadEnvelope {
+  type: 'nido-auth-payload';
+  v: 1;
+  authPayload: string;
+}
 
 /**
  * Sign a Soroban auth-entry preimage with the primary passkey, after the
  * checks in `reviewAuthEntry` and `authEntryExpiryProblem`. `authEntryXdr`
  * is the base64 XDR of a `HashIdPreimageSorobanAuthorization`; we SHA-256 it to
- * the signature payload, apply the OZ v0.7 auth digest over the passkey's
- * resolved signing rule, and produce the WebAuthn assertion envelope. The
- * caller assembles the entry and MUST bind the same rule id into its
- * AuthPayload's `context_rule_ids`, or the digest the contract recomputes won't
- * match this signature.
+ * the signature payload and apply the OZ v0.7 auth digest over the passkey's
+ * resolved signing rule.
+ *
+ * A passkey-only rule gets the WebAuthn assertion envelope
+ * (`passkeyAssertEnvelope`); the caller assembles the entry and MUST bind the
+ * same rule id into its AuthPayload's `context_rule_ids`, or the digest the
+ * contract recomputes won't match this signature. A hybrid rule (the passkey
+ * and its derived ML-DSA key, `pqKey/cosign.ts`) gets an
+ * {@link AuthPayloadEnvelope}: one prompt signs for both, and the payload
+ * already binds the rule id.
  */
 export async function signAuthEntryXdr(args: { account: string; authEntryXdr: string }): Promise<string> {
   const { hash } = await import('@stellar/stellar-sdk');
@@ -603,11 +612,8 @@ export async function signAuthEntryXdr(args: { account: string; authEntryXdr: st
   if (!resolved) {
     throw new Error('This passkey is not registered on any authorization rule of the account.');
   }
-  // The envelope carries the passkey's assertion only; a hybrid rule also
-  // needs the derived ML-DSA key's signature, which it has no place for.
-  if (await mainKeyCosigner(args.account, resolved.signers, cred.publicKey)) {
-    throw new Error(HYBRID_AUTH_ENTRY);
-  }
+  // A hybrid rule also needs the derived ML-DSA key's signature.
+  const cosigner = await mainKeyCosigner(args.account, resolved.signers, cred.publicKey);
   // The same checks the review ran, enforced here: a Soroban authorization
   // for this network, with a tree a dApp may ask for, expiring soon.
   const checked = reviewAuthEntry(args.authEntryXdr, args.account, NETWORK_PASSPHRASE);
@@ -624,5 +630,27 @@ export async function signAuthEntryXdr(args: { account: string; authEntryXdr: st
   const digest = new Uint8Array(
     computeAuthDigest(args.account, signaturePayload, [resolved.ruleId], scheme),
   );
-  return passkeyAssertEnvelope(args.account, digest);
+  if (!cosigner) return passkeyAssertEnvelope(args.account, digest);
+  const { signature, prfOutput } = await runIdentifiedAssertionCeremony(digest, cred.credentialId, {
+    prfSalt: cosigner.derivation.prfSalt,
+    hints: otherDeviceHint(args.account),
+  });
+  const payload = perch.buildAuthPayload(
+    { account: args.account, revision: resolved.revision, ruleIds: [resolved.ruleId] },
+    [
+      {
+        signer: { kind: 'external', verifier: resolved.verifier, key: hex2buf(cred.publicKey) },
+        signature: webAuthnSigDataBytes(signature),
+      },
+      cosigner.sign(args.account, prfOutput, digest),
+    ],
+  );
+  const envelope: AuthPayloadEnvelope = { type: 'nido-auth-payload', v: 1, authPayload: bytesToBase64(payload) };
+  return base64urlJson(envelope);
+}
+
+function bytesToBase64(b: Uint8Array): string {
+  let bin = '';
+  for (const x of b) bin += String.fromCharCode(x);
+  return btoa(bin);
 }
