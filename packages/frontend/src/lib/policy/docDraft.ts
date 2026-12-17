@@ -10,9 +10,12 @@
 // takes; the component does the RPC + signing.
 
 import {
+  adminDoc,
   buildPolicyDoc,
+  installedAdminScope,
   parsePolicyDoc,
   perch,
+  type AdminScope,
   type FlatDocLimits,
   type PolicyDoc,
 } from '@nidohq/passkey-sdk';
@@ -207,6 +210,8 @@ export function draftToDoc(draft: SessionDocDraft, networkPassphrase: string): P
   });
 }
 
+export type { AdminScope };
+
 /** The account's primary passkey, as read off its live auth rule (the
  *  constructor default rule before the first apply; the doc's own admin
  *  rule afterwards — but then the applied doc IS the baseline and this is
@@ -216,24 +221,51 @@ export interface AdminPasskey {
   verifier: string;
   /** SEC1 uncompressed P-256 public key, hex. */
   publicKeyHex: string;
+  /** The shape of the live admin rule the baseline keeps: `any-contract`
+   *  when the constructor installed OZ's `Default` rule (Perch account
+   *  interface 5 on, every account Nido creates from then), `self-admin`
+   *  when it installed one scoped to the account (every earlier account).
+   *  Read it off the live rule ({@link liveAdminPasskey}), never assume it. */
+  scope: AdminScope;
+}
+
+/**
+ * The admin passkey of `account`'s live admin rule, as the account's
+ * `configuration()` gives it (`fetchDefaultRuleAuthInfo`): its first
+ * External signer, and the rule's shape from its scope (`contract` null is
+ * OZ's `Default`, the any-contract rule). Undefined when the rule holds no
+ * passkey or is no admin rule.
+ */
+export function liveAdminPasskey(
+  account: string,
+  rule: { contract: string | null; externalSigners: readonly { verifier: string; publicKey: Uint8Array }[] },
+): AdminPasskey | undefined {
+  const passkey = rule.externalSigners[0];
+  const scope = installedAdminScope(rule.contract, account);
+  if (passkey === undefined || scope === undefined) return undefined;
+  const publicKeyHex = Array.from(passkey.publicKey, (b) => b.toString(16).padStart(2, '0')).join('');
+  return { verifier: passkey.verifier, publicKeyHex, scope };
 }
 
 /**
  * The FIRST-APPLY baseline: a document holding only the anti-brick admin
  * rule — the account's own passkey, signer id `admin`, with policy-free
- * self-admin authority.
+ * admin authority in the shape the account's constructor installed
+ * (`admin.scope`). Built with perch's builder (passkey-sdk `adminDoc`),
+ * since perch's request surface has no any-contract permission.
  * `apply_doc` replaces EVERY rule (the constructor's default passkey rule
- * included) and refuses documents without a policy-free self-admin rule
- * (`DocAdminLockout`), so a first apply must never submit a session rule
- * alone: it upserts into this baseline instead.
+ * included) and refuses documents without a policy-free admin rule
+ * (`AdminLockout`), so a first apply must never submit a session rule
+ * alone: it upserts into this baseline instead. Perch reconciles rules by
+ * name and context type, so an any-contract `admin` keeps the
+ * constructor's rule 0 in place; a self-admin one would replace it under a
+ * new id, which is why the shape follows the live rule.
  */
 export function adminBaseline(admin: AdminPasskey, networkPassphrase: string): PolicyDoc {
-  return buildPolicyDoc({
+  return adminDoc({
     network: networkPassphrase,
-    signers: [
-      { id: 'admin', kind: 'passkey', verifier: admin.verifier, publicKey: admin.publicKeyHex },
-    ],
-    permissions: [{ name: 'admin', on: 'self-admin', by: ['admin'] }],
+    signer: { id: 'admin', kind: 'passkey', verifier: admin.verifier, publicKey: admin.publicKeyHex },
+    scope: admin.scope,
   });
 }
 
@@ -282,8 +314,9 @@ function mergeSessionRule(
   };
   // SECURITY: the rule name is a dApp-supplied
   // `label`. A session grant must only ADD a rule or re-delegate an existing
-  // session (a contract-scoped rule) — never overwrite a core self-admin rule
-  // (the account's `admin`/anti-brick rule, or any other non-session rule) by
+  // session (a contract-scoped rule) — never overwrite a core admin rule
+  // (self-admin or any-contract: the account's `admin`/anti-brick rule, or
+  // any other non-session rule) by
   // reusing its name. The new session rule is always contract-scoped; refuse
   // when an existing rule with the same name is NOT.
   const existing = rules.find((r) => r.name === rule.name);
@@ -421,15 +454,16 @@ export const HYBRID_ADMIN_NOTE =
 
 /**
  * Why `next` can't be applied over `current` on a hybrid account
- * (`isHybridDoc`), or undefined when it can: `next` adds a rule scoped to
- * the account itself that the post-quantum key does not co-sign, so one
- * classical signature would hold admin authority again. Rules for other
- * contracts (app grants, session keys) are not admin rules and pass.
+ * (`isHybridDoc`), or undefined when it can: `next` adds a rule that
+ * reaches the account itself (self-admin or any-contract) that the
+ * post-quantum key does not co-sign, so one classical signature would hold
+ * admin authority again. Rules for other contracts (app grants, session
+ * keys) are not admin rules and pass.
  */
 export function hybridEditProblem(current: PolicyDoc | null, next: PolicyDoc): string | undefined {
   if (!isHybridDoc(current)) return undefined;
   const classical = (doc: PolicyDoc) =>
-    doc.rules.filter((r) => r.scope.type === 'self-admin' && !isHybridRule(doc, r)).map((r) => r.name);
+    doc.rules.filter((r) => r.scope.type !== 'contract' && !isHybridRule(doc, r)).map((r) => r.name);
   const before = new Set(classical(current!));
   return classical(next).some((name) => !before.has(name)) ? HYBRID_ADMIN_NOTE : undefined;
 }
@@ -467,12 +501,13 @@ function rebuildDoc(
 
 // --- Admin keys -------------------------------------------------------------
 
-/** An ADMIN rule is the anti-brick shape: policy-free, cap-free self-admin
- *  authority (bare `all` principals, no functions, no args, no cap, no
- *  expiry — full account authority for its signer). */
+/** An ADMIN rule is the anti-brick shape: policy-free, cap-free admin
+ *  authority, self-admin or any-contract (bare `all` principals, no
+ *  functions, no args, no cap, no expiry — full account authority for its
+ *  signer). Perch's rule-eval `is_admin_rule` accepts both shapes. */
 export function isAdminRule(rule: WireRule): boolean {
   return (
-    rule.scope.type === 'self-admin' &&
+    (rule.scope.type === 'self-admin' || rule.scope.type === 'any-contract') &&
     rule.principals.type === 'all' &&
     rule.functions === undefined &&
     rule.args === undefined &&
@@ -484,6 +519,13 @@ export function isAdminRule(rule: WireRule): boolean {
 /** The document's admin rules, in doc order. */
 export function adminRules(doc: PolicyDoc): WireRule[] {
   return doc.rules.filter(isAdminRule);
+}
+
+/** The shape `doc`'s admin rules take: its first admin rule's, so an
+ *  account keeps the shape its constructor gave it (no migration).
+ *  `self-admin` when it has none. */
+export function docAdminScope(doc: PolicyDoc): AdminScope {
+  return adminRules(doc)[0]?.scope.type === 'any-contract' ? 'any-contract' : 'self-admin';
 }
 
 /** Next free "admin-N" slot (N ≥ 2 — the founder's ids are `owner` /
@@ -570,9 +612,12 @@ function adminDraftToDecl(draft: AdminKeyDraft, id: string): WireSigner {
 }
 
 /**
- * Add an admin key: the signer declaration plus its own policy-free
- * self-admin rule (each admin key gets its OWN rule — `all` principals are
- * N-of-N, so sharing one rule would require both keys to co-sign).
+ * Add an admin key: the signer declaration plus its own policy-free admin
+ * rule, in the shape the document's admin rules already take
+ * ({@link docAdminScope}: any-contract on an account whose constructor
+ * installed it, self-admin on an older one) (each admin key gets its OWN
+ * rule — `all` principals are N-of-N, so sharing one rule would require
+ * both keys to co-sign).
  * Precondition: `validateAdminKeyDraft(draft, base, limits).ok`. Throws on a
  * hybrid account, whose admin rules each need the post-quantum key too
  * (`hybridEditProblem`).
@@ -593,7 +638,7 @@ export function addAdminKey(
   );
   const rule: WireRule = {
     name: draft.name.trim(),
-    scope: { type: 'self-admin' },
+    scope: { type: docAdminScope(base) },
     principals: { type: 'all', signers: [signerId] },
   };
   const doc = rebuildDoc(base, signers, [...base.rules, rule], networkPassphrase);

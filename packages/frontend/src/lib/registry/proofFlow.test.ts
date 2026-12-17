@@ -22,7 +22,7 @@ import {
   proofReturnFragment,
 } from "./ownershipProof";
 import { finishProof, startProof, takeProofBack } from "./proofFlow";
-import { ProofVerifier, ruleSetLedgerKey, selfAdminRules } from "./proofVerifier";
+import { ProofVerifier, ruleSetLedgerKey, accountAdminRules } from "./proofVerifier";
 import live from "./testdata/perch-0.6.0-account.testnet.json";
 
 const NETWORK = Networks.TESTNET;
@@ -101,6 +101,32 @@ interface RuleOpts {
   /** `Only` these functions instead of any (`AnyExcept([])`). */
   only?: string[];
   validUntil?: number;
+  /** A snapshot-4 any-contract rule instead: `AnyContract(contracts,
+   *  functions)` on the all-zero contract (`perch_rule_eval::NO_CONTRACT`).
+   *  The constructor's leaves out no contract (no recovery yet) and the six
+   *  functions rule-eval's `any_contract_excluded_functions` names. */
+  anyContract?: { contracts?: string[]; functions?: string[] };
+}
+
+/** rule-eval's `any_contract_excluded_functions`, in its order. */
+const EXCLUDED = ["submit_guardian", "approve_change", "mint", "clawback", "set_admin", "set_authorized"];
+const NO_CONTRACT = StrKey.encodeContract(Buffer.alloc(32));
+
+function storedTarget(account: string, r: RuleOpts): xdr.ScVal[] {
+  if (r.anyContract) {
+    return [
+      Address.fromString(NO_CONTRACT).toScVal(),
+      vec([
+        sym("AnyContract"),
+        vec((r.anyContract.contracts ?? []).map((c) => Address.fromString(c).toScVal())),
+        vec((r.anyContract.functions ?? EXCLUDED).map(sym)),
+      ]),
+    ];
+  }
+  return [
+    Address.fromString(r.contract ?? account).toScVal(),
+    vec([sym(r.only ? "Only" : "AnyExcept"), vec((r.only ?? []).map(sym))]),
+  ];
 }
 
 /**
@@ -118,8 +144,7 @@ function ruleSet(account: string, verifier: string, keys: Uint8Array[], rules: R
       xdr.ScVal.scvString(r.name ?? "admin"),
       vec([]),
       vec([
-        Address.fromString(r.contract ?? account).toScVal(),
-        vec([sym(r.only ? "Only" : "AnyExcept"), vec((r.only ?? []).map(sym))]),
+        ...storedTarget(account, r),
         vec([]),
         vec(keys.map((_, j) => u32(j))),
         u32(keys.length),
@@ -256,10 +281,10 @@ describe("the Perch 0.6.0 rule set", () => {
   });
 
   it("yields its self-admin rule with the passkey the factory installed", () => {
-    expect(selfAdminRules(stored!.val, live.account, live.latestLedger)).toEqual([
+    expect(accountAdminRules(stored!.val, live.account, live.latestLedger)).toEqual([
       { id: 0, signers: [{ verifier: testnetVerifier, key: new Uint8Array(Buffer.from(live.adminKey, "hex")) }] },
     ]);
-    expect(selfAdminRules(stored!.val, OTHER, live.latestLedger)).toEqual([]);
+    expect(accountAdminRules(stored!.val, OTHER, live.latestLedger)).toEqual([]);
   });
 });
 
@@ -429,6 +454,26 @@ describe("ownership proof", () => {
     const c = await issue(commands, store);
     const outcome = await finishProof({ commands, port, verifier: verifier(), readLedger: ledger.readLedger }, c.nonceHex, sign(key, c));
     expect(outcome).toEqual({ kind: "refused", reason: "the proof does not name one of the account's admin rules" });
+  });
+
+  it("accepts the any-contract admin rule a new account's constructor stores", async () => {
+    const { store, port, commands, verifier } = await setup();
+    const key = passkey();
+    const ledger = chain(ACCOUNT, [key.publicKey], { rules: [{ anyContract: {} }] });
+    const c = await issue(commands, store);
+    const outcome = await finishProof({ commands, port, verifier: verifier(), readLedger: ledger.readLedger }, c.nonceHex, sign(key, c));
+    expect(outcome.kind).toBe("owned");
+  });
+
+  it("refuses an any-contract rule that leaves the account, or one of its functions, out", async () => {
+    const key = passkey();
+    for (const anyContract of [{ contracts: [ACCOUNT] }, { functions: [...EXCLUDED, "apply_doc"] }]) {
+      const { store, port, commands, verifier } = await setup();
+      const ledger = chain(ACCOUNT, [key.publicKey], { rules: [{ anyContract }] });
+      const c = await issue(commands, store);
+      const outcome = await finishProof({ commands, port, verifier: verifier(), readLedger: ledger.readLedger }, c.nonceHex, sign(key, c));
+      expect(outcome).toEqual({ kind: "refused", reason: "the proof does not name one of the account's admin rules" });
+    }
   });
 
   it("refuses an expired admin rule", async () => {

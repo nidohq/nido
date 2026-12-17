@@ -38,9 +38,9 @@ export function isMlDsaVerifierName(verifierName: unknown): boolean {
  * `base` with the derived key added beside the passkey `passkeyId`: the
  * signer `pq`, and `pq` in every `all` rule that names the passkey, so each
  * of those rules needs both. On a first apply `base` is the account's
- * baseline (`docDraft.adminBaseline`), whose one rule is the self-admin
- * `admin`. Throws when `base` already declares `pq` or has no rule the
- * passkey signs alone or with others.
+ * baseline (`docDraft.adminBaseline`), whose one rule is the admin rule
+ * `admin` (self-admin or any-contract). Throws when `base` already declares
+ * `pq` or has no rule the passkey signs alone or with others.
  */
 export function withMainPqKey(
   base: PolicyDoc,

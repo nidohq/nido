@@ -128,7 +128,7 @@ describe('admin single-list rendering', () => {
     const { Networks } = await import('@stellar/stellar-sdk');
     const { adminBaseline } = await import('./docDraft.js');
     const baseline = adminBaseline(
-      { verifier: VERIFIER, publicKeyHex: OWNER_KEY },
+      { verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' },
       Networks.TESTNET,
     );
     expect(describeDocRule(baseline.rules[0]).isAdmin).toBe(true);
@@ -142,7 +142,7 @@ describe('admin single-list rendering', () => {
     const { renderDocPolicy } = await import('../../components/PolicyInspector.js');
     const { docHash: hashOf } = await import('@nidohq/passkey-sdk');
     const baseline = adminBaseline(
-      { verifier: VERIFIER, publicKeyHex: OWNER_KEY },
+      { verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' },
       Networks.TESTNET,
     );
     const twoAdmins = addAdminKey(
@@ -172,7 +172,7 @@ describe('new-account (unapplied baseline) doc view', () => {
     // The new-account fixture: no applied doc; the page synthesizes the
     // SAME baseline every first-apply flow composes against.
     const baseline = adminBaseline(
-      { verifier: VERIFIER, publicKeyHex: OWNER_KEY },
+      { verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' },
       Networks.TESTNET,
     );
     const el = document.createElement('div');
@@ -196,5 +196,21 @@ describe('new-account (unapplied baseline) doc view', () => {
     });
     expect(applied.textContent).toContain('Verified · lossless');
     expect(applied.textContent).not.toContain('Not yet applied');
+  });
+});
+
+describe('the any-contract admin rule', () => {
+  it('is an admin rule, shown as reaching any contract', async () => {
+    const { Networks } = await import('@stellar/stellar-sdk');
+    const { adminBaseline } = await import('./docDraft.js');
+    const baseline = adminBaseline(
+      { verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'any-contract' },
+      Networks.TESTNET,
+    );
+    const view = describeDocRule(baseline.rules[0]!);
+    expect(view.isAdmin).toBe(true);
+    expect(view.scopeLabel).toBe('Any contract');
+    expect(view.contract).toBeNull();
+    expect(view.permission).toBe('"admin" can call any function on this account or any other contract.');
   });
 });

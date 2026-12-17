@@ -9,7 +9,7 @@ const SESSION_KEY = '04' + 'b0'.repeat(64);
 const TARGET = 'CCA7QAA6OD6LQJTU2MKN6EAS5I52QIFPAYMMQYSU7KHWTGT26AN6N2AL';
 
 function docWithExpiringSession() {
-  const baseline = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY }, Networks.TESTNET);
+  const baseline = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' }, Networks.TESTNET);
   return upsertSessionRule(
     baseline,
     {
@@ -55,7 +55,7 @@ describe('recovery baseline — expiring-rule stripping', () => {
   });
 
   it('leaves a baseline of only permanent rules unchanged', () => {
-    const adminOnly = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY }, Networks.TESTNET);
+    const adminOnly = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' }, Networks.TESTNET);
     const baseline = baselineWithoutExpiringRules(adminOnly);
     expect(baseline.rules).toEqual(adminOnly.rules);
     expect(baseline.signers).toEqual(adminOnly.signers);

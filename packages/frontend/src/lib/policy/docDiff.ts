@@ -58,7 +58,8 @@ function sameStringArray(a: readonly string[] | undefined, b: readonly string[] 
 export function diffRuleFields(before: Rule, after: Rule): string[] {
   const changes: string[] = [];
 
-  const scopeOf = (r: Rule) => (r.scope.type === 'contract' ? r.scope.address : 'this account');
+  const scopeOf = (r: Rule) =>
+    r.scope.type === 'contract' ? r.scope.address : r.scope.type === 'any-contract' ? 'any contract' : 'this account';
   if (scopeOf(before) !== scopeOf(after)) {
     changes.push(`scope: ${truncate(scopeOf(before))} → ${truncate(scopeOf(after))}`);
   }

@@ -487,7 +487,7 @@ describe('buildSessionGrantOperation (doc-only regression)', () => {
     const { parsePolicyDocJson } = await import('@nidohq/passkey-sdk');
     const { adminBaseline } = await import('./docDraft.js');
     const baseline = adminBaseline(
-      { verifier: VERIFIER, publicKeyHex: OWNER_KEY },
+      { verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' },
       Networks.TESTNET,
     );
     const op = buildSessionGrantOperation({
@@ -530,7 +530,7 @@ describe('buildSessionGrantOperation (doc-only regression)', () => {
     const { adminBaseline, upsertSessionRule } = await import('./docDraft.js');
     const { diffPolicyDocs } = await import('./docDiff.js');
     const baseline = adminBaseline(
-      { verifier: VERIFIER, publicKeyHex: OWNER_KEY },
+      { verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' },
       Networks.TESTNET,
     );
     const draft = (key: string) => ({
@@ -566,7 +566,7 @@ describe('buildSessionGrantOperation (doc-only regression)', () => {
     const { parsePolicyDocJson } = await import('@nidohq/passkey-sdk');
     const { adminBaseline } = await import('./docDraft.js');
     const { diffPolicyDocs } = await import('./docDiff.js');
-    const baseline = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY }, Networks.TESTNET);
+    const baseline = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' }, Networks.TESTNET);
     const signer = { kind: 'passkey' as const, verifier: VERIFIER, publicKeyHex: SESSION_KEY };
     const op = buildSessionGrantOperation({
       baseline,

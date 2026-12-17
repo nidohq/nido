@@ -180,4 +180,17 @@ describe("adminRuleSigners", () => {
     ]);
     expect(adminRuleSigners(rules, ACCOUNT, undefined, 1_000)).toEqual([]);
   });
+
+  it("takes the passkey of a new account's any-contract admin rule, scoped to no one contract", () => {
+    const k = new Uint8Array(65).fill(4);
+    const admin = {
+      id: 0,
+      recovery: false,
+      contract: null,
+      validUntil: null,
+      authRoot: null,
+      signers: [{ kind: "external" as const, verifier: VERIFIER, key: k }],
+    };
+    expect(adminRuleSigners([admin], ACCOUNT, VERIFIER, 1_000)).toEqual([{ ruleId: 0, verifier: VERIFIER, publicKey: k }]);
+  });
 });

@@ -35,7 +35,7 @@ vi.mock('@nidohq/passkey-sdk', async (orig) => ({
 
 import { mountPolicyBuilder } from './PolicyBuilder.js';
 
-const plain = adminBaseline({ verifier: contract(2), publicKeyHex: '04' + 'ab'.repeat(64) }, NETWORK_PASSPHRASE);
+const plain = adminBaseline({ verifier: contract(2), publicKeyHex: '04' + 'ab'.repeat(64), scope: 'self-admin' }, NETWORK_PASSPHRASE);
 const hybrid = withMainPqKey(
   plain,
   'admin',

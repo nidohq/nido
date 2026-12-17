@@ -18,7 +18,7 @@ import {
   type ReadPolicyResult,
 } from '@nidohq/passkey-sdk';
 import { fetchDefaultRuleAuthInfo, readAccountConfiguration, simulateView } from '../policyChainFetch.js';
-import { adminBaseline } from './docDraft.js';
+import { adminBaseline, liveAdminPasskey } from './docDraft.js';
 import { Client as InterpreterClient } from '@stellar-registry/perch-interpreter';
 import { RPC_URL, NETWORK_PASSPHRASE } from '../network.js';
 
@@ -230,13 +230,8 @@ export async function fetchUnappliedBaseline(
   networkPassphrase: string,
 ): Promise<PolicyDoc | null> {
   try {
-    const info = await fetchDefaultRuleAuthInfo(account);
-    const passkey = info.externalSigners[0];
-    if (passkey === undefined) return null;
-    return adminBaseline(
-      { verifier: passkey.verifier, publicKeyHex: toHex(passkey.publicKey) },
-      networkPassphrase,
-    );
+    const admin = liveAdminPasskey(account, await fetchDefaultRuleAuthInfo(account));
+    return admin === undefined ? null : adminBaseline(admin, networkPassphrase);
   } catch {
     return null;
   }

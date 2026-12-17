@@ -49,7 +49,7 @@ describe('a passkey request compiles (testdata/app-grant-doc.json)', () => {
     if (!parsed.ok) return;
     const signer = sessionSignerDraft(parsed.req.signer, VERIFIER)!;
     const op = buildSessionGrantOperation({
-      baseline: adminBaseline({ verifier: VERIFIER, publicKeyHex: '04' + '11'.repeat(64) }, Networks.TESTNET),
+      baseline: adminBaseline({ verifier: VERIFIER, publicKeyHex: '04' + '11'.repeat(64), scope: 'self-admin' }, Networks.TESTNET),
       baselineRevision: 0n,
       isFirstApply: true,
       drafts: parsed.req.grants.map((g) => ({

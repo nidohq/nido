@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { Networks, StrKey } from '@stellar/stellar-sdk';
-import { buildPolicyDoc, canonicalJson, docHash, perch, type PolicyDoc } from '@nidohq/passkey-sdk';
+import { Buffer } from 'buffer';
+import { buildPolicyDoc, canonicalJson, docHash, perch, validateDoc, type PolicyDoc } from '@nidohq/passkey-sdk';
+import { isAccountDocument } from '@stellar-registry/perch';
 import {
   addAdminKey,
   adminRules,
@@ -8,6 +10,7 @@ import {
   HYBRID_ADMIN_NOTE,
   hybridEditProblem,
   isAdminRule,
+  liveAdminPasskey,
   nextAdminRuleName,
   adminBaseline,
   parseFunctionsInput,
@@ -139,7 +142,7 @@ describe('draftToDoc', () => {
 
 describe('admin keys', () => {
   const baseline = adminBaseline(
-    { verifier: VERIFIER, publicKeyHex: OWNER_KEY },
+    { verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' },
     Networks.TESTNET,
   );
   // A realistic base: owner admin + one dApp session rule.
@@ -369,7 +372,7 @@ describe('policy edits never reconfigure recovery', () => {
 
   it('refuses to remove the last admin key recovery can restore', () => {
     const base = perch.withRecovery(
-      adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY }, Networks.TESTNET),
+      adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' }, Networks.TESTNET),
       recovery(['admin']),
     );
     const twoAdmins = addAdminKey(
@@ -408,7 +411,7 @@ describe('upsertSessionRule — label cannot replace a core rule', () => {
   });
 
   it('refuses a dApp label that collides with the self-admin rule name', () => {
-    const baseline = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY }, Networks.TESTNET);
+    const baseline = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' }, Networks.TESTNET);
     expect(baseline.rules.find((r) => r.name === 'admin')?.scope.type).toBe('self-admin');
     expect(() => upsertSessionRule(baseline, sessionDraft('admin'), Networks.TESTNET)).toThrow(
       /core account rule named "admin"/,
@@ -418,7 +421,7 @@ describe('upsertSessionRule — label cannot replace a core rule', () => {
   });
 
   it('still re-delegates (replaces) an existing contract-scoped session rule', () => {
-    const baseline = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY }, Networks.TESTNET);
+    const baseline = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' }, Networks.TESTNET);
     const once = upsertSessionRule(baseline, sessionDraft('status-session'), Networks.TESTNET).doc;
     const NEW_KEY = '04' + 'c1'.repeat(64);
     const draft2 = { ...sessionDraft('status-session'), signer: { kind: 'passkey' as const, verifier: VERIFIER, publicKeyHex: NEW_KEY } };
@@ -430,7 +433,7 @@ describe('upsertSessionRule — label cannot replace a core rule', () => {
 describe('upsertSessionRules — several grants, one document', () => {
   const SESSION_KEY = '04' + 'b0'.repeat(64);
   const signer = { kind: 'passkey' as const, verifier: VERIFIER, publicKeyHex: SESSION_KEY };
-  const baseline = () => adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY }, Networks.TESTNET);
+  const baseline = () => adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' }, Networks.TESTNET);
 
   it('adds every rule, in order, over one shared signer declaration', () => {
     const doc = upsertSessionRules(
@@ -514,7 +517,7 @@ describe('a session grant restricted to one recipient', () => {
 });
 
 describe('a post-quantum (hybrid) account: every admin rule keeps its post-quantum key', () => {
-  const plain = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY }, Networks.TESTNET);
+  const plain = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' }, Networks.TESTNET);
   const hybrid = withMainPqKey(
     plain,
     'admin',
@@ -559,5 +562,96 @@ describe('a post-quantum (hybrid) account: every admin rule keeps its post-quant
     expect(hybridEditProblem(hybrid, hybrid)).toBeUndefined();
     expect(hybridEditProblem(plain, addAdminKey(plain, backup, Networks.TESTNET).doc)).toBeUndefined();
     expect(hybridEditProblem(null, plain)).toBeUndefined();
+  });
+});
+
+// A new account's constructor installs the any-contract admin rule (Perch
+// account interface 5); an older account's, a self-admin one. The baseline
+// keeps the live shape, and so does every later write: no migration.
+describe('the any-contract admin rule', () => {
+  const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 0x41));
+  const fresh = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'any-contract' }, Networks.TESTNET);
+  const older = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' }, Networks.TESTNET);
+  const backup: AdminKeyDraft = { name: 'admin-2', signer: { kind: 'delegated', address: G2 } };
+
+  it("reads the live rule's shape: OZ Default is any-contract, the account itself self-admin", () => {
+    const signer = { verifier: VERIFIER, publicKey: Uint8Array.from(Buffer.from(OWNER_KEY, 'hex')) };
+    expect(liveAdminPasskey(ACCOUNT, { contract: null, externalSigners: [signer] })).toEqual({
+      verifier: VERIFIER,
+      publicKeyHex: OWNER_KEY,
+      scope: 'any-contract',
+    });
+    expect(liveAdminPasskey(ACCOUNT, { contract: ACCOUNT, externalSigners: [signer] })?.scope).toBe('self-admin');
+    // No admin rule, or no passkey on it: nothing to anchor a baseline on.
+    expect(liveAdminPasskey(ACCOUNT, { contract: TARGET, externalSigners: [signer] })).toBeUndefined();
+    expect(liveAdminPasskey(ACCOUNT, { contract: null, externalSigners: [] })).toBeUndefined();
+  });
+
+  it("a new account's baseline is an admin document by Perch's checks", () => {
+    expect(fresh.rules).toEqual([
+      { name: 'admin', scope: { type: 'any-contract' }, principals: { type: 'all', signers: ['admin'] } },
+    ]);
+    expect(isAdminRule(fresh.rules[0]!)).toBe(true);
+    expect(validateDoc(fresh)).toEqual([]);
+    expect(isAccountDocument(fresh)).toBe(true);
+    // The same document as the older baseline but for the admin rule's scope.
+    expect({ ...fresh, rules: [] }).toEqual({ ...older, rules: [] });
+  });
+
+  it('the first policy write keeps rule `admin` any-contract, so Perch keeps it at id 0', () => {
+    // Perch's apply_doc reconciles rules by name and context type: an
+    // `admin` rule still any-contract matches the constructor's rule 0.
+    const { doc } = upsertSessionRule(fresh, draft(), Networks.TESTNET);
+    expect(doc.rules.map((r) => [r.name, r.scope.type])).toEqual([
+      ['admin', 'any-contract'],
+      ['status-session', 'contract'],
+    ]);
+    expect(doc.rules[0]).toEqual(fresh.rules[0]);
+    expect(validateDoc(doc)).toEqual([]);
+    const many = upsertSessionRules(fresh, [draft(), draft({ name: 'other' })], Networks.TESTNET);
+    expect(many.rules[0]).toEqual(fresh.rules[0]);
+  });
+
+  it('an older account stays self-admin through an upsert and an added admin key', () => {
+    const { doc } = upsertSessionRule(older, draft(), Networks.TESTNET);
+    expect(doc.rules[0]).toEqual(older.rules[0]);
+    expect(doc.rules[0]!.scope).toEqual({ type: 'self-admin' });
+    const added = addAdminKey(doc, backup, Networks.TESTNET).doc;
+    expect(adminRules(added).map((r) => [r.name, r.scope.type])).toEqual([
+      ['admin', 'self-admin'],
+      ['admin-2', 'self-admin'],
+    ]);
+  });
+
+  it('an added admin key takes the any-contract shape on a new account', () => {
+    const added = addAdminKey(fresh, backup, Networks.TESTNET).doc;
+    expect(adminRules(added).map((r) => [r.name, r.scope.type])).toEqual([
+      ['admin', 'any-contract'],
+      ['admin-2', 'any-contract'],
+    ]);
+    expect(validateDoc(added)).toEqual([]);
+  });
+
+  it('a session grant cannot take the any-contract admin rule’s name', () => {
+    expect(() => upsertSessionRule(fresh, draft({ name: 'admin' }), Networks.TESTNET)).toThrow(
+      /core account rule named "admin"/,
+    );
+  });
+
+  it('a hybrid new account refuses a classical any-contract admin rule', () => {
+    const hybrid = withMainPqKey(
+      fresh,
+      'admin',
+      { verifier: perch.TESTNET.mldsaVerifier!, verifierName: perch.TESTNET.mldsaVerifierName! },
+      new Uint8Array(32).fill(0xc0),
+    );
+    const classical = addAdminKey(fresh, backup, Networks.TESTNET).doc;
+    const added: PolicyDoc = {
+      ...hybrid,
+      signers: [...hybrid.signers, classical.signers.find((s) => s.id === 'admin-2')!],
+      rules: [...hybrid.rules, classical.rules.find((r) => r.name === 'admin-2')!],
+    };
+    expect(hybridEditProblem(hybrid, added)).toBe(HYBRID_ADMIN_NOTE);
+    expect(hybridEditProblem(hybrid, fresh)).toBe(HYBRID_ADMIN_NOTE);
   });
 });
