@@ -117,10 +117,11 @@ depends on the account:
 - `nido-webauthn-assertion` (an account with a passkey only): the WebAuthn
   assertion (`publicKey`, `authenticatorData`, `clientData`, `signature`, hex),
   plus `ruleIds` (one rule id per call the entry authorizes: the root call
-  first, then sub-calls depth first) and `revision` (the account's
-  configuration revision, a decimal string). You build the account's
-  `AuthPayload` from it with exactly those `context_rule_ids` and revision, or
-  the account refuses the signature.
+  first, then sub-calls depth first), `revision` (the account's configuration
+  revision, a decimal string) and `verifier` (the passkey's WebAuthn verifier
+  contract). You build the account's `AuthPayload` from it with exactly those
+  `context_rule_ids`, revision and verifier, or the account refuses the
+  signature.
 - `nido-auth-payload` (an account with a post-quantum key, the default for new
   accounts where the passkey supports it), with `v: 1`, the format's version:
   `authPayload` is the base64 XDR of the finished `AuthPayload` `ScVal`, with

@@ -171,7 +171,7 @@ describe('signAuthEntry rule selection', () => {
 });
 
 describe('signAuthEntry on a passkey-only account', () => {
-  it('returns the WebAuthn assertion envelope with the rule ids and revision, without asking for PRF', async () => {
+  it('returns the WebAuthn assertion envelope with the rule ids, revision and verifier, without asking for PRF', async () => {
     state.cosigner = null;
     const out = decode(await signAuthEntryXdr({ account: ACCOUNT, authEntryXdr: 'AAAA' }));
 
@@ -183,6 +183,7 @@ describe('signAuthEntry on a passkey-only account', () => {
       signature: '03',
       ruleIds: [2],
       revision: '3',
+      verifier: 'CW',
     });
     expect(get.mock.calls[0]![0].publicKey.extensions).toBeUndefined();
     expect(buildAuthPayload).not.toHaveBeenCalled();

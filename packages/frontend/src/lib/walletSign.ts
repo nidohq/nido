@@ -619,10 +619,10 @@ export const AUTH_PAYLOAD_VERSION = 1;
  *
  * - `nido-webauthn-assertion` (a passkey-only account): the WebAuthn
  *   assertion (see `passkeyAssertEnvelope`), plus `ruleIds` (one per context,
- *   root first, sub-calls depth first) and `revision` (decimal string). The
- *   caller builds the AuthPayload with exactly those as its
- *   `context_rule_ids` and revision, or the digest the contract recomputes
- *   won't match this signature.
+ *   root first, sub-calls depth first), `revision` (decimal string) and
+ *   `verifier` (the passkey's WebAuthn verifier, the signer's address in the
+ *   AuthPayload). The caller builds the AuthPayload with exactly those, or the
+ *   digest the contract recomputes won't match this signature.
  * - `nido-auth-payload` (a hybrid account, passkey + ML-DSA key), with
  *   `v` (`AUTH_PAYLOAD_VERSION`): `authPayload` is the base64 XDR of the finished AuthPayload ScVal, with
  *   both signatures and the rule ids already bound. The caller sets it as the
@@ -686,7 +686,11 @@ export async function signAuthEntryXdr(args: { account: string; authEntryXdr: st
   });
   const digest = new Uint8Array(computeAuthDigest(args.account, signaturePayload, ruleIds, scheme));
   if (!cosigner) {
-    return passkeyAssertEnvelope(args.account, digest, { ruleIds, revision: signing.revision.toString() });
+    return passkeyAssertEnvelope(args.account, digest, {
+      ruleIds,
+      revision: signing.revision.toString(),
+      verifier: signing.verifier,
+    });
   }
 
   // Hybrid rule: the passkey and its derived ML-DSA key, from one prompt.
