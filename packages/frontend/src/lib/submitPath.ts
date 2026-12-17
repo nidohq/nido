@@ -12,7 +12,8 @@
  * - `fee-account`: the account's own fee account, F, submits and pays,
  *   refilling itself through the account's fee-budget entry
  *   (`feeAccount/submit.ts`). Only for an account this browser has enrolled,
- *   in a build that turns the fee account on.
+ *   in a build that turns the fee account on. An action whose fee F cannot
+ *   pay goes through the build's own path instead (`prepareInvocation`).
  *
  * Every signing path asks here once per ceremony and threads the answer to
  * the simulation source, the signature expiration and the submit, so the
