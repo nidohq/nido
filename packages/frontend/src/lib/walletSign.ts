@@ -50,7 +50,7 @@ import {
   type DefaultRuleAuthInfo,
 } from './policyChainFetch.js';
 import { signatureExpirationOffset } from './relayerClient';
-import { dappSubmitPathFor } from './submitPath';
+import type { SubmitPath } from './submitPath';
 import { NO_DEVICE_PASSKEY } from './devicePasskey.js';
 import { mainKeyCosigner, otherDeviceHint } from './pqKey/cosign';
 import { prfEvalExtension, prfResult } from './pqKey/prf';
@@ -195,6 +195,15 @@ export async function signTransactionXdr(args: {
   reviewedInvocationXdr: string;
   /** Progress callback for multi-passkey ceremonies ("signature 1 of 2…"). */
   onStatus?: (msg: string) => void;
+  /** The path the signed transaction will be submitted through
+   *  (`submitPathFor`, asked once by the caller). It sets the signature's
+   *  expiration. */
+  path: SubmitPath;
+  /** On the `fee-account` path: the fee account's PRF salt (none for a key
+   *  this browser keeps), evaluated by the same prompt, and `use`, handed the
+   *  output (`null` where there is none) before anything is submitted. `use`
+   *  may throw to stop there. */
+  fee?: { salt?: Uint8Array; use(prfOutput: Uint8Array | null): void };
 }): Promise<string> {
   const networkPassphrase = args.networkPassphrase ?? NETWORK_PASSPHRASE;
   const cred = loadCredential(args.account);
@@ -265,14 +274,14 @@ export async function signTransactionXdr(args: {
     );
   }
   const lastLedger = successSim.latestLedger;
-  // SECURITY (F6): the signed XDR this function returns is ALWAYS relayer-
-  // submitted by runSign (the dApp raw-xdr path ships the signed auth entry to
-  // the external Channels relayer). On the relayer path bound the auth-entry
-  // validity to the same tight ~10-minute window primaryPasskeySigner uses, so
-  // a relayer holding the body can't replay it for ~14h. The offset MUST be
-  // identical between buildAuthHash and the injector(s) or the digest the
-  // contract recomputes won't match this signature.
-  const expirationOffset = signatureExpirationOffset(dappSubmitPathFor(args.account));
+  // SECURITY (F6): on the relayer path runSign ships the signed auth entry to
+  // the external Channels relayer, so bound its validity to the same tight
+  // ~10-minute window primaryPasskeySigner uses: a relayer holding the body
+  // can't replay it for ~14h. On the fee-account path it never leaves the
+  // browser. The offset MUST be identical between buildAuthHash and the
+  // injector(s) or the digest the contract recomputes won't match this
+  // signature.
+  const expirationOffset = signatureExpirationOffset(args.path);
   const signaturePayload = buildAuthHash(authEntry, networkPassphrase, lastLedger, expirationOffset);
   const contextRuleIds = [resolved.ruleId];
   // Sign in the account's own digest dialect (addr_oz_v1 for a redeployed
@@ -282,14 +291,22 @@ export async function signTransactionXdr(args: {
 
   // Reassigned with the signed copy: stellar-sdk 17 transactions are immutable.
   let assembledTx = rpc.assembleTransaction(simTx, successSim).build();
+  // The prompt's PRF output, for the fee account's key (`args.fee`).
+  let feePrfOutput: Uint8Array | null = null;
 
   if (cosigner) {
     // Hybrid rule: the passkey and its derived ML-DSA key, from one prompt.
+    // The fee account's salt, when it has one, is the same salt.
+    const salt = cosigner.derivation.prfSalt;
+    if (args.fee?.salt && buf2hex(args.fee.salt) !== buf2hex(salt)) {
+      throw new Error('unreachable: the fee account and this ceremony evaluate different PRF salts');
+    }
     const { signature: parsedSig, prfOutput } = await runIdentifiedAssertionCeremony(
       challengeBytes,
       cred.credentialId,
-      { prfSalt: cosigner.derivation.prfSalt, hints: otherDeviceHint(args.account) },
+      { prfSalt: salt, hints: otherDeviceHint(args.account) },
     );
+    feePrfOutput = prfOutput;
     assembledTx = injectAuthPayloadXdr(
       assembledTx,
       perch.buildAuthPayload({ account: args.account, revision: resolved.revision, ruleIds: contextRuleIds }, [
@@ -304,7 +321,12 @@ export async function signTransactionXdr(args: {
     );
   } else if (requiredSignatures <= 1) {
     // Single-passkey ceremony (the overwhelmingly common case).
-    const parsedSig = await runAssertionCeremony(challengeBytes, cred.credentialId);
+    const { signature: parsedSig, prfOutput } = await runIdentifiedAssertionCeremony(
+      challengeBytes,
+      cred.credentialId,
+      args.fee?.salt ? { prfSalt: args.fee.salt } : {},
+    );
+    feePrfOutput = prfOutput;
     assembledTx = injectPasskeySignature(
       assembledTx,
       parsedSig,
@@ -328,6 +350,9 @@ export async function signTransactionXdr(args: {
     });
     assembledTx = injectSignedAuthPayload(assembledTx, signers, lastLedger, expirationOffset, contextRuleIds);
   }
+  // A multi-passkey ceremony asks for no PRF output: the fee account then
+  // signs only with a key this browser keeps.
+  args.fee?.use(feePrfOutput);
 
   // Re-simulate in enforce mode to recompute the footprint that __check_auth
   // touches, then splice the fresh sorobanData in (see signAndSubmit notes).
@@ -347,8 +372,7 @@ export async function signTransactionXdr(args: {
   }).build();
 
   // Return the signed XDR. The smart account's auth entry now carries the
-  // passkey signature; the dApp is responsible for adding a tx-source
-  // signature (fee payer) and submitting.
+  // passkey signature; runSign submits it through `args.path`.
   return refitted.toXDR();
 }
 

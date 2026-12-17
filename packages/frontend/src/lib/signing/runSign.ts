@@ -3,18 +3,23 @@
  *
  * Branches on `req.operation.type`:
  *  - Non-raw-xdr (own actions): buildOperation → signAndSubmit → { hash }
- *  - raw-xdr (dApp): signTransactionXdr → relayerSubmitAndConfirm → { hash }
+ *  - raw-xdr (dApp): signTransactionXdr → the account's submit path
+ *    (`submitPathFor`): its fee account (`feeAccountSubmitAndPoll`) when it
+ *    has one in a build that turns it on, the relayer otherwise → { hash }
  *
  * Does NOT call postResultToOpener — that is the route's responsibility.
  */
 
-import { TransactionBuilder } from "@stellar/stellar-sdk";
+import { Keypair, Transaction, TransactionBuilder, rpc } from "@stellar/stellar-sdk";
 import type { SignRequest } from "./signRequest";
 import { buildOperation } from "./operationBuilders";
 import { signAndSubmit } from "../primaryPasskeySigner";
 import { relayerSubmitAndConfirm } from "./submit";
 import { signTransactionXdr } from "../walletSign.js";
-import { NETWORK_PASSPHRASE } from "../network.js";
+import { NETWORK_PASSPHRASE, RPC_URL } from "../network.js";
+import { submitPathFor } from "../submitPath";
+import { enrolledFeeAccount, feeKeypairFor, feePrfSalt } from "../feeAccount/account";
+import { feeAccountInvocation, feeAccountSubmitAndPoll } from "../feeAccount/submit";
 
 export interface RunSignHooks {
   onProgress?: (p: { phase: string; detail?: string }) => void;
@@ -40,8 +45,8 @@ export async function runSign(req: SignRequest, hooks?: RunSignHooks): Promise<R
   }
 
   // dApp raw-xdr path (submitMode: "return-to-dapp"): Nido signs and submits
-  // via relayer (Model A), then returns the confirmed hash to the caller.
-  // The route is responsible for postResultToOpener.
+  // (Model A), then returns the confirmed hash to the caller. The route is
+  // responsible for postResultToOpener.
   const networkPassphrase = req.networkPassphrase ?? NETWORK_PASSPHRASE;
   if (!hooks?.reviewedInvocationXdr) {
     throw new Error("This transaction's authorization wasn't reviewed, so it can't be signed.");
@@ -51,15 +56,38 @@ export async function runSign(req: SignRequest, hooks?: RunSignHooks): Promise<R
     hooks?.onProgress?.({ phase: "sign", detail: msg });
   };
 
+  // Asked once: the signature's expiration and the submit must agree.
+  const path = submitPathFor(req.account);
+  const payer = path === "fee-account" ? enrolledFeeAccount(req.account) : null;
+  if (path === "fee-account" && !payer) throw new Error("unreachable: fee-account path without an enrolled fee account");
+  // Set by the ceremony, from the same prompt (`signTransactionXdr`'s `fee`).
+  let feeKey = null as Keypair | null;
+
   const signed = await signTransactionXdr({
     account: req.account,
     txXdr: req.operation.xdr,
     networkPassphrase,
     reviewedInvocationXdr: hooks.reviewedInvocationXdr,
     onStatus,
+    path,
+    fee: payer
+      ? { salt: feePrfSalt(payer), use: (prfOutput) => void (feeKey = feeKeypairFor(payer, prfOutput)) }
+      : undefined,
   });
 
   const tx = TransactionBuilder.fromXDR(signed, networkPassphrase);
+
+  if (payer) {
+    if (!feeKey) throw new Error("unreachable: fee-account path without its key");
+    hooks?.onProgress?.({ phase: "confirm" });
+    const { hash } = await feeAccountSubmitAndPoll(
+      feeAccountInvocation(tx as Transaction, req.account, feeKey.publicKey()),
+      feeKey,
+      payer,
+      new rpc.Server(RPC_URL),
+    );
+    return { hash };
+  }
 
   const onPoll = (info: { status: import("./submit").RelayerStatus | null; attempt: number; maxAttempts: number }) => {
     hooks?.onProgress?.({

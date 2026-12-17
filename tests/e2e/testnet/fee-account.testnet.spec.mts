@@ -7,9 +7,10 @@ import { accountUrl, perch } from '@nidohq/passkey-sdk';
 // build with the fee account on (#432): from creation on, its fee account F
 // pays for everything the account submits, so the page never calls the
 // relayer. The account is created through the real /new-account/ flow with
-// Chromium's virtual authenticator as the passkey (with PRF), then sends XLM
-// and applies a policy document (a session key); every request the pages make is recorded,
-// and none may go to the relayer host.
+// Chromium's virtual authenticator as the passkey (with PRF), then sends XLM,
+// applies a policy document (a session key) and signs a dApp's transaction on
+// /sign/; every request the pages make is recorded, and none may go to the
+// relayer host.
 //
 // Needs a testnet build with the flag, and the relayer configured as testnet
 // builds have it (accounts that never turned the fee account on still use
@@ -21,8 +22,7 @@ import { accountUrl, perch } from '@nidohq/passkey-sdk';
 // NIDO_E2E_HOST=<n>.test.nido.fyi runs it against a PR's deployed preview.
 //
 // Not covered: claiming a name, whose entry button the account page does not
-// show for now (tests/e2e/ui/account-ui.spec.ts), and a dApp /sign/ redirect. Its raw-transaction path still
-// submits through the relayer until the /sign/ fee-account branch lands.
+// show for now (tests/e2e/ui/account-ui.spec.ts).
 
 const PORT = Number(process.env.E2E_PORT || 4399);
 const accountOrigin = (account: string) =>
@@ -36,6 +36,12 @@ const HORIZON = 'https://horizon-testnet.stellar.org';
 const FEE_BUDGETS = 'CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH';
 const DUMMY_SOURCE = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
 const DUMMY_SESSION_KEY = 'GAMPJROHOAW662FINQ4XQOY2ULX5IEGYXCI4SMZYE75EHQBR6PSTJG3M';
+// The registry that names the status-message contract a dApp calls in step 4,
+// and that contract's address if the registry has none.
+const REGISTRY = 'CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S';
+const STATUS_FALLBACK = 'CD5FK6CQ7QIZ5ONARG36Y53ERI5PIBGELSJUTD7OXYLK6EQAS4N3TFBV';
+// The dApp /sign/ returns to; the test answers its requests itself.
+const DAPP = 'https://dapp.example';
 const T = perch.TESTNET;
 const server = new rpc.Server(RPC);
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
@@ -69,6 +75,25 @@ async function xlmOf(account: string): Promise<number> {
   return Number(body.balances.find((b) => b.asset_type === 'native')?.balance ?? 0);
 }
 
+/** The status-message contract, by its registry name. */
+async function statusMessageContract(): Promise<string> {
+  try {
+    const id = await read(REGISTRY, 'fetch_contract_id', [nativeToScVal('status-message', { type: 'string' })]);
+    if (typeof id === 'string' && id) return id;
+  } catch {
+    /* the fallback below */
+  }
+  return STATUS_FALLBACK;
+}
+
+/** A confirmed transaction's source and fee payer, from Horizon. */
+async function payerOf(hash: string): Promise<{ source: string; feeAccount: string; successful: boolean }> {
+  const resp = await fetch(`${HORIZON}/transactions/${hash}`);
+  if (!resp.ok) throw new Error(`horizon transaction ${hash}: ${resp.status}`);
+  const body = (await resp.json()) as { source_account: string; fee_account: string; successful: boolean };
+  return { source: body.source_account, feeAccount: body.fee_account, successful: body.successful };
+}
+
 async function virtualAuthenticator(page: Page): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('WebAuthn.enable');
@@ -88,7 +113,7 @@ async function virtualAuthenticator(page: Page): Promise<void> {
 test.describe('@testnet fee account: a new Nido never calls the relayer', () => {
   test.describe.configure({ timeout: 900_000 });
 
-  test('creation, a send and a policy document are all paid by the fee account', async ({ page }) => {
+  test('creation, a send, a policy document and a dApp transaction are all paid by the fee account', async ({ page }) => {
     const toRelayer: string[] = [];
     page.on('request', (r) => {
       if (new URL(r.url()).host === RELAYER_HOST) toRelayer.push(`${r.method()} ${r.url()}`);
@@ -161,12 +186,40 @@ test.describe('@testnet fee account: a new Nido never calls the relayer', () => 
       Buffer.from(docBefore as Uint8Array).toString('hex'),
     );
 
+    // 4. Sign a dApp's transaction on /sign/: a status message the account
+    //    authors, built by the dApp for its own source (here the funded
+    //    recipient of step 2). Nido submits it from F and returns the hash.
+    await page.route(`${DAPP}/**`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>dApp</p>' }));
+    const statusId = await statusMessageContract();
+    const dappTx = new TransactionBuilder(await server.getAccount(dest.publicKey()), {
+      fee: '10000000',
+      networkPassphrase: Networks.TESTNET,
+    })
+      .addOperation(
+        new Contract(statusId).call(
+          'udpate_message',
+          nativeToScVal(`fee account e2e ${Date.now()}`, { type: 'string' }),
+          Address.fromString(account).toScVal(),
+        ),
+      )
+      .setTimeout(0)
+      .build();
+    const signUrl =
+      `${origin}/sign/?kind=tx&xdr=${encodeURIComponent(dappTx.toXDR())}` +
+      `&network=${encodeURIComponent(Networks.TESTNET)}` +
+      `&dapp=${encodeURIComponent(DAPP)}&return=${encodeURIComponent(`${DAPP}/cb`)}`;
+    await page.goto(signUrl, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#approve')).toBeEnabled({ timeout: 60_000 });
+    await page.locator('#approve').click();
+    await page.waitForURL(`${DAPP}/cb?nido_submitted=**`, { timeout: 180_000 });
+    const hash = new URL(page.url()).searchParams.get('nido_submitted');
+    expect(hash).toMatch(/^[0-9a-f]{64}$/i);
+    const paid = await payerOf(hash!);
+    expect(paid.successful).toBe(true);
+    expect(paid.source).toBe(record!.feeAccount);
+    expect(paid.feeAccount).toBe(record!.feeAccount);
+
     expect(toRelayer).toEqual([]);
     expect(errors.filter((e) => /is not defined|Unexpected token/.test(e))).toEqual([]);
-  });
-
-  test.fixme('a dApp /sign/ redirect is paid by the fee account', async () => {
-    // The /sign/ raw-transaction path submits through the relayer until its
-    // fee-account branch lands.
   });
 });

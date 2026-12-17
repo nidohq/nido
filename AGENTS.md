@@ -102,8 +102,9 @@ The relayer is no longer the only payer. On testnet builds with
 an account can pay from its own fee account: the submit path is chosen per
 account (`packages/frontend/src/lib/submitPath.ts`: relayer, classic or
 fee-account), and `packages/frontend/src/lib/feeAccount/` holds enrollment,
-refills and the post-recovery move. The relayer still pays for accounts that
-have not turned it on, for dApp `/sign/` raw transactions, and on mainnet.
+refills and the post-recovery move. A dApp's `/sign/` raw transaction takes
+the account's path too. The relayer still pays for accounts that have not
+turned it on, and on mainnet.
 
 ## Maintaining this file
 

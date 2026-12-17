@@ -16,7 +16,8 @@
  *
  * Every signing path asks here once per ceremony and threads the answer to
  * the simulation source, the signature expiration and the submit, so the
- * three always agree.
+ * three always agree. A dApp's raw transaction signed on `/sign/` takes the
+ * same path as the account's own actions (`signing/runSign.ts`).
  */
 
 import { relayerEnabled } from './relayerClient';
@@ -30,16 +31,10 @@ function buildPath(): 'relayer' | 'classic' {
   return relayerEnabled() ? 'relayer' : 'classic';
 }
 
-/** The path `account` submits its own actions through. */
+/** The path `account` submits through: its own actions, and the dApp
+ *  transactions it signs on `/sign/`. */
 export function submitPathFor(account: string): SubmitPath {
   if (feeAccountEnabled() && enrolledFeeAccount(account)) return 'fee-account';
   return buildPath();
 }
 
-/** The path a dApp's raw transaction signed on `/sign/` is submitted
- *  through: the build's, for every account. That path has no fee-account
- *  branch yet, so its signature keeps the relayer's expiration window. */
-export function dappSubmitPathFor(account: string): 'relayer' | 'classic' {
-  void account;
-  return buildPath();
-}

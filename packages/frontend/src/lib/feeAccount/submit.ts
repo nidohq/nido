@@ -11,10 +11,11 @@
  * their own nonces and are unaffected.
  */
 
-import { Account, Address, Contract, Keypair, Transaction, TransactionBuilder, rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
+import { Account, Address, Contract, Keypair, Operation, Transaction, TransactionBuilder, rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
 import { feeAccount } from '@nidohq/passkey-sdk';
 import { NATIVE_SAC_ID, NETWORK_PASSPHRASE, latestLedgerSequence } from '../network';
 import { classicSubmitAndPoll } from '../signing/submit';
+import { accountAuthEntry } from '../signing/authReview';
 import { FEE_ACCOUNT_INCLUSION_FEE, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT, REFILL_HEADROOM } from './config';
 import type { EnrolledFeeAccount } from './account';
 import { formatXlm } from './text';
@@ -111,6 +112,34 @@ export function withSequence(tx: Transaction, sequence: bigint): Transaction {
     new xdr.TransactionV1Envelope({ tx: new xdr.Transaction({ ...v1.tx, seqNum: sequence }), signatures: [] }),
   );
   return new Transaction(env, NETWORK_PASSPHRASE);
+}
+
+/**
+ * `signed`'s invocation and its signed authorization, as a transaction with
+ * F as its source, for `feeAccountSubmitAndPoll`: how a dApp's transaction
+ * signed on `/sign/` is paid for, built for whatever source the dApp chose.
+ * Refused, with nothing sent, unless its one authorization entry is
+ * `account`'s address credential: an entry standing for the transaction's
+ * source would stand for F once F is the source.
+ */
+export function feeAccountInvocation(signed: Transaction, account: string, f: string): Transaction {
+  const ops = xdr.expectUnionVariant(signed.toEnvelope(), 'envelopeTypeTx').v1.tx.operations;
+  const body = ops.length === 1 ? ops[0]!.body : null;
+  const op = body?.type === 'invokeHostFunction' ? xdr.expectUnionVariant(body, 'invokeHostFunction').invokeHostFunctionOp : null;
+  if (!op) throw new Error('unreachable: a signed dApp transaction that is not one contract call');
+  if (op.auth.length !== 1) {
+    throw new Error(
+      "This transaction asks for authorization beyond your Nido's own, which its fee account can't pay for, so nothing was sent.",
+    );
+  }
+  accountAuthEntry(op.auth, account);
+  return new TransactionBuilder(new Account(f, '0'), {
+    fee: String(FEE_ACCOUNT_INCLUSION_FEE),
+    networkPassphrase: NETWORK_PASSPHRASE,
+  })
+    .addOperation(Operation.invokeHostFunction({ func: op.hostFunction, auth: op.auth }))
+    .setTimeout(0)
+    .build();
 }
 
 /**

@@ -14,7 +14,7 @@ vi.mock("./feeAccount/account", () => ({
   enrolledFeeAccount: (account: string) => (h.enrolled.has(account) ? { account } : null),
 }));
 
-import { dappSubmitPathFor, submitPathFor } from "./submitPath";
+import { submitPathFor } from "./submitPath";
 import { signatureExpirationOffset } from "./relayerClient";
 import { RELAYER_EXPIRATION_OFFSET } from "./network";
 
@@ -49,17 +49,5 @@ describe("submitPathFor", () => {
     expect(submitPathFor(B)).toBe("relayer");
     // The signed authorization never leaves the browser on this path.
     expect(signatureExpirationOffset("fee-account")).toBe(DEFAULT_EXPIRATION_OFFSET);
-  });
-});
-
-describe("dappSubmitPathFor", () => {
-  it("keeps a dApp's raw transaction on the build's path, enrolled or not", () => {
-    h.relayer = true;
-    h.feeFlag = true;
-    h.enrolled.add(A);
-    expect(dappSubmitPathFor(A)).toBe("relayer");
-    expect(signatureExpirationOffset(dappSubmitPathFor(A))).toBe(RELAYER_EXPIRATION_OFFSET);
-    h.relayer = false;
-    expect(dappSubmitPathFor(A)).toBe("classic");
   });
 });
