@@ -23,6 +23,7 @@ import Icon from "../../components/Icon.astro";
 import Logo from "../../components/Logo.astro";
 import Nest from "../../components/Nest.astro";
 import { NETWORK_LABEL } from "../../lib/network";
+import { feeAccountEnabled } from "../../lib/feeAccount/config";
 import RecentActivityCard from "../../components/RecentActivityCard.astro";
 import AssetsCard from "../../components/AssetsCard.astro";
 import MyNidoMenu from "../../components/MyNidoMenu.astro";
@@ -188,6 +189,12 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
           <div class="circ soft"><Icon name="shield" size={23} /></div>
           <span>Security</span>
         </a>
+        {feeAccountEnabled() && (
+          <a class="qa" href="/fees/">
+            <div class="circ soft"><Icon name="bolt" size={23} /></div>
+            <span>Fees</span>
+          </a>
+        )}
       </div>
 
       <!-- Inline name-claim form — opened by the coral "Claim a name" button in

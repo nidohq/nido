@@ -1,9 +1,11 @@
 /**
  * Whether and against what this build pays fees from an account's fee
  * account (`@nidohq/passkey-sdk`'s `feeAccount`): the build flag, Perch's
- * fee-budget instance, and what F bids and must keep.
+ * fee-budget instance, the entries the wallet opens, and what F bids and
+ * must keep.
  */
 
+import { feeAccount } from '@nidohq/passkey-sdk';
 import { NETWORK_NAME } from '../network';
 
 /** `PUBLIC_FEE_ACCOUNT=true` turns the fee account on for this build. */
@@ -40,3 +42,23 @@ export const FEE_ACCOUNT_INCLUSION_FEE = 100_000;
  *  so its next refill always fits: on testnet a refill costs
  *  about 0.0016 XLM plus F's 0.01 XLM inclusion bid. */
 export const REFILL_HEADROOM = 500_000n;
+
+/** The entry the wallet opens: 2 XLM `low`, 5 XLM `target`, a 50 XLM cap,
+ *  lasting as long as an allowance can. */
+export const BUDGET_DEFAULTS: feeAccount.BudgetDefaults = feeAccount.TESTNET_BUDGET_DEFAULTS;
+
+/** Testnet's `maxEntryTtl` network setting, in ledgers (read 2026-12-15):
+ *  an allowance's expiration ledger must be less than this many ledgers
+ *  ahead, and `approve`'s simulation fails before anything is sent if the
+ *  setting shrinks below it. */
+export const MAX_ENTRY_TTL = 3_110_400;
+
+/** What F must be able to spend, above its reserve and `REFILL_HEADROOM`,
+ *  to pay for a budget call itself (1 XLM): opening an entry cost
+ *  0.59 XLM on testnet, for the new persistent entry. Below it the wallet's
+ *  Friendbot-funded submitter pays instead. */
+export const BUDGET_CALL_FEE = 10_000_000n;
+
+/** What a working F keeps: its reserve, a refill's target and one budget
+ *  call. Everything above it at enrolment goes to the account. */
+export const FEE_ACCOUNT_KEEPS = FEE_ACCOUNT_RESERVE + BUDGET_DEFAULTS.target + BUDGET_CALL_FEE;

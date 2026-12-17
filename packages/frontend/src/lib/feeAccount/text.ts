@@ -1,0 +1,70 @@
+/** What the Fees page says about a fee account (`readFeeAccountView`). */
+
+import type { feeAccount } from '@nidohq/passkey-sdk';
+import type { BudgetState, FeeAccountView } from './enroll';
+
+/** Stroops as XLM, trailing zeros dropped: 12_500_000n -> "1.25". */
+export function formatXlm(stroops: bigint): string {
+  const sign = stroops < 0n ? '-' : '';
+  const abs = stroops < 0n ? -stroops : stroops;
+  const frac = (abs % 10_000_000n).toString().padStart(7, '0').replace(/0+$/, '');
+  return `${sign}${abs / 10_000_000n}${frac ? `.${frac}` : ''}`;
+}
+
+export const STATE_TEXT: Record<BudgetState, string> = {
+  live: 'Your fee account tops itself up from your Nido as it pays.',
+  closed: 'Closed for good: your fee account no longer tops itself up. Renew to open a new budget.',
+  expired: 'Expired: your fee account no longer tops itself up. Renew to keep paying from it.',
+  'cap-spent': 'Used up: your fee account no longer tops itself up. Renew to keep paying from it.',
+};
+
+/** Why the Fees page has nothing to set up. */
+export type FeesUnavailable = 'not-enabled' | 'no-account' | 'no-passkey';
+
+export const UNAVAILABLE_TEXT: Record<FeesUnavailable, string> = {
+  'not-enabled': 'The fee account is not enabled in this build, so there is nothing to set up here.',
+  'no-account': 'Open this page from your Nido to set up its fees.',
+  'no-passkey': 'This device has no passkey for this Nido, so it cannot set up its fees.',
+};
+
+/** Who pays an account's fees while its fee account is off: the relayer,
+ *  or this browser's own testnet key on a build without one. */
+export function payerText(path: 'relayer' | 'classic'): string {
+  return path === 'relayer' ? 'Fees are paid for you today.' : "Fees are paid from this browser's testnet key today.";
+}
+
+/** The toast once closing the budget has sent the account back to `path`. */
+export function closedText(path: 'relayer' | 'classic'): string {
+  return path === 'relayer' ? 'Fees are paid for you again' : "Fees are paid from this browser's testnet key again";
+}
+
+/** What the page shows while closing, for the passkey prompts it brings: a
+ *  `prf-v1` fee account's key takes a prompt of its own, and an entry that
+ *  already reads closed is not closed again. `null` where nothing prompts. */
+export function closeProgressText(source: feeAccount.FeeKeySource, entryClosed: boolean): string | null {
+  if (source === 'prf-v1') {
+    return entryClosed
+      ? "Confirm with your passkey so your fee account's XLM comes back to your Nido…"
+      : 'Confirm twice with your passkey: once to reach your fee account so its XLM comes back to your Nido, once to end the budget…';
+  }
+  return entryClosed ? null : 'Confirm ending the budget with your passkey…';
+}
+
+/** What closing did with F's balance: `swept` is what F sent the account,
+ *  or `null` where this browser has no key for F. */
+export function sweptText(swept: bigint | null): string {
+  if (swept === null) return "Your fee account keeps its XLM: this browser has no key for it.";
+  return swept > 0n ? `Your fee account sent ${formatXlm(swept)} XLM back to your Nido.` : '';
+}
+
+/** What the page offers for `view`. */
+export type FeeAction = 'turn-on' | 'finish' | 'renew' | 'close';
+
+export function feeActions(view: FeeAccountView): FeeAction[] {
+  if (!view.record) return ['turn-on'];
+  // Known F, but its entry or allowance never confirmed here.
+  if (view.record.index === null || !view.entry) return ['finish'];
+  // Ended (closed, expired or used up): renew, or stop paying from it and
+  // go back to the build's path.
+  return view.entry.state === 'live' ? ['close'] : ['renew', 'close'];
+}

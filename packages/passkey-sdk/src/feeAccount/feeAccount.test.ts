@@ -22,6 +22,8 @@ import {
   forgetFeeAccountRecord,
   invalidConfigReason,
   isLive,
+  feeBudgetError,
+  isUsedUp,
   loadFeeAccountRecord,
   localFeeKeypair,
   openCall,
@@ -34,7 +36,6 @@ import {
   statusArgs,
   type BudgetConfig,
   type BudgetStatus,
-  feeBudgetError,
 } from './index.js';
 
 const XLM = 10_000_000n;
@@ -191,6 +192,33 @@ describe('refillRefusal', () => {
   it('counts only live entries in the allowance', () => {
     expect(isLive(status(), 1_000)).toBe(true);
     expect(isLive(status({ spent: 50n * XLM }), 500)).toBe(false);
+    expect(allowanceFor([status({ spent: 48n * XLM })], 500)).toBeNull();
+  });
+
+  it('ends an entry once no refill fits what is left of its cap', () => {
+    expect(isUsedUp(status({ spent: 46n * XLM }))).toBe(false);
+    expect(isLive(status({ spent: 46n * XLM }), 500)).toBe(true);
+    expect(refillRefusal(status({ spent: 46n * XLM }), 1n * XLM, 500)).toBeNull();
+    for (const spent of [47n * XLM, 48n * XLM, 50n * XLM]) {
+      expect(isUsedUp(status({ spent }))).toBe(true);
+      expect(isLive(status({ spent }), 500)).toBe(false);
+      expect(refillRefusal(status({ spent }), 2n * XLM - 1n, 500)).toBe('cap-spent');
+    }
+  });
+
+  it('ends an entry once the refill F needs at its balance no longer fits', () => {
+    const s = status({ spent: 4695n * (XLM / 100n) });
+    expect(isUsedUp(s)).toBe(false);
+    expect(isUsedUp(s, null)).toBe(false);
+    expect(isUsedUp(s, 19n * (XLM / 10n))).toBe(true);
+    expect(isLive(s, 500, 19n * (XLM / 10n))).toBe(false);
+    expect(refillRefusal(s, 19n * (XLM / 10n), 500)).toBe('cap-spent');
+    expect(isLive(s, 500, 195n * (XLM / 100n))).toBe(true);
+    expect(refillRefusal(s, 195n * (XLM / 100n), 500)).toBeNull();
+    expect(isLive(s, 500, 25n * (XLM / 10n))).toBe(true);
+  });
+
+  it('sums what live entries may still move', () => {
     const entries = [
       status({ spent: 10n * XLM }),
       status({}, { expires: 2_000 }),
