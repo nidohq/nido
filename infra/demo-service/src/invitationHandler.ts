@@ -6,10 +6,14 @@ export interface Invitation {
   qrDataUrl: string;
 }
 
-/** Builds the `/demo/start?invitationCode=...` URL a visitor scans, and the
- *  QR code that encodes it. */
+/** The `/demo/start?invitationCode=...` URL a visitor opens. */
+export function invitationUrl(code: string, frontendBaseUrl: string): string {
+  return `${frontendBaseUrl.replace(/\/+$/, "")}/demo/start?invitationCode=${encodeURIComponent(code)}`;
+}
+
+/** Builds the invitation URL and the QR code that encodes it. */
 export async function buildInvitation(code: string, frontendBaseUrl: string): Promise<Invitation> {
-  const url = `${frontendBaseUrl.replace(/\/+$/, "")}/demo/start?invitationCode=${encodeURIComponent(code)}`;
+  const url = invitationUrl(code, frontendBaseUrl);
   const qrDataUrl = await buildQrCode(url);
   return { code, url, qrDataUrl };
 }
