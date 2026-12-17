@@ -3,7 +3,8 @@
  *
  * - relayerSubmitAndConfirm: ships {func, auth} to the Channels relayer and
  *   polls until confirmed. Skips enforce re-sim (Channels does it server-side).
- * - classicSubmitAndPoll: enforce re-sim + fee refit + sign + RPC send + poll.
+ * - classicSubmitAndPoll: enforce re-sim + fee refit + sign + RPC send + poll,
+ *   with an optional check of the refitted fee before signing.
  */
 import { rpc, TransactionBuilder, Keypair, xdr } from "@stellar/stellar-sdk";
 import type { Transaction } from "@stellar/stellar-sdk";
@@ -121,6 +122,9 @@ export async function classicSubmitAndPoll(
   assembledTx: Transaction,
   submitter: Keypair,
   server: rpc.Server,
+  /** Called with the refitted fee, in stroops, before anything is signed or
+   *  sent: throw to refuse it. */
+  checkFee?: (fee: bigint) => void,
 ): Promise<rpc.Api.SendTransactionResponse> {
   // Re-simulate in ENFORCE mode — verifies the auth and recomputes the
   // resource footprint to cover __check_auth's reads.
@@ -132,11 +136,13 @@ export async function classicSubmitAndPoll(
   }
   const successFinalSim = final_sim as rpc.Api.SimulateTransactionSuccessResponse;
   const newSorobanData = successFinalSim.transactionData.build();
-  const newResourceFee = newSorobanData.resourceFee;
   const ext = xdr.expectUnionVariant(assembledTx.toEnvelope(), "envelopeTypeTx").v1.tx.ext;
   const classicFee = BigInt(assembledTx.fee) - (ext.type === "sorobanData" ? ext.sorobanData.resourceFee : 0n);
+  // build() adds sorobanData's resource fee to `fee` itself, so `fee` is
+  // the inclusion fee alone: the refitted total is classicFee plus the new
+  // resource fee.
   const refittedBuilder = TransactionBuilder.cloneFrom(assembledTx, {
-    fee: (classicFee + newResourceFee).toString(),
+    fee: classicFee.toString(),
     sorobanData: newSorobanData,
     networkPassphrase: NETWORK_PASSPHRASE,
   });
@@ -144,6 +150,7 @@ export async function classicSubmitAndPoll(
   // entries on our InvokeHostFunction op). build() emits a new Transaction
   // with the right footprint AND our signature intact.
   const refitted_tx = refittedBuilder.build();
+  checkFee?.(BigInt(refitted_tx.fee));
   refitted_tx.sign(submitter);
   const sendResult = await server.sendTransaction(refitted_tx);
   if (sendResult.status === "ERROR") {

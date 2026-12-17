@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { relayerSubmitAndConfirm } from "./submit";
+import { classicSubmitAndPoll, relayerSubmitAndConfirm } from "./submit";
 import { RelayerError, relayerOutcomeBlocksRetry } from "../relayerClient";
 import {
   TransactionBuilder,
@@ -7,14 +7,18 @@ import {
   Account,
   Operation,
   Address,
+  Keypair,
+  SorobanDataBuilder,
   nativeToScVal,
   xdr,
+  type Transaction,
+  type rpc,
 } from "@stellar/stellar-sdk";
 
 afterEach(() => vi.restoreAllMocks());
 
 // Minimal single-op invoke tx so extractFuncAndAuth() succeeds.
-function fakeSignedTx() {
+function fakeSignedTx(opts: { fee?: string; resourceFee?: string } = {}) {
   const src = new Account(
     "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
     "1",
@@ -31,13 +35,12 @@ function fakeSignedTx() {
     ),
     auth: [],
   });
-  return new TransactionBuilder(src, {
-    fee: "100",
+  const builder = new TransactionBuilder(src, {
+    fee: opts.fee ?? "100",
     networkPassphrase: Networks.TESTNET,
-  })
-    .addOperation(op)
-    .setTimeout(0)
-    .build();
+  });
+  if (opts.resourceFee) builder.setSorobanData(new SorobanDataBuilder().setResourceFee(opts.resourceFee).build());
+  return builder.addOperation(op).setTimeout(0).build();
 }
 
 describe("relayerSubmitAndConfirm", () => {
@@ -209,5 +212,65 @@ describe("relayerSubmitAndConfirm: channels busy", () => {
     );
     await relayerSubmitAndConfirm(fakeSignedTx(), { baseUrl: "https://relay.test", sleep: async () => {} }).catch(() => {});
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("classicSubmitAndPoll: checking the refitted fee", () => {
+  const submitter = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 5));
+
+  /** A stub RPC whose enforce-mode simulation prices resources at `resourceFee`. */
+  function server(resourceFee: string) {
+    const sent: Transaction[] = [];
+    return {
+      sent,
+      simulateTransaction: async () => ({
+        _parsed: true,
+        latestLedger: 1,
+        minResourceFee: resourceFee,
+        transactionData: new SorobanDataBuilder().setResourceFee(resourceFee),
+        result: { auth: [], retval: xdr.ScVal.scvVoid() },
+        events: [],
+      }),
+      sendTransaction: async (tx: Transaction) => {
+        sent.push(tx);
+        return { status: "PENDING", hash: "h" };
+      },
+      getTransaction: async () => ({ status: "SUCCESS" }),
+    };
+  }
+
+  it("passes the fee as refitted, not as built, and sends when the check allows it", async () => {
+    const s = server("5000");
+    const seen: bigint[] = [];
+    await classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server, (fee) => seen.push(fee));
+    expect(s.sent).toHaveLength(1);
+    expect(seen).toEqual([BigInt(s.sent[0]!.fee)]);
+    expect(seen[0]).toBe(5100n);
+  });
+
+  it("replaces the built resource fee with the re-simulated one, counting it once", async () => {
+    // 100000 inclusion + 4000 resource, re-simulated at 5000.
+    const built = fakeSignedTx({ fee: "100000", resourceFee: "4000" });
+    expect(built.fee).toBe("104000");
+    const s = server("5000");
+    await classicSubmitAndPoll(built, submitter, s as unknown as rpc.Server);
+    expect(s.sent[0]!.fee).toBe("105000");
+  });
+
+  it("signs and sends nothing when the check refuses the fee", async () => {
+    const s = server("5000");
+    await expect(
+      classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server, () => {
+        throw new Error("too high");
+      }),
+    ).rejects.toThrow("too high");
+    expect(s.sent).toEqual([]);
+  });
+
+  it("sends the refitted transaction when no check is given", async () => {
+    const s = server("5000");
+    await classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server);
+    expect(s.sent).toHaveLength(1);
+    expect(s.sent[0]!.fee).toBe("5100");
   });
 });

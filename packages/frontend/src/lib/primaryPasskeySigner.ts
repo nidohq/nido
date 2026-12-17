@@ -30,6 +30,9 @@ import { mainKeyCosigner, otherDeviceHint } from './pqKey/cosign';
 import { prfEvalExtension, prfResult } from './pqKey/prf';
 import { signatureExpirationOffset } from './relayerClient';
 import { submitPathFor, type SubmitPath } from './submitPath';
+import { enrolledFeeAccount, feeKeypairFor, feePrfSalt, type EnrolledFeeAccount } from './feeAccount/account';
+import { feeAccountSubmitAndPoll } from './feeAccount/submit';
+import { FEE_ACCOUNT_INCLUSION_FEE } from './feeAccount/config';
 import { RELAYER_SIM_SOURCE, RPC_URL, NETWORK_PASSPHRASE } from './network';
 import { relayerSubmitAndConfirm, classicSubmitAndPoll } from './signing/submit';
 
@@ -86,12 +89,17 @@ interface PreparedInvocation {
   fee: bigint;
   path: SubmitPath;
   submitter: Keypair | null;
+  /** The account's fee account on the `fee-account` path. Its key comes back
+   *  with the signing ceremony's PRF output (`feeKeypairFor`). */
+  payer: EnrolledFeeAccount | null;
   server: rpc.Server;
 }
 
-/** Simulate `operation` against the account (recording mode, which learns
- *  the account's auth entry) and assemble it, for submission by `path`. */
-async function prepareInvocation(operation: xdr.Operation, path: SubmitPath): Promise<PreparedInvocation> {
+/** Simulate `operation` against `account` (recording mode, which learns the
+ *  account's auth entry) and assemble it, for submission by the account's
+ *  submit path (`submitPathFor`, asked once here). */
+async function prepareInvocation(operation: xdr.Operation, account: string): Promise<PreparedInvocation> {
+  const path = submitPathFor(account);
   const server = new rpc.Server(RPC_URL);
 
   // 1. Pick the simulation source account. This is the tx source/fee-payer,
@@ -101,13 +109,17 @@ async function prepareInvocation(operation: xdr.Operation, path: SubmitPath): Pr
   //    simulation just needs SOME existing on-chain source account, so we use
   //    the relayer's (public) fund address. It never signs and never pays here.
   //    Classic path: friendbot-funded ephemeral G as before.
-  const submitter = path === 'relayer' ? null : await getSubmitter();
+  //    Fee-account path: the account's own fee account, F, which signs and
+  //    pays once its key is back from the ceremony.
+  const submitter = path === 'classic' ? await getSubmitter() : null;
+  const payer = path === 'fee-account' ? enrolledFeeAccount(account) : null;
+  if (path === 'fee-account' && !payer) throw new Error('unreachable: fee-account path without an enrolled fee account');
   if (path === 'relayer' && !RELAYER_SIM_SOURCE) {
     throw new Error('Relayer misconfigured: PUBLIC_RELAYER_URL is set but PUBLIC_RELAYER_SIM_SOURCE is not.');
   }
-  const sourceAccount = submitter
-    ? await server.getAccount(submitter.publicKey())
-    : await server.getAccount(RELAYER_SIM_SOURCE);
+  const sourceAccount = await server.getAccount(
+    submitter ? submitter.publicKey() : payer ? payer.record.feeAccount : RELAYER_SIM_SOURCE,
+  );
 
   // 2. Build & simulate the un-signed tx.
   //
@@ -121,7 +133,8 @@ async function prepareInvocation(operation: xdr.Operation, path: SubmitPath): Pr
   // mutate the caller's operation.
   const opClone = operationWithoutAuth(operation);
   const simTx = new TransactionBuilder(sourceAccount, {
-    fee: '10000000',
+    // F holds a few XLM, so it bids a smaller inclusion fee.
+    fee: path === 'fee-account' ? String(FEE_ACCOUNT_INCLUSION_FEE) : '10000000',
     networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(opClone)
@@ -153,6 +166,7 @@ async function prepareInvocation(operation: xdr.Operation, path: SubmitPath): Pr
     fee: BigInt(successSim.minResourceFee ?? '0'),
     path,
     submitter,
+    payer,
     server,
   };
 }
@@ -214,11 +228,27 @@ export async function passkeyPrfSecret(account: string, salt: Uint8Array): Promi
   return (await passkeyCeremony(challenge, cred.credentialId, salt)).prfOutput;
 }
 
+/** The PRF salt a signing ceremony for `prepared` must evaluate: the
+ *  hybrid rule's (`cosignerSalt`) or the one asked for (`requested`), and
+ *  the fee account's, which must then be the same salt. */
+function ceremonySalt(
+  prepared: Pick<PreparedInvocation, 'payer'>,
+  ...wanted: (Uint8Array | undefined)[]
+): Uint8Array | undefined {
+  const fee = prepared.payer ? feePrfSalt(prepared.payer) : undefined;
+  const salt = wanted.find((s) => s !== undefined) ?? fee;
+  if (fee && salt && buf2hex(fee) !== buf2hex(salt)) {
+    throw new Error('unreachable: the fee account and this ceremony evaluate different PRF salts');
+  }
+  return salt;
+}
+
 /** Submit a prepared invocation whose `AuthPayload` is injected, and wait
- *  for it to land. */
+ *  for it to land. `feeKey` is the fee account's key on that path. */
 async function submitPrepared(
   p: PreparedInvocation,
   onProgress?: Progress,
+  feeKey?: Keypair | null,
 ): Promise<rpc.Api.SendTransactionResponse> {
   onProgress?.({ phase: "submit" });
   if (p.path === 'relayer') {
@@ -233,6 +263,12 @@ async function submitPrepared(
     // latestLedger/latestLedgerCloseTime are placeholder zeros and the tx is
     // already confirmed ('PENDING' kept for shape compatibility).
     return { status: 'PENDING', hash, latestLedger: 0, latestLedgerCloseTime: 0 };
+  }
+
+  if (p.path === 'fee-account') {
+    if (!p.payer || !feeKey) throw new Error('unreachable: fee-account path without its key');
+    onProgress?.({ phase: "confirm" });
+    return feeAccountSubmitAndPoll(p.assembledTx, feeKey, p.payer, p.server);
   }
 
   // Re-simulate + fee refit + sign + submit + poll (classic path).
@@ -253,7 +289,9 @@ async function submitPrepared(
  *  - Classic path only: the persisted ephemeral G-address submitter exists or
  *    can be minted via friendbot (handled internally). On the relayer path
  *    (`submitPathFor`) no ephemeral keypair is created — the relayer
- *    submits and the response is synthesized from its confirmation.
+ *    submits and the response is synthesized from its confirmation. On the
+ *    fee-account path the account's fee account submits and pays
+ *    (`feeAccount/submit.ts`), with its key from the same passkey prompt.
  *
  * Returns the send-transaction response. Throws if no passkey is found or
  * if WebAuthn is denied.
@@ -289,7 +327,7 @@ export async function signAndSubmit(args: {
   const cosigner = await mainKeyCosigner(args.account, resolved.signers, cred.publicKey);
 
   args.onProgress?.({ phase: "build" });
-  const prepared = await prepareInvocation(args.operation, submitPathFor(args.account));
+  const prepared = await prepareInvocation(args.operation, args.account);
 
   //    auth_digest = sha256(bound || context_rule_ids.to_xdr()), where
   //    bound = sha256(AUTH_ADDR_DOMAIN || account_id || signature_payload)
@@ -314,9 +352,11 @@ export async function signAndSubmit(args: {
   const { signature: parsed, prfOutput } = await passkeyCeremony(
     challengeBytes,
     cred.credentialId,
-    cosigner?.derivation.prfSalt,
+    ceremonySalt(prepared, cosigner?.derivation.prfSalt),
     otherDeviceHint(args.account),
   );
+  // The fee account's key, checked against the record before anything is sent.
+  const feeKey = prepared.payer ? feeKeypairFor(prepared.payer, prfOutput) : null;
   // stellar-sdk 17 transactions are immutable: submit the signed copy.
   const assembledTx = cosigner
     ? injectAuthPayloadXdr(
@@ -341,7 +381,7 @@ export async function signAndSubmit(args: {
         contextRuleIds,
       );
 
-  const sent = await submitPrepared({ ...prepared, assembledTx }, args.onProgress);
+  const sent = await submitPrepared({ ...prepared, assembledTx }, args.onProgress, feeKey);
   return { ...sent, authHashHex };
 }
 
@@ -384,6 +424,10 @@ export async function applyDocWithPasskey(args: {
   if (cosigner && args.prf) throw new Error('unreachable: a PRF request on a hybrid rule');
 
   let hash = '';
+  // Set when the apply is prepared; the ceremony then evaluates the fee
+  // account's PRF salt and brings its key back for the submit.
+  let preparedPayer: Pick<PreparedInvocation, 'payer'> = { payer: null };
+  let feeKey: Keypair | null = null;
   const transport: perch.ApplyDocTransport = {
     async prepareApplyDoc({ account, approvalValidUntil, expectedRevision }) {
       args.onProgress?.({ phase: "build" });
@@ -394,7 +438,8 @@ export async function applyDocWithPasskey(args: {
         approvalValidUntil,
         expectedRevision,
       });
-      const prepared = await prepareInvocation(tx.operations[0]!, submitPathFor(account));
+      const prepared = await prepareInvocation(tx.operations[0]!, account);
+      preparedPayer = prepared;
       return {
         signaturePayload: prepared.signaturePayload,
         fee: { fee: prepared.fee },
@@ -405,7 +450,7 @@ export async function applyDocWithPasskey(args: {
             prepared.lastLedger,
             prepared.expirationOffset,
           );
-          const sent = await submitPrepared({ ...prepared, assembledTx }, args.onProgress);
+          const sent = await submitPrepared({ ...prepared, assembledTx }, args.onProgress, feeKey);
           hash = sent.hash;
           return { confirm: async () => ({ ledger: sent.latestLedger }) };
         },
@@ -435,10 +480,11 @@ export async function applyDocWithPasskey(args: {
         const { signature: parsed, prfOutput } = await passkeyCeremony(
           digest,
           cred.credentialId,
-          cosigner?.derivation.prfSalt ?? args.prf?.salt,
+          ceremonySalt(preparedPayer, cosigner?.derivation.prfSalt, args.prf?.salt),
           otherDeviceHint(args.account),
         );
         await args.prf?.use(prfOutput);
+        feeKey = preparedPayer.payer ? feeKeypairFor(preparedPayer.payer, prfOutput) : null;
         return [
           {
             signer: { kind: 'external', verifier: signer.verifier, key: hex2buf(cred.publicKey) },

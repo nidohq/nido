@@ -1,0 +1,42 @@
+/**
+ * Whether and against what this build pays fees from an account's fee
+ * account (`@nidohq/passkey-sdk`'s `feeAccount`): the build flag, Perch's
+ * fee-budget instance, and what F bids and must keep.
+ */
+
+import { NETWORK_NAME } from '../network';
+
+/** `PUBLIC_FEE_ACCOUNT=true` turns the fee account on for this build. */
+export const FEE_ACCOUNT_FLAG: boolean = import.meta.env.PUBLIC_FEE_ACCOUNT === 'true';
+
+/** Perch's shared fee-budget contract on testnet (stellar-registry/perch#225):
+ *  `perch-fee-budget` 0.2.0, wasm sha256
+ *  da45a8cf3d2acc2c7a750c1a7800335c879f1dfa3c8d0ab1924c8a237b3faac8, at its
+ *  content address in Perch's testnet registry
+ *  (CDZGU4AIND6QRCGAN72I7DCS2EKRZ76JSKYY7KKJR4CG5IR2AMFIBZTM). Perch's
+ *  `deployments/testnet.json` at Nido's Perch pin does not record it yet;
+ *  once it does, the address comes from there. No other network has one in
+ *  this build. */
+export const FEE_BUDGET_TESTNET = 'CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH';
+
+/** This build's fee-budget contract, or `''` where there is none. */
+export const FEE_BUDGET_CONTRACT: string = NETWORK_NAME === 'testnet' ? FEE_BUDGET_TESTNET : '';
+
+/** Whether an account may pay fees from its fee account in this build. */
+export function feeAccountEnabled(): boolean {
+  return FEE_ACCOUNT_FLAG && FEE_BUDGET_CONTRACT !== '';
+}
+
+/** What a fee account with no subentries can never spend: the 2 x 0.5 XLM
+ *  base reserve, which the native token's `balance` includes. */
+export const FEE_ACCOUNT_RESERVE = 10_000_000n;
+
+/** The inclusion fee a fee-account transaction bids, in stroops (0.01 XLM).
+ *  F holds a few XLM, so it cannot bid the 1 XLM the classic path's
+ *  submitter does. */
+export const FEE_ACCOUNT_INCLUSION_FEE = 100_000;
+
+/** What F keeps above its reserve whenever it pays, in stroops (0.05 XLM),
+ *  so its next refill always fits: on testnet a refill costs
+ *  about 0.0016 XLM plus F's 0.01 XLM inclusion bid. */
+export const REFILL_HEADROOM = 500_000n;

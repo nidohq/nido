@@ -50,7 +50,7 @@ import {
   type DefaultRuleAuthInfo,
 } from './policyChainFetch.js';
 import { signatureExpirationOffset } from './relayerClient';
-import { submitPathFor } from './submitPath';
+import { dappSubmitPathFor } from './submitPath';
 import { NO_DEVICE_PASSKEY } from './devicePasskey.js';
 import { mainKeyCosigner, otherDeviceHint } from './pqKey/cosign';
 import { prfEvalExtension, prfResult } from './pqKey/prf';
@@ -272,7 +272,7 @@ export async function signTransactionXdr(args: {
   // a relayer holding the body can't replay it for ~14h. The offset MUST be
   // identical between buildAuthHash and the injector(s) or the digest the
   // contract recomputes won't match this signature.
-  const expirationOffset = signatureExpirationOffset(submitPathFor(args.account));
+  const expirationOffset = signatureExpirationOffset(dappSubmitPathFor(args.account));
   const signaturePayload = buildAuthHash(authEntry, networkPassphrase, lastLedger, expirationOffset);
   const contextRuleIds = [resolved.ruleId];
   // Sign in the account's own digest dialect (addr_oz_v1 for a redeployed
