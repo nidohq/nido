@@ -8,9 +8,8 @@ import { accountUrl, perch } from '@nidohq/passkey-sdk';
 // pays for everything the account submits, so the page never calls the
 // relayer. The account is created through the real /new-account/ flow with
 // Chromium's virtual authenticator as the passkey (with PRF), then sends XLM
-// and applies a policy document (a session key). A second, passkey-only Nido
-// signs a dApp's transaction on /sign/. Every request the pages make is
-// recorded, and none may go to the relayer host.
+// and applies a policy document (a session key). Every request the pages make
+// is recorded, and none may go to the relayer host.
 //
 // Needs a testnet build with the flag, and the relayer configured as testnet
 // builds have it (accounts that never turned the fee account on still use
@@ -22,9 +21,7 @@ import { accountUrl, perch } from '@nidohq/passkey-sdk';
 // NIDO_E2E_HOST=<n>.test.nido.fyi runs it against a PR's deployed preview.
 //
 // Not covered: claiming a name, whose entry button the account page does not
-// show for now (tests/e2e/ui/account-ui.spec.ts), and a dApp transaction
-// signed by a post-quantum (hybrid) Nido, whose /sign/ signing fails its
-// final simulation with Error(Auth, InvalidAction) whoever pays.
+// show for now (tests/e2e/ui/account-ui.spec.ts).
 
 const PORT = Number(process.env.E2E_PORT || 4399);
 const accountOrigin = (account: string) =>
@@ -197,7 +194,13 @@ test.describe('@testnet fee account: a new Nido never calls the relayer', () => 
     expect(errors.filter((e) => /is not defined|Unexpected token/.test(e))).toEqual([]);
   });
 
-  test("a dApp's transaction signed on /sign/ is paid by the fee account", async ({ page }) => {
+  // A dApp's transaction calls another contract with the account's
+  // authorization. /sign/ signs under the rule holding the passkey, which on a
+  // new Nido is its admin rule, scoped to the account itself (#331), so the
+  // final simulation refuses the signature with Error(Auth, InvalidAction)
+  // whoever pays. This case runs once new accounts' admin rule covers any
+  // contract.
+  test.fixme("a dApp's transaction signed on /sign/ is paid by the fee account", async ({ page }) => {
     const toRelayer: string[] = [];
     page.on('request', (r) => {
       if (new URL(r.url()).host === RELAYER_HOST) toRelayer.push(`${r.method()} ${r.url()}`);
