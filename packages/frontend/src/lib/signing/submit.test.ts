@@ -329,6 +329,27 @@ describe("classicSubmitAndPoll: an accepted transaction whose result can't be re
     expect(submitOutcomeBlocksRetry(err, true)).toBe(true);
   });
 
+  it("throws SubmitOutcomeUnknown with the sent transaction's hash when the send request itself fails", async () => {
+    // The node may have taken the transaction before the answer was lost.
+    const handed: Transaction[] = [];
+    const poll = vi.fn(async () => ({ status: "SUCCESS" }));
+    const s = {
+      ...server({ poll }),
+      sendTransaction: async (tx: Transaction) => {
+        handed.push(tx);
+        throw new TypeError("Failed to fetch");
+      },
+    } as unknown as rpc.Server;
+    const err = await classicSubmitAndPoll(fakeSignedTx(), submitter, s).catch((e: unknown) => e);
+    expect(handed).toHaveLength(1);
+    expect(err).toBeInstanceOf(SubmitOutcomeUnknown);
+    expect((err as SubmitOutcomeUnknown).details.hash).toBe(handed[0]!.hash().toString("hex"));
+    expect((err as SubmitOutcomeUnknown).details.hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(submitOutcomeBlocksRetry(err)).toBe(true);
+    expect(submitOutcomeBlocksRetry(err, true)).toBe(true);
+    expect(poll).not.toHaveBeenCalled();
+  });
+
   it("a transaction that failed on-chain is a plain error: it can be approved again", async () => {
     const err = await classicSubmitAndPoll(
       fakeSignedTx(),

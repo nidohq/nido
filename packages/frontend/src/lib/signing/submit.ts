@@ -5,8 +5,8 @@
  *   polls until confirmed. Skips enforce re-sim (Channels does it server-side).
  * - classicSubmitAndPoll: enforce re-sim + fee refit + sign + RPC send + poll,
  *   with an optional check of the refitted fee before signing. Throws
- *   `SubmitOutcomeUnknown` when the transaction was accepted and its result
- *   could not be read.
+ *   `SubmitOutcomeUnknown` when the transaction was sent and neither a refusal
+ *   nor its result could be read.
  */
 import { rpc, TransactionBuilder, Keypair, xdr } from "@stellar/stellar-sdk";
 import type { Transaction } from "@stellar/stellar-sdk";
@@ -122,8 +122,8 @@ export async function relayerSubmitAndConfirm(
 }
 
 /**
- * The network accepted the transaction (`details.hash`) and its outcome could
- * not be established: it may yet land, so signing the same action again could
+ * The transaction (`details.hash`) was sent, the network did not refuse it,
+ * and its outcome could not be established: it may yet land, so signing the same action again could
  * run it twice.
  */
 export class SubmitOutcomeUnknown extends Error {
@@ -180,7 +180,11 @@ export async function classicSubmitAndPoll(
   const refitted_tx = refittedBuilder.build();
   checkFee?.(BigInt(refitted_tx.fee));
   refitted_tx.sign(submitter);
-  const sendResult = await server.sendTransaction(refitted_tx);
+  const sendResult = await server.sendTransaction(refitted_tx).catch((err: unknown) => {
+    const sentHash = refitted_tx.hash().toString("hex");
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new SubmitOutcomeUnknown(sentHash, `Tx ${sentHash} was sent, but the network's answer was lost: ${detail}`);
+  });
   if (sendResult.status === "ERROR") {
     const detail = sendResult.errorResult?.toXDR("base64") ?? "unknown";
     throw new Error(`Submit rejected: ${detail}`);
