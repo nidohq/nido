@@ -4,11 +4,6 @@
 //! first document keeps an any-contract `admin`, which `apply_doc` reconciles
 //! onto that same rule 0.
 //!
-//! PENDING-PERCH-PIN: `vendor/perch` still pins the Perch release whose
-//! constructor installs a self-admin rule 0, so these tests are ignored until
-//! `scripts/repin-perch.sh` moves the pin to the `deploy(testnet)` merge that
-//! ships interface 5. Un-ignore them in that repin.
-//!
 //! The account's own checks are the oracle: `apply_doc` refuses a document
 //! with no admin rule (`AdminLockout`: rule-eval's `is_admin_rule` on the
 //! document and `manages_account` on its lowered rules), and `__check_auth`
@@ -61,7 +56,6 @@ fn assert_rule_0_is_the_any_contract_admin(w: &World, alice: &Account) {
 }
 
 #[test]
-#[ignore = "PENDING-PERCH-PIN: needs the any-contract account from the next testnet Perch deployment"]
 fn the_constructor_installs_the_any_contract_admin_rule() {
     let w = world();
     let alice = minted(&w);
@@ -73,7 +67,6 @@ fn the_constructor_installs_the_any_contract_admin_rule() {
 /// its admin rule (no `AdminLockout`), keeps it at id 0, and its signer still
 /// manages the account through it (a second document applies under rule 0).
 #[test]
-#[ignore = "PENDING-PERCH-PIN: needs the any-contract account from the next testnet Perch deployment"]
 fn the_first_document_keeps_rule_0_any_contract() {
     let w = world();
     let alice = minted(&w);
@@ -94,7 +87,6 @@ fn the_first_document_keeps_rule_0_any_contract() {
 /// document whose any-contract rule asks for anything else, and one with no
 /// admin rule at all, and keeps rule 0.
 #[test]
-#[ignore = "PENDING-PERCH-PIN: needs the any-contract account from the next testnet Perch deployment"]
 fn an_any_contract_rule_that_is_not_the_admin_rule_is_refused() {
     let w = world();
     let alice = minted(&w);

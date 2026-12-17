@@ -135,7 +135,17 @@ fn a_capped_rule_stores_its_cap_in_the_rule() {
     let id = w.rule_id(&alice.address, "app");
     let rule = w.account(&alice).get_context_rule(&id);
     assert_eq!(rule.policies.len(), 0, "a cap installs no policy");
-    let stored = w.account(&alice).rule_set().get_unchecked(id);
+    // `rule_set` is positional, aligned with `installed_rules`, not indexed
+    // by rule id: on an account whose constructor installed the any-contract
+    // admin, applying this self-admin document replaces rule 0, so ids and
+    // positions differ.
+    let position = w
+        .account(&alice)
+        .installed_rules()
+        .iter()
+        .position(|r| r.id == id)
+        .expect("the app rule is installed") as u32;
+    let stored = w.account(&alice).rule_set().get_unchecked(position);
     let cap = stored.cap().get(0).expect("the rule carries the cap");
     assert_eq!((cap.0, cap.1), (10, 1000), "limit and period from the document");
 }
