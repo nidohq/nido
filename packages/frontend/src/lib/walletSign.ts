@@ -45,7 +45,6 @@ import {
   type PasskeySignature,
 } from '@nidohq/passkey-sdk';
 import {
-  resolveSignerRule,
   readAccountConfiguration,
   ruleAuthInfo,
   selectContextRules,
@@ -524,7 +523,13 @@ async function collectMultiPasskeySignatures(args: {
  * P-256 signature) plus the signer public key — not a bare 64-byte Stellar
  * signature. A relying contract feeds these to the webauthn-verifier.
  */
-async function passkeyAssertEnvelope(account: string, challenge32: Uint8Array): Promise<string> {
+async function passkeyAssertEnvelope(
+  account: string,
+  challenge32: Uint8Array,
+  /** Extra fields for the envelope (`signAuthEntry`: the rule ids and
+   *  revision the digest binds). */
+  extra: Record<string, unknown> = {},
+): Promise<string> {
   const cred = loadCredential(account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
   if (challenge32.byteLength !== 32) throw new Error('challenge must be 32 bytes');
@@ -557,6 +562,7 @@ async function passkeyAssertEnvelope(account: string, challenge32: Uint8Array): 
     authenticatorData: bytesToHex(sig.authenticatorData),
     clientData: bytesToHex(sig.clientDataJson),
     signature: bytesToHex(sig.signature),
+    ...extra,
   };
   return base64urlJson(envelope);
 }
@@ -606,13 +612,17 @@ export const AUTH_PAYLOAD_VERSION = 1;
  * Sign a Soroban auth-entry preimage for `account`, after the checks in
  * `reviewAuthEntry` and `authEntryExpiryProblem`. `authEntryXdr` is the base64
  * XDR of a `HashIdPreimageSorobanAuthorization`; we SHA-256 it to the
- * signature payload and apply the OZ v0.7 auth digest over the passkey's
- * resolved signing rule. What comes back is base64url JSON, by `type`:
+ * signature payload and apply the OZ v0.7 auth digest over the rules the
+ * passkey signs under: one per context of the entry (`selectContextRules`, as
+ * `signTransaction` does), scoped to that context's contract, else an
+ * any-contract rule. What comes back is base64url JSON, by `type`:
  *
  * - `nido-webauthn-assertion` (a passkey-only account): the WebAuthn
- *   assertion (see `passkeyAssertEnvelope`). The caller builds the
- *   AuthPayload and MUST bind the same rule id into its `context_rule_ids`, or
- *   the digest the contract recomputes won't match this signature.
+ *   assertion (see `passkeyAssertEnvelope`), plus `ruleIds` (one per context,
+ *   root first, sub-calls depth first) and `revision` (decimal string). The
+ *   caller builds the AuthPayload with exactly those as its
+ *   `context_rule_ids` and revision, or the digest the contract recomputes
+ *   won't match this signature.
  * - `nido-auth-payload` (a hybrid account, passkey + ML-DSA key), with
  *   `v` (`AUTH_PAYLOAD_VERSION`): `authPayload` is the base64 XDR of the finished AuthPayload ScVal, with
  *   both signatures and the rule ids already bound. The caller sets it as the
@@ -624,39 +634,69 @@ export async function signAuthEntryXdr(args: { account: string; authEntryXdr: st
   const { hash } = await import('@stellar/stellar-sdk');
   const cred = loadCredential(args.account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
-  // Resolve the passkey's actual rule (a recovered account's key is not in
-  // rule 0) so the digest binds the correct context_rule_ids.
-  const resolved = await resolveSignerRule(args.account, cred.publicKey);
-  if (!resolved) {
-    throw new Error('This passkey is not registered on any authorization rule of the account.');
-  }
-  // A hybrid rule's other signer is this passkey's derived ML-DSA key.
-  const cosigner = await mainKeyCosigner(args.account, resolved.signers, cred.publicKey);
   // The same checks the review ran, enforced here: a Soroban authorization
   // for this network, with a tree a dApp may ask for, expiring soon.
   const checked = reviewAuthEntry(args.authEntryXdr, args.account, NETWORK_PASSPHRASE);
   if (!checked.ok) throw new Error(checked.reason);
-  const expiry = authEntryExpiryProblem(checked.review.expirationLedger, await latestLedgerSequence());
+  const ledger = await latestLedgerSequence();
+  const expiry = authEntryExpiryProblem(checked.review.expirationLedger, ledger);
   if (expiry) throw new Error(expiry);
   const preimage = xdr.HashIdPreimage.fromXDR(args.authEntryXdr, 'base64');
+  // reviewAuthEntry refused every other preimage type above.
+  const authorization = xdr.HashIdPreimage.fromXdr(args.authEntryXdr, 'base64');
+  if (authorization.type !== 'envelopeTypeSorobanAuthorization') {
+    throw new Error("This isn't a Soroban authorization entry, so Nido won't sign it.");
+  }
+
+  // The rule each context signs under, as signTransaction chooses them
+  // (selectContextRules): one scoped to the context's contract, else an
+  // any-contract rule. It refuses a call on the account itself, a contract no
+  // rule covers, and rules needing different approvals, all before any
+  // prompt. A recovered account's passkey lives in a later rule, so nothing
+  // here assumes rule 0.
+  const signing = selectContextRules(
+    await readAccountConfiguration(args.account),
+    args.account,
+    cred.publicKey,
+    authContexts(authorization.sorobanAuthorization.invocation),
+    ledger,
+  );
+  if (!signing) {
+    throw new Error('This passkey is not registered on any authorization rule of the account.');
+  }
+  const ruleIds = signing.ruleIds;
+  // A hybrid rule's other signer is this passkey's derived ML-DSA key.
+  const cosigner = await mainKeyCosigner(args.account, signing.rules[0]!.signers, cred.publicKey);
+  // One passkey signature can't satisfy a rule that needs more (issue #87):
+  // say so before the prompt instead of returning a signature the account
+  // refuses.
+  if (!cosigner) {
+    for (const rule of signing.rules) {
+      const info = await ruleAuthInfo(args.account, rule);
+      const required = requiredSignatureCount(info);
+      if (required > 1) throw new Error(nOfNHelp(required, info.externalSigners.length + info.delegatedCount));
+    }
+  }
+
   const signaturePayload = new Uint8Array(hash(preimage.toXDR()));
   const scheme = await perch.authDigestScheme({
     account: args.account,
     rpcUrl: RPC_URL,
     networkPassphrase: NETWORK_PASSPHRASE,
   });
-  const ruleIds = [resolved.ruleId];
   const digest = new Uint8Array(computeAuthDigest(args.account, signaturePayload, ruleIds, scheme));
-  if (!cosigner) return passkeyAssertEnvelope(args.account, digest);
+  if (!cosigner) {
+    return passkeyAssertEnvelope(args.account, digest, { ruleIds, revision: signing.revision.toString() });
+  }
 
   // Hybrid rule: the passkey and its derived ML-DSA key, from one prompt.
   const { signature, prfOutput } = await runIdentifiedAssertionCeremony(digest, cred.credentialId, {
     prfSalt: cosigner.derivation.prfSalt,
     hints: otherDeviceHint(args.account),
   });
-  const authPayload = perch.buildAuthPayload({ account: args.account, revision: resolved.revision, ruleIds }, [
+  const authPayload = perch.buildAuthPayload({ account: args.account, revision: signing.revision, ruleIds }, [
     {
-      signer: { kind: 'external', verifier: resolved.verifier, key: hex2buf(cred.publicKey) },
+      signer: { kind: 'external', verifier: signing.verifier, key: hex2buf(cred.publicKey) },
       signature: webAuthnSigDataBytes(signature),
     },
     cosigner.sign(args.account, prfOutput, digest),
