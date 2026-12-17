@@ -944,11 +944,11 @@ import { NETWORK_LABEL } from "../../lib/network";
 
   // Every new passkey is asked for its PRF output with `eval`: Windows hides
   // PRF support otherwise, and 1Password gives PRF only to passkeys created
-  // with it. What create() returns is the first read where it gives one,
-  // with a get() only where it gives none (rule 2,
-  // lib/newAccount/hybridSetup.ts); the account's first document lands only
-  // when a get() gives the same output (rule 3). `phone` steers the browser
-  // to a phone over QR.
+  // with it. A build with the fee account takes what create() returns as
+  // the first read where it gives one; every other build reads with a get()
+  // (rule 2, lib/newAccount/hybridSetup.ts). The account's first document
+  // lands only when a get() gives the same output (rule 3). `phone` steers
+  // the browser to a phone over QR.
   function buildPasskeyCreateOptions(opts: { phone?: boolean } = {}): CredentialCreationOptions {
     const userId = new Uint8Array(16);
     crypto.getRandomValues(userId);

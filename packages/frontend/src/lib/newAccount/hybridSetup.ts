@@ -107,7 +107,7 @@ export function withPrfRequest(
 /** The PRF output `create()` returned (`prfResult(...).first`) that setup
  *  may take as rule 2's first read: only on a build with the fee account,
  *  whose F is derived from that read without another prompt. Elsewhere,
- *  mainnet included, `null`, so the first read stays a `get()`. */
+ *  mainnet included (#451), `null`, so the first read stays a `get()`. */
 export function createReadFor(createPrf: Uint8Array | null, withFeeAccount: boolean): Uint8Array | null {
   return withFeeAccount ? createPrf : null;
 }
