@@ -18,7 +18,8 @@
  * 4. `finishNewFeeAccount`: F sends the account its starting balance,
  *    keeping its reserve, the budget's `target` and one budget call
  *    (`FEE_ACCOUNT_KEEPS`), then `enrollFeeAccount` opens the account's
- *    entry and approves its allowance, two passkey prompts, paid by F.
+ *    entry and approves its allowance, two passkey prompts, paid by F,
+ *    and F lets the account take back what it holds, with no prompt.
  *    Nothing taps for these prompts, and a browser may refuse them (Firefox
  *    does whenever the page is not the active tab) or the user may close
  *    one: `finalizeRefusal` turns that into a tap to continue, with the
@@ -89,8 +90,9 @@ export function startingBalance(feeBalance: bigint | null): bigint {
 }
 
 /** After the account exists: F sends it its starting balance, then the
- *  account opens its entry and approves its allowance, paid by F. Returns
- *  the enrolled record. */
+ *  account opens its entry and approves its allowance, paid by F, and F
+ *  approves its own to the account (`enrollFeeAccount`). Returns the
+ *  enrolled record. */
 export async function finishNewFeeAccount(
   account: string,
   passkey: string,

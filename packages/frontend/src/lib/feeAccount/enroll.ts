@@ -20,7 +20,8 @@
  *
  * F also lets the account take back all it holds (`RECLAIM_ALLOWANCE`), for
  * as long as an allowance can last, signed by F's key alone, so with no
- * passkey prompt: whenever F is enrolled, and again with a renewal where F's
+ * passkey prompt: whenever F is enrolled (read back before the account is
+ * marked enrolled), and again with a renewal where F's
  * key is here without asking for it (a key this browser keeps, or the
  * renewal's own approval where F pays for it) and F can pay for it above its
  * reserve and refill headroom; a renewal never fails over it.
