@@ -223,6 +223,35 @@ describe("describeOperation — semantic previews require provenance (anti-masqu
     expect(s).toMatchObject({ kind: "invoke", fn: "register" });
   });
 
+  // The wallet's own claim: register() through the account's execute.
+  function executeRegisterOp(contract: string, target: string): xdr.Operation {
+    return Operation.invokeContractFunction({
+      contract,
+      function: "execute",
+      args: [
+        Address.fromString(target).toScVal(),
+        nativeToScVal("register", { type: "symbol" }),
+        xdr.ScVal.scvVec([Address.fromString(SMART).toScVal(), nativeToScVal("alice", { type: "string" })]),
+      ],
+    });
+  }
+
+  it("renders the account's OWN execute->register on the name registry as a name registration", () => {
+    expect(describeOperation(executeRegisterOp(SMART, REGISTRY), SMART, REGISTRY)).toEqual({
+      kind: "name-register",
+      contract: REGISTRY,
+      account: SMART,
+      name: "alice",
+    });
+  });
+
+  it("does NOT render execute->register as a name registration for a foreign wrapper or target", () => {
+    for (const op of [executeRegisterOp(FOREIGN, REGISTRY), executeRegisterOp(SMART, FOREIGN)]) {
+      expect(describeOperation(op, SMART, REGISTRY)).toMatchObject({ kind: "invoke", fn: "execute" });
+    }
+    expect(describeOperation(executeRegisterOp(SMART, REGISTRY), SMART)).toMatchObject({ kind: "invoke" });
+  });
+
   it("does NOT render remove_context_rule on a foreign contract as a session revoke", () => {
     const s = describeOperation(removeRuleOp(FOREIGN), SMART, REGISTRY);
     expect(s).toMatchObject({ kind: "invoke", contract: FOREIGN, fn: "remove_context_rule" });

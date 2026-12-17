@@ -936,7 +936,7 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
 
   // Whether this Nido's name is registered in Stellar Registry's `nido`, and a
   // way to request it. Hidden when the read fails.
-  async function showRegistryListing(account: string, name: string): Promise<void> {
+  async function showRegistryListing(account: string, name: string, requestNow = false): Promise<void> {
     const state = await registryNameState(name, account).catch(() => null);
     if (!state) return;
     document.getElementById("registry-row")!.classList.remove("hidden");
@@ -951,7 +951,14 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
     } else {
       const $btn = document.getElementById("registry-list-btn") as HTMLButtonElement;
       $btn.classList.remove("hidden");
-      $btn.addEventListener("click", () => {
+      const request = () => {
+        // Only the passkey at the account's own address can sign for it, so a
+        // name address hands the request over there.
+        if (contractIdFromHostname(hostname) !== account) {
+          const rootHost = stripSubdomain(window.location.host);
+          window.location.href = `${window.location.protocol}${accountUrl(rootHost, account, `/account/?registry=${name}`)}`;
+          return;
+        }
         const req: SignRequest = {
           v: 1,
           kind: "registry-name",
@@ -963,8 +970,30 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
           returnTarget: { type: "route", url: "/account/" },
         };
         window.location.href = `/sign/?req=${stashSignRequest(req)}`;
-      });
+      };
+      $btn.addEventListener("click", request);
+      if (requestNow) request();
     }
+  }
+
+  // `?registry=<name>`: a name address handed its registry request over. Returns
+  // the name once Nido's own registry confirms it's this account's.
+  async function takeRegistryHandoff(account: string): Promise<string | null> {
+    const name = params.get("registry");
+    if (name === null) return null;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("registry");
+    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    if (contractIdFromHostname(hostname) !== account || !isClaimableName(name)) return null;
+    const owner = await resolveNameCached(
+      RPC_URL,
+      await fetchRegistryAddress("name-registry", { rpcUrl: RPC_URL, networkPassphrase: NETWORK_PASSPHRASE }),
+      name,
+      NETWORK_PASSPHRASE,
+    ).catch(() => null);
+    if (owner !== account) return null;
+    saveAccountName(account, name);
+    return name;
   }
 
   // --- Name section ---
@@ -980,7 +1009,8 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
     // locally-saved name. On a name subdomain, persist it so later contract-id
     // visits in this browser show the name too. Either way: show the name (with
     // the contract id in the account card above), never the claim card.
-    const existingName = detectedName ?? loadAccountName(contractId);
+    const handedOff = await takeRegistryHandoff(contractId);
+    const existingName = detectedName ?? handedOff ?? loadAccountName(contractId);
     if (existingName) {
       if (detectedName) saveAccountName(contractId, detectedName);
       $nameSection.classList.remove("hidden");
@@ -995,7 +1025,7 @@ import SignInListNotice from "../../components/SignInListNotice.astro";
       const nameLink = document.getElementById("name-url") as HTMLAnchorElement;
       nameLink.href = accountShareUrl(rootHost, existingName);
       nameLink.textContent = accountShareLabel(rootHost, existingName);
-      if (STELLAR_REGISTRY_NIDO) void showRegistryListing(contractId, existingName);
+      if (STELLAR_REGISTRY_NIDO) void showRegistryListing(contractId, existingName, handedOff !== null);
     } else {
       // Show the claim-a-name CTA (now a single coral button sitting above the
       // contract address in the hero).

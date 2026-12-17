@@ -7,6 +7,7 @@
 // wallet's part is consent: `preauthorize_account`, which the manager's
 // `register_account` then consumes. The preauthorization expires after ~7 days.
 import { Address, Contract, nativeToScVal, rpc, scValToNative } from "@stellar/stellar-sdk";
+import { nidoKey } from "@nidohq/passkey-sdk";
 import { NETWORK_NAME, RPC_URL } from "./network.js";
 import { simulateView } from "./policyChainFetch.js";
 
@@ -69,7 +70,7 @@ export function preauthorizeAccountArgs(name: string, account: string) {
 // The registry has no read for a pending preauthorization, so the wallet
 // remembers its own request until it would have expired.
 const REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const requestKey = (account: string) => `nido:registry-request:${account}`;
+const requestKey = (account: string) => nidoKey(`registry-request:${account}`);
 
 export function saveRegistryRequest(account: string, name: string, now = Date.now(), store: Storage = localStorage): void {
   store.setItem(requestKey(account), JSON.stringify({ name, at: now }));

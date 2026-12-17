@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { Address, scValToNative } from "@stellar/stellar-sdk";
+import { moveLegacyNidoKeys } from "@nidohq/passkey-sdk/storage";
 import {
   classifyRegistryName,
   hasPendingRegistryRequest,
@@ -65,6 +66,15 @@ describe("a pending request", () => {
   });
 });
 
+describe("the pending request's storage key", () => {
+  it("is namespaced by network, so the legacy-key move leaves it alone", () => {
+    const store = memoryStore();
+    saveRegistryRequest(C1, "alice", 0, store);
+    expect(moveLegacyNidoKeys(store)).toBe(0);
+    expect(hasPendingRegistryRequest(C1, "alice", 0, store)).toBe(true);
+  });
+});
+
 describe("registry-name-request", () => {
   it("writes names as nido/<name>", () => {
     expect(registryDisplayName("alice")).toBe("nido/alice");
@@ -80,10 +90,14 @@ describe("registry-name-request", () => {
   it("builds preauthorize_account on testnet's nido subregistry", async () => {
     const op = await buildOperation({ type: "registry-name-request", name: "alice" }, C1);
     const call = invokeContractOf(op);
-    expect(Address.fromScAddress(call.contractAddress).toString()).toBe(STELLAR_REGISTRY_NIDO);
+    expect(Address.fromScAddress(call.contractAddress).toString()).toBe(C1);
     expect(STELLAR_REGISTRY_NIDO).toBe("CDTMMWLBD2F4OCQXTJYNVUFXOWGAPA3OQBZPPZUINN7VITCKOAVXRG4T");
-    expect(call.functionName.toString()).toBe("preauthorize_account");
-    expect(call.args.map((v) => scValToNative(v))).toEqual(["alice", C1, C1]);
+    expect(call.functionName.toString()).toBe("execute");
+    expect(call.args.map((v) => scValToNative(v))).toEqual([
+      STELLAR_REGISTRY_NIDO,
+      "preauthorize_account",
+      ["alice", C1, C1],
+    ]);
   });
 
   it("refuses a name Nido wouldn't claim", async () => {
