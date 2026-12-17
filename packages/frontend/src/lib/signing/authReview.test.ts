@@ -3,6 +3,7 @@ import { Address, Networks, StrKey, hash, nativeToScVal, xdr } from "@stellar/st
 import {
   AUTH_ENTRY_MAX_LIFETIME_LEDGERS,
   accountAuthEntry,
+  authContexts,
   authEntryExpiryProblem,
   authTreeProblem,
   describeAuthTree,
@@ -60,6 +61,37 @@ describe("describeAuthTree", () => {
     expect(tree.call).toMatchObject({ kind: "invoke", fn: "swap" });
     expect(tree.children).toHaveLength(1);
     expect(tree.children[0]!.call).toMatchObject({ kind: "transfer", token: TOKEN, to: OTHER, amount: 5n });
+  });
+});
+
+describe("authContexts", () => {
+  it("lists the calls root first, then each sub-call depth first", () => {
+    const settle = call(OTHER, "settle", []);
+    const batch = call(ROUTER, "batch", [], [swap, settle]);
+    expect(authContexts(batch)).toEqual([
+      { contract: ROUTER, function: "batch" },
+      { contract: ROUTER, function: "swap" },
+      { contract: TOKEN, function: "transfer" },
+      { contract: OTHER, function: "settle" },
+    ]);
+  });
+
+  it("refuses a deployment rather than misalign the rest", () => {
+    const deploy = new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeCreateContractHostFn(
+        new xdr.CreateContractArgs({
+          contractIdPreimage: xdr.ContractIdPreimage.contractIdPreimageFromAddress(
+            new xdr.ContractIdPreimageFromAddress({
+              address: new Address(ACCOUNT).toScAddress(),
+              salt: Buffer.alloc(32),
+            }),
+          ),
+          executable: xdr.ContractExecutable.contractExecutableStellarAsset(),
+        }),
+      ),
+      subInvocations: [],
+    });
+    expect(() => authContexts(call(ROUTER, "deploy", [], [deploy]))).toThrow(/deployment/);
   });
 });
 

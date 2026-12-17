@@ -68,15 +68,16 @@ export function isRuleNotFound(err: unknown): boolean {
  *  in one read (stellar-registry/perch#108). Selection runs on this, never
  *  on an id scan: ids move when a document replaces a rule, and OZ never
  *  reuses one. */
-export async function readAccountConfiguration(account: string): Promise<perch.AccountConfiguration> {
+export async function readAccountConfiguration(account: string): Promise<perch.Configuration> {
   return perch.readConfiguration({ account, rpcUrl: RPC_URL, networkPassphrase: NETWORK_PASSPHRASE });
 }
 
-/** An installed Perch rule in the `ChainRule` shape the UI consumes. */
-export function chainRuleOf(r: perch.InstalledRule): ChainRule {
+/** An installed Perch rule in the `ChainRule` shape the UI consumes: a rule
+ *  scoped to no one contract (Perch's any-contract scope) is `default`. */
+export function chainRuleOf(r: perch.ConfiguredRule): ChainRule {
   return {
     ruleId: r.id,
-    contextType: { kind: 'call-contract', contract: r.contract },
+    contextType: r.contract === null ? { kind: 'default' } : { kind: 'call-contract', contract: r.contract },
     name: r.name,
     signers: r.signers.map((s): ChainSigner =>
       s.kind === 'delegated'
@@ -246,7 +247,7 @@ export async function resolveSignerRule(
  *  `execute` and `apply_doc` need) before any other. The recovery rule never
  *  matches. Exported for unit testing. */
 export function selectSignerRule(
-  config: perch.AccountConfiguration,
+  config: perch.Configuration,
   account: string,
   pubkeyHex: string,
   ruleName?: string,
@@ -269,6 +270,124 @@ export function selectSignerRule(
         revision: config.revision,
       }
     : null;
+}
+
+/** The rules a passkey signs one authorization entry under: `ruleIds` holds
+ *  one rule per context, aligned with the entry's contexts (`authContexts`);
+ *  `rules` the distinct rules they name, in first use; `verifier` the
+ *  verifier the passkey's External signer names; and the configuration
+ *  revision they were read at. */
+export interface ContextRules {
+  ruleIds: number[];
+  rules: perch.ConfiguredRule[];
+  verifier: string;
+  revision: bigint;
+}
+
+/** No rule the passkey signs covers a call on `contract`. */
+export class NoRuleForContract extends Error {
+  constructor(readonly contract: string) {
+    super(
+      `This account has no rule that lets this passkey approve calls on contract ${contract}, ` +
+        `so Nido can't sign this request. Nothing was signed.`,
+    );
+    this.name = 'NoRuleForContract';
+  }
+}
+
+/** A dApp asked for a call on the account itself. Only Nido's own pages
+ *  may ask for that: the account's admin rule covers it (and a merged admin
+ *  rule covers every contract), so the wallet refuses it rather than leave
+ *  it to the rules. */
+export class SelfCallRefused extends Error {
+  constructor(readonly fn: string) {
+    super(
+      `This request would have your account call its own "${fn}" function, which can change ` +
+        `who controls it or move its funds. Only Nido's own pages may ask for that, so Nido ` +
+        `refuses it. Nothing was signed.`,
+    );
+    this.name = 'SelfCallRefused';
+  }
+}
+
+/** The rules chosen for one entry's contexts don't share one signer set, so
+ *  no single approval satisfies them all. */
+export class RulesNeedDifferentApprovals extends Error {
+  constructor(readonly ruleNames: string[]) {
+    super(
+      `This request touches contracts whose rules need different approvals ` +
+        `(rules ${ruleNames.map((n) => `"${n}"`).join(' and ')}), ` +
+        `so Nido can't sign it in one approval. Nothing was signed.`,
+    );
+    this.name = 'RulesNeedDifferentApprovals';
+  }
+}
+
+const signerSetOf = (rule: perch.ConfiguredRule): string =>
+  [
+    ...new Set(
+      rule.signers.map((sg) =>
+        sg.kind === 'external' ? `external:${sg.verifier}:${toHex(sg.key)}` : `delegated:${sg.address}`,
+      ),
+    ),
+  ]
+    .sort()
+    .join('|');
+
+/**
+ * Pure selection over one configuration: for each context (a contract call,
+ * in the entry's order, root first), a rule the passkey signs that the
+ * account would let authorize it at `ledger`: one scoped to that context's
+ * contract, otherwise one scoped to no one contract (a `Default` rule view:
+ * the merged admin rule, which covers any contract, or the separate
+ * any-contract rule of the older two-rule shape). A rule is out when it is
+ * the recovery rule, expired before `ledger`, or requires a different entry
+ * root. A dApp never gets a call on the account itself signed, even though
+ * a merged admin rule covers it: `SelfCallRefused` before any rule is
+ * chosen. `null` when the passkey signs no usable rule at all;
+ * `NoRuleForContract` names the first context no rule covers. One approval
+ * signs the whole entry, so the chosen rules must list the same signers and
+ * name the passkey under the same verifier: `RulesNeedDifferentApprovals`
+ * otherwise. Exported for unit testing.
+ */
+export function selectContextRules(
+  config: perch.Configuration,
+  account: string,
+  pubkeyHex: string,
+  contexts: readonly { contract: string; function: string }[],
+  ledger: number,
+): ContextRules | null {
+  const wanted = pubkeyHex.toLowerCase();
+  const root = contexts[0];
+  if (!root) throw new Error('An authorization entry has at least one context.');
+  const self = contexts.find((ctx) => ctx.contract === account);
+  if (self) throw new SelfCallRefused(self.function);
+  const usable = config.rules.flatMap((rule) => {
+    if (rule.recovery || (rule.validUntil !== null && rule.validUntil < ledger)) return [];
+    if (rule.authRoot && (rule.authRoot.contract !== root.contract || rule.authRoot.function !== root.function)) {
+      return [];
+    }
+    const signer = rule.signers.find((sg) => sg.kind === 'external' && toHex(sg.key) === wanted);
+    return signer?.kind === 'external' ? [{ rule, verifier: signer.verifier }] : [];
+  });
+  if (usable.length === 0) return null;
+  const picks = contexts.map((ctx) => {
+    const pick =
+      usable.find((u) => u.rule.contract === ctx.contract) ?? usable.find((u) => u.rule.contract === null);
+    if (!pick) throw new NoRuleForContract(ctx.contract);
+    return pick;
+  });
+  const first = picks[0]!;
+  const rules = [...new Set(picks.map((p) => p.rule))];
+  if (picks.some((p) => p.verifier !== first.verifier || signerSetOf(p.rule) !== signerSetOf(first.rule))) {
+    throw new RulesNeedDifferentApprovals(rules.map((r) => r.name));
+  }
+  return {
+    ruleIds: picks.map((p) => p.rule.id),
+    rules,
+    verifier: first.verifier,
+    revision: config.revision,
+  };
 }
 
 /** The verifier the account's admin passkey is registered against: the
@@ -318,6 +437,15 @@ export async function fetchDefaultRuleAuthInfo(
       ? rules.find((r) => !r.recovery && r.name === 'admin' && r.contract === account)
       : rules.find((r) => r.id === ruleId);
   if (!installed) throw new Error(`no ${ruleId === undefined ? 'admin' : `#${ruleId}`} rule on ${account}`);
+  return ruleAuthInfo(account, installed);
+}
+
+/** {@link fetchDefaultRuleAuthInfo} for a rule already read from
+ *  `configuration()`. */
+export async function ruleAuthInfo(
+  account: string,
+  installed: perch.ConfiguredRule,
+): Promise<DefaultRuleAuthInfo> {
   const rule = chainRuleOf(installed);
 
   const externalSigners = rule.signers
