@@ -1,3 +1,5 @@
+import { feeAccountEnabled } from "./feeAccount/config";
+
 /**
  * Whether account creation should be live on this hostname, vs. a "Coming
  * soon" placeholder. Cosmetic only, not a network switch: every build still
@@ -17,11 +19,31 @@ export const EXACT_HOSTNAMES = ["test.nido.fyi", "nido.localhost"];
 export const HOSTNAME_SUFFIXES = [".test.nido.fyi", ".nido.localhost"];
 
 /**
+ * Mainnet's hostnames, open only where the build pays fees from each
+ * account's own fee account (`OPEN_SIGNUP`): a new account funds its fee
+ * account itself during setup, so signup needs no invitation (nido#452).
+ */
+export const OPEN_SIGNUP_EXACT_HOSTNAMES = ["nido.fyi"];
+export const OPEN_SIGNUP_HOSTNAME_SUFFIXES = [".nido.fyi"];
+
+/** Whether this build opens signup on mainnet's hostnames: only with a fee
+ *  account, which needs `PUBLIC_FEE_ACCOUNT=true` and a fee-budget contract
+ *  for the network (lib/feeAccount/config.ts). */
+export const OPEN_SIGNUP: boolean = feeAccountEnabled();
+
+/**
  * Where hostnames with creation closed send people to ask for a mainnet
  * invitation (the Nido Telegram group).
  */
 export const INVITE_URL = "https://t.me/+gRu6-Ra1_ngwNzc5";
 
-export function allowAccountCreation(hostname: string): boolean {
-  return EXACT_HOSTNAMES.includes(hostname) || HOSTNAME_SUFFIXES.some((suffix) => hostname.endsWith(suffix));
+function matches(hostname: string, exact: string[], suffixes: string[]): boolean {
+  return exact.includes(hostname) || suffixes.some((suffix) => hostname.endsWith(suffix));
+}
+
+export function allowAccountCreation(hostname: string, openSignup: boolean = OPEN_SIGNUP): boolean {
+  return (
+    matches(hostname, EXACT_HOSTNAMES, HOSTNAME_SUFFIXES) ||
+    (openSignup && matches(hostname, OPEN_SIGNUP_EXACT_HOSTNAMES, OPEN_SIGNUP_HOSTNAME_SUFFIXES))
+  );
 }

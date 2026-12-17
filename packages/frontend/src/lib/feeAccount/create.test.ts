@@ -2,11 +2,21 @@ import { describe, expect, it, vi } from "vitest";
 import { Keypair, Operation, StrKey, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { feeAccount } from "@nidohq/passkey-sdk";
 import type { NewAccountChain, Payer } from "./chain";
-import { confirmFeeKey, derivedFromCreate, feeAccountPrf, finalizeRefusal, finishNewFeeAccount, startingBalance } from "./create";
+import {
+  confirmFeeKey,
+  derivedFromCreate,
+  expectedStartingBalance,
+  feeAccountPrf,
+  finalizeRefusal,
+  finishNewFeeAccount,
+  fundingShortfall,
+  SETUP_FUNDING_MINIMUM,
+  startingBalance,
+} from "./create";
 import type { EnrollStep } from "./enroll";
 import { firstReadFrom } from "../newAccount/hybridSetup";
 import { feeKeypairFor } from "./account";
-import { createFeeAccount } from "./enroll";
+import { createFeeAccount, FeeAccountNotFunded } from "./enroll";
 import { BUDGET_CALL_FEE, FEE_ACCOUNT_KEEPS, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT } from "./config";
 import { NATIVE_SAC_ID } from "../network";
 import type { MainKeyPlan } from "../newAccount/hybridSetup";
@@ -124,6 +134,50 @@ describe("startingBalance", () => {
     expect(startingBalance(FEE_ACCOUNT_KEEPS + BUDGET_CALL_FEE - 1n)).toBe(0n);
     expect(startingBalance(FEE_ACCOUNT_KEEPS)).toBe(0n);
     expect(startingBalance(null)).toBe(0n);
+  });
+});
+
+describe("fundingShortfall", () => {
+  it("asks for what F keeps plus what setup costs before anything is sent", () => {
+    expect(SETUP_FUNDING_MINIMUM).toBe(FEE_ACCOUNT_KEEPS + 3n * XLM);
+    expect(fundingShortfall(null)).toBe(SETUP_FUNDING_MINIMUM);
+    expect(fundingShortfall(4n * XLM)).toBe(SETUP_FUNDING_MINIMUM - 4n * XLM);
+  });
+
+  it("asks for nothing more once F holds the minimum or above", () => {
+    expect(fundingShortfall(SETUP_FUNDING_MINIMUM)).toBe(0n);
+    expect(fundingShortfall(10_000n * XLM)).toBe(0n);
+  });
+});
+
+describe("expectedStartingBalance", () => {
+  it("expects an empty Nido when F holds only the minimum, or less", () => {
+    expect(expectedStartingBalance(null)).toBe(0n);
+    expect(expectedStartingBalance(4n * XLM)).toBe(0n);
+    expect(expectedStartingBalance(SETUP_FUNDING_MINIMUM)).toBe(0n);
+  });
+
+  it("expects everything above the minimum to go into the Nido", () => {
+    expect(expectedStartingBalance(SETUP_FUNDING_MINIMUM + 15n * XLM)).toBe(15n * XLM);
+  });
+});
+
+describe("an F the person funds (\"Fund your Nido\")", () => {
+  it("records F but never calls testnet's Friendbot, and says F needs XLM while it does not exist", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    const err = await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, fund: false, store }).catch((e) => e);
+    expect(err).toBeInstanceOf(FeeAccountNotFunded);
+    expect(err.feeAccount).toBe(F);
+    expect(t.funded).toEqual([]);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toEqual({ v: 1, feeAccount: F, source: "prf-v1", index: null });
+  });
+
+  it("goes on with an F the person already funded, still without testnet's Friendbot", async () => {
+    const t = fakeChain({ balances: { [F]: SETUP_FUNDING_MINIMUM } });
+    const { kp } = await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, fund: false, store: memStore() });
+    expect(kp.publicKey()).toBe(F);
+    expect(t.funded).toEqual([]);
   });
 });
 

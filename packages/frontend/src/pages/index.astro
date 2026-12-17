@@ -6,7 +6,14 @@ import Nest from "../components/Nest.astro";
 import Toast from "../components/Toast.astro";
 import MyNidoMenu from "../components/MyNidoMenu.astro";
 import TrustSection from "../components/TrustSection.astro";
-import { EXACT_HOSTNAMES, HOSTNAME_SUFFIXES, INVITE_URL } from "../lib/allowAccountCreation";
+import {
+  EXACT_HOSTNAMES,
+  HOSTNAME_SUFFIXES,
+  INVITE_URL,
+  OPEN_SIGNUP,
+  OPEN_SIGNUP_EXACT_HOSTNAMES,
+  OPEN_SIGNUP_HOSTNAME_SUFFIXES,
+} from "../lib/allowAccountCreation";
 import { NETWORK_NAME } from "../lib/network";
 import { postQuantumOnThisNetwork } from "../lib/postQuantum";
 
@@ -20,7 +27,16 @@ const showPostQuantum = postQuantumOnThisNetwork();
 ---
 
 <NidoLayout title="Nido — A safe place for everything" shell="bleed">
-    <script is:inline define:vars={{ exactHostnames: EXACT_HOSTNAMES, hostnameSuffixes: HOSTNAME_SUFFIXES }}>
+    <script
+      is:inline
+      define:vars={{
+        exactHostnames: EXACT_HOSTNAMES,
+        hostnameSuffixes: HOSTNAME_SUFFIXES,
+        openSignup: OPEN_SIGNUP,
+        openExactHostnames: OPEN_SIGNUP_EXACT_HOSTNAMES,
+        openHostnameSuffixes: OPEN_SIGNUP_HOSTNAME_SUFFIXES,
+      }}
+    >
       // Sets `creation-open` on <html> before the CTAs below are parsed,
       // so the right one renders from the first frame instead of
       // flashing one then the other. Must be a classic, parser-blocking
@@ -31,7 +47,10 @@ const showPostQuantum = postQuantumOnThisNetwork();
       // truth, not a hand-copied duplicate to keep in sync.
       (function () {
         var h = window.location.hostname;
-        var open = exactHostnames.indexOf(h) !== -1 || hostnameSuffixes.some(function (s) { return h.endsWith(s); });
+        var match = function (exact, suffixes) {
+          return exact.indexOf(h) !== -1 || suffixes.some(function (s) { return h.endsWith(s); });
+        };
+        var open = match(exactHostnames, hostnameSuffixes) || (openSignup && match(openExactHostnames, openHostnameSuffixes));
         document.documentElement.classList.toggle("creation-open", open);
       })();
     </script>
