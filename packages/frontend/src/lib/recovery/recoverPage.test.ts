@@ -35,6 +35,9 @@ vi.mock('./zk.js', () => ({
   kitFile: vi.fn(),
 }));
 vi.mock('../toast.js', () => ({ toast: vi.fn() }));
+const feeMove = vi.hoisted(() => ({ enabled: false, toMove: vi.fn(async () => true) }));
+vi.mock('../feeAccount/config.js', () => ({ feeAccountEnabled: () => feeMove.enabled }));
+vi.mock('../feeAccount/recovery.js', () => ({ feeAccountToMove: feeMove.toMove }));
 vi.mock('@nidohq/passkey-sdk', async (orig) => ({
   ...(await orig<typeof import('@nidohq/passkey-sdk')>()),
   saveCredential: vi.fn(),
@@ -151,6 +154,56 @@ describe('recover page: whose attempt it works on', () => {
     const root = await mount();
     expect(saveCredential).toHaveBeenCalledTimes(1);
     expect(root.textContent).toMatch(/Recovery finished/);
+  });
+
+  it('sends the owner to move the fee account once its own attempt completes, where the build has one', async () => {
+    onChain([attempt(MINE, 'Completed')]);
+    savePending('0');
+    feeMove.enabled = true;
+    try {
+      const root = await mount();
+      expect(feeMove.toMove).toHaveBeenCalledWith(ACCOUNT);
+      await vi.waitFor(() =>
+        expect(root.querySelector('a[href="/fees/"]')?.textContent).toBe('Move my fee account'),
+      );
+
+      feeMove.toMove.mockResolvedValueOnce(false);
+      savePending('0');
+      const none = await mount();
+      await feeMove.toMove.mock.results[1]!.value;
+      expect(none.querySelector('a[href="/fees/"]')).toBeNull();
+    } finally {
+      feeMove.enabled = false;
+    }
+  });
+
+  it('shows the recovery finished before the fee account read returns', async () => {
+    onChain([attempt(MINE, 'Completed')]);
+    savePending('0');
+    let release!: (found: boolean) => void;
+    feeMove.toMove.mockReturnValueOnce(new Promise<boolean>((resolve) => (release = resolve)));
+    feeMove.enabled = true;
+    try {
+      const root = await mount();
+      expect(root.textContent).toMatch(/Recovery finished/);
+      expect(root.querySelector('a[href="/account/"]')?.textContent).toBe('Open my Nido');
+      expect(root.querySelector('a[href="/fees/"]')).toBeNull();
+
+      release(true);
+      await vi.waitFor(() => expect(root.querySelector('a[href="/fees/"]')).not.toBeNull());
+      const links = [...root.querySelectorAll('a.btn')].map((a) => a.getAttribute('href'));
+      expect(links).toEqual(['/fees/', '/account/']);
+    } finally {
+      feeMove.enabled = false;
+    }
+  });
+
+  it('offers no fee account move where the build has none', async () => {
+    onChain([attempt(MINE, 'Completed')]);
+    savePending('0');
+    const root = await mount();
+    expect(feeMove.toMove).not.toHaveBeenCalled();
+    expect(root.querySelector('a[href="/fees/"]')).toBeNull();
   });
 
   it('finds its own attempt when it saved no id', async () => {

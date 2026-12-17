@@ -17,6 +17,15 @@ export const STATE_TEXT: Record<BudgetState, string> = {
   'cap-spent': 'Used up: your fee account no longer tops itself up. Renew to keep paying from it.',
 };
 
+/** The Fees page while a recovery's move is pending. */
+export const MOVE_TEXT = {
+  state: 'Your Nido was recovered',
+  detail:
+    'Its fee account belonged to the passkey you replaced. Move it to this passkey: ' +
+    "the old fee account's budget is closed, then one opens for this passkey's fee account. " +
+    'Each step asks for your passkey.',
+};
+
 /** Why the Fees page has nothing to set up. */
 export type FeesUnavailable = 'not-enabled' | 'no-account' | 'no-passkey';
 
@@ -73,9 +82,12 @@ export function sweptText(swept: bigint | null): string {
 }
 
 /** What the page offers for `view`. */
-export type FeeAction = 'turn-on' | 'finish' | 'renew' | 'close';
+export type FeeAction = 'turn-on' | 'finish' | 'renew' | 'close' | 'move';
 
 export function feeActions(view: FeeAccountView): FeeAction[] {
+  // Recovered here: the replaced passkey's budget is closed before anything
+  // else, which the move does as its first step.
+  if (view.toMove > 0) return ['move'];
   if (!view.record) return ['turn-on'];
   // Known F, but its entry or allowance never confirmed here.
   if (view.record.index === null || !view.entry) return ['finish'];
