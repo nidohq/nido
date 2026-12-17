@@ -88,6 +88,7 @@ test.describe('@testnet fee account: an action that costs more than the fee acco
     expect(record?.index).toBe(0);
     const f = record!.feeAccount;
     const before = await balance(f);
+    const relayedBefore = relayed.length;
 
     await page.goto(`${accountOrigin(account)}/security/recovery/`, { waitUntil: 'networkidle' });
     await page.locator('input[name="profile"][value="loss"]').check();
@@ -101,7 +102,7 @@ test.describe('@testnet fee account: an action that costs more than the fee acco
     await page.getByRole('button', { name: /Turn on recovery/ }).click();
     await expect(page.getByText('Recovery saved')).toBeVisible({ timeout: 300_000 });
 
-    expect(relayed.length).toBeGreaterThan(0);
+    expect(relayed.length).toBeGreaterThan(relayedBefore);
     expect(await balance(f)).toBe(before);
   });
 });

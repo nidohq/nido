@@ -110,10 +110,12 @@ export function inclusionBid(path: SubmitPath, override?: SubmitterOverride): st
 /** Simulate `operation` against `account` (recording mode, which learns the
  *  account's auth entry) and assemble it, for submission by the account's
  *  submit path (`submitPathFor`, asked once here) or by `override`. An
- *  action whose fee the account's fee account can never pay
- *  (`feeAccountCovers`: a refill tops it up to its budget's `target` and no
- *  further) is prepared again for the build's own path, before anything is
- *  signed. */
+ *  action whose fee the account's fee account cannot pay
+ *  (`feeAccountCovers`: a refill runs only while it is below its budget's
+ *  `low`, and tops it up to `target` and no further) is prepared again for
+ *  the build's own path, before anything is signed. A fee above what one
+ *  refill to `target` covers always goes that way, until the fee-budget
+ *  contract can refill to a needed amount. */
 export async function prepareInvocation(
   operation: xdr.Operation,
   account: string,

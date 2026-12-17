@@ -59,8 +59,8 @@ export class FeeAccountTooLow extends Error {
   }
 }
 
-/** The network fee is more than F can pay even after a refill: it came out
- *  above what `feeAccountCovers` allowed for when F signed it. */
+/** The network fee is more than F can pay: as refitted it grew past the
+ *  margin `feeAccountCovers` allowed for before anything was signed. */
 export class FeeTooHigh extends Error {
   constructor(
     readonly fee: bigint,
@@ -115,18 +115,22 @@ export async function budgetStatus(
 /**
  * Whether F can pay for a transaction whose simulated resource fee is
  * `resourceFee`, with `FEE_FIT_MARGIN_PERCENT` to spare and at F's inclusion
- * bid, out of the most it can ever hold: its balance, or the entry's
- * `target` where that is more, since a refill tops F up to `target` and no
- * further. What F spends must leave its reserve and `REFILL_HEADROOM`. An
- * action that never fits goes through the build's own path; one that fits
- * once F is refilled is F's, and `feeAccountSubmitAndPoll` refuses it there
- * if the entry has ended or the refill fails.
+ * bid, out of what it holds when it pays: the entry's `target` while F is
+ * below `low`, since a refill runs only then and tops F up to `target` and
+ * no further, and F's own balance at or above `low`, where no refill runs.
+ * What F spends must leave its reserve and `REFILL_HEADROOM`. An action
+ * that does not fit goes through the build's own path (the relayer), so a
+ * fee above what one refill to `target` covers always does, until the
+ * fee-budget contract can refill to a needed amount. One that fits once F
+ * is refilled is F's, and `feeAccountSubmitAndPoll` refuses it there if the
+ * entry has ended or the refill fails.
  */
 export async function feeAccountCovers(server: rpc.Server, fee: EnrolledFeeAccount, resourceFee: bigint): Promise<boolean> {
   const f = fee.record.feeAccount;
   const balance = await feeAccountBalance(server, f);
-  const { target } = (await budgetStatus(server, f, fee.account, fee.record.index)).config;
-  const most = (balance > target ? balance : target) - FEE_ACCOUNT_RESERVE - REFILL_HEADROOM;
+  const { low, target } = (await budgetStatus(server, f, fee.account, fee.record.index)).config;
+  const held = balance < low ? target : balance;
+  const most = held - FEE_ACCOUNT_RESERVE - REFILL_HEADROOM;
   const needed = BigInt(FEE_ACCOUNT_INCLUSION_FEE) + resourceFee + (resourceFee * FEE_FIT_MARGIN_PERCENT) / 100n;
   return needed <= most;
 }
