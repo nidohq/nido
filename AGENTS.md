@@ -26,7 +26,7 @@ and ZK adapter are Perch's (stellar-registry/perch epic #99), consumed as git
 dependencies at the `vendor/perch` submodule's commit; the root `Cargo.toml`
 comment says how the two stay in lockstep. Nido's own crates:
 
-**`contracts/factory`** — Deploys Perch accounts (by the account wasm hash pinned from Perch's manifest) with a passkey admin rule checked by Perch's immutable WebAuthn verifier (pinned by the constructor).
+**`contracts/factory`** — Deploys Perch accounts (by the account wasm hash pinned from Perch's manifest) with a passkey admin rule checked by Perch's immutable WebAuthn verifier (pinned by the constructor). It has its own crate version: bumping it releases and publishes the wasm to the testnet registry on merge (`release.yml`, docs/RUNBOOKS.md §2.5).
 
 **`crates/integration-tests`** — The Perch stack as Nido deploys it (`src/world.rs`): everything from wasm, real passkey assertions, enforcing auth (`set_auths`), and real UltraHonk proofs replayed from `fixtures/zk/` (`src/zk.rs`).
 

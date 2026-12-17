@@ -6,7 +6,7 @@
 
 import type { Keypair } from '@stellar/stellar-sdk';
 import { feeAccount, loadCredential } from '@nidohq/passkey-sdk';
-import { FEE_BUDGET_CONTRACT } from './config';
+import { FEE_BUDGET_CONTRACT } from "./config";
 
 /** An account's fee account as this browser knows it, once enrolled. */
 export interface EnrolledFeeAccount {

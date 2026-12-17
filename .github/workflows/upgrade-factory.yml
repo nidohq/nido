@@ -1,0 +1,51 @@
+name: Upgrade factory (testnet)
+
+# Upgrades the testnet factory, registered as `factory` in the testnet `nido`
+# registry, to a `nido-factory` version release.yml already published there
+# (stellar-registry/actions registry-upgrade). The registry calls the
+# factory's `upgrade(wasm_hash)` after the factory's admin authorizes it, and
+# then checks the factory runs the expected hash. Skips the call when the
+# factory already runs that version, so a rerun is safe.
+#
+# Dispatched by hand only, never a side effect of a release. A dispatch is a
+# dry run unless `dry_run` is cleared. Setup (the `factory` name, the admin
+# that signs, the environment): docs/RUNBOOKS.md §2.5.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published nido-factory version to upgrade to, e.g. 0.1.0. Empty = the latest."
+        required: false
+        type: string
+      dry_run:
+        description: "Resolve and simulate only. Clear to upgrade."
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: upgrade-factory-testnet
+  cancel-in-progress: false
+
+jobs:
+  upgrade:
+    if: github.ref == 'refs/heads/main'
+    permissions: {}
+    uses: stellar-registry/actions/.github/workflows/registry-upgrade.yml@1f99fcb9199722090e5f9e1dc62adb56768f6d15 # v2.3.0
+    with:
+      # The testnet `nido` registry, root/nido.
+      registry: CDTMMWLBD2F4OCQXTJYNVUFXOWGAPA3OQBZPPZUINN7VITCKOAVXRG4T
+      contract_name: factory
+      wasm_name: nido-factory
+      version: ${{ inputs.version }}
+      network: testnet
+      dry_run: ${{ inputs.dry_run }}
+      # Required reviewer, main only.
+      environment: testnet-upgrade
+    secrets:
+      # Signs for the factory's admin: the admin's own key, or the delegate
+      # of a smart-account admin whose policy allows the registry's
+      # `upgrade_contract`.
+      signing_key: ${{ secrets.NIDO_CI_UPGRADE_SECRET_KEY }}

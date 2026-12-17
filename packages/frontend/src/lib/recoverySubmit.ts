@@ -4,8 +4,10 @@
  *
  *   - `submitPermissionlessOp`: opening attempts, ZK evidence, baselines,
  *     and completions (the completion's auth entry selects the zero-signer
- *     recovery rule, so it carries no signature). A funded ephemeral G pays;
- *     simulation runs with any pre-filled auth entries, so the footprint
+ *     recovery rule, so it carries no signature). Where the build has a
+ *     relayer (mainnet), the relayer pays (nidohq/nido#456); otherwise a
+ *     Friendbot-funded ephemeral G does, which only exists on testnet.
+ *     Simulation runs with any pre-filled auth entries, so the footprint
  *     includes the account's `__check_auth`.
  *   - `submitGuardianOp`: a `G…` guardian's approval. The guardian is both
  *     source and signer of a classic transaction signed through the
@@ -15,8 +17,10 @@
  */
 import { rpc, TransactionBuilder, Transaction, xdr } from '@stellar/stellar-sdk';
 import { operationWithoutAuth, perch } from '@nidohq/passkey-sdk';
-import { RPC_URL, NETWORK_PASSPHRASE } from './network.js';
+import { RPC_URL, NETWORK_PASSPHRASE, RELAYER_SIM_SOURCE } from './network.js';
 import { getSubmitter } from './primaryPasskeySigner.js';
+import { relayerEnabled } from './relayerClient.js';
+import { relayerSubmitAndConfirm } from './signing/submit.js';
 import { signTransaction as walletSignTransaction } from './walletConnect.js';
 
 /** Submit a PERMISSIONLESS operation (no on-chain `require_auth`) using a
@@ -29,8 +33,10 @@ import { signTransaction as walletSignTransaction } from './walletConnect.js';
 export async function submitPermissionlessOp(
   operation: xdr.Operation,
   authMode?: 'enforce',
+  deps: { relayer?: boolean } = {},
 ): Promise<{ hash: string; retval: xdr.ScVal | undefined }> {
   const server = new rpc.Server(RPC_URL);
+  if (deps.relayer ?? relayerEnabled()) return submitPermissionlessViaRelayer(server, operation, authMode);
   const submitter = await getSubmitter();
   const sourceAccount = await server.getAccount(submitter.publicKey());
 
@@ -58,6 +64,37 @@ export async function submitPermissionlessOp(
   }
   const applied = await pollUntilDone(server, sendResult.hash);
   return { hash: sendResult.hash, retval: applied.returnValue };
+}
+
+/** The relayer path of `submitPermissionlessOp`: simulate from the
+ *  relayer's simulation source (any account that exists; it signs nothing),
+ *  then hand the host function and its auth entries to the relayer, which
+ *  sources, pays for and submits the transaction. `retval` is read from the
+ *  applied transaction, as on the classic path. */
+async function submitPermissionlessViaRelayer(
+  server: rpc.Server,
+  operation: xdr.Operation,
+  authMode?: 'enforce',
+): Promise<{ hash: string; retval: xdr.ScVal | undefined }> {
+  if (!RELAYER_SIM_SOURCE) throw new Error('Relayer simulation source is not configured.');
+  const sourceAccount = await server.getAccount(RELAYER_SIM_SOURCE);
+  const simTx = new TransactionBuilder(sourceAccount, {
+    fee: '10000000',
+    networkPassphrase: NETWORK_PASSPHRASE,
+  })
+    .addOperation(xdr.Operation.fromXDR(operation.toXDR()))
+    .setTimeout(0)
+    .build();
+
+  // Classic address credentials, as on the classic path.
+  const sim = await server.simulateTransaction(simTx, undefined, authMode, false);
+  if (rpc.Api.isSimulationError(sim)) {
+    throw new Error(`Simulation failed: ${(sim as rpc.Api.SimulateTransactionErrorResponse).error}`);
+  }
+  const assembled = rpc.assembleTransaction(simTx, sim as rpc.Api.SimulateTransactionSuccessResponse).build();
+  const { hash } = await relayerSubmitAndConfirm(assembled);
+  const applied = await pollUntilDone(server, hash);
+  return { hash, retval: applied.returnValue };
 }
 
 /** Submit a GUARDIAN-authed operation: a plain classic transaction sourced
