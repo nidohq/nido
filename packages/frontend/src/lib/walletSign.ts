@@ -587,6 +587,10 @@ export async function signMessageRaw(args: { account: string; message: string })
  *  (nidohq/nido#421): the account's finished credential signature. */
 export const AUTH_PAYLOAD_ENVELOPE = 'nido-auth-payload';
 
+/** The `nido-auth-payload` format's version (`v`), so it can change later
+ *  without breaking dApps that read it. */
+export const AUTH_PAYLOAD_VERSION = 1;
+
 /**
  * Sign a Soroban auth-entry preimage for `account`, after the checks in
  * `reviewAuthEntry` and `authEntryExpiryProblem`. `authEntryXdr` is the base64
@@ -598,8 +602,8 @@ export const AUTH_PAYLOAD_ENVELOPE = 'nido-auth-payload';
  *   assertion (see `passkeyAssertEnvelope`). The caller builds the
  *   AuthPayload and MUST bind the same rule id into its `context_rule_ids`, or
  *   the digest the contract recomputes won't match this signature.
- * - `nido-auth-payload` (a hybrid account, passkey + ML-DSA key):
- *   `authPayload` is the base64 XDR of the finished AuthPayload ScVal, with
+ * - `nido-auth-payload` (a hybrid account, passkey + ML-DSA key), with
+ *   `v` (`AUTH_PAYLOAD_VERSION`): `authPayload` is the base64 XDR of the finished AuthPayload ScVal, with
  *   both signatures and the rule ids already bound. The caller sets it as the
  *   entry's `credentials.address.signature` as is. One prompt gives both: the
  *   passkey's assertion and the PRF output the ML-DSA key derives from, as in
@@ -646,5 +650,5 @@ export async function signAuthEntryXdr(args: { account: string; authEntryXdr: st
     },
     cosigner.sign(args.account, prfOutput, digest),
   ]);
-  return base64urlJson({ type: AUTH_PAYLOAD_ENVELOPE, authPayload: bytesToBase64(authPayload) });
+  return base64urlJson({ type: AUTH_PAYLOAD_ENVELOPE, v: AUTH_PAYLOAD_VERSION, authPayload: bytesToBase64(authPayload) });
 }

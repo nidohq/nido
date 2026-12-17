@@ -56,7 +56,7 @@ vi.mock('./network.js', async (orig) => ({
   latestLedgerSequence: async () => 90,
 }));
 
-import { AUTH_PAYLOAD_ENVELOPE, signAuthEntryXdr } from './walletSign';
+import { AUTH_PAYLOAD_ENVELOPE, AUTH_PAYLOAD_VERSION, signAuthEntryXdr } from './walletSign';
 
 function decode(envelope: string): Record<string, string> {
   const b64 = envelope.replace(/-/g, '+').replace(/_/g, '/');
@@ -86,7 +86,8 @@ describe('signAuthEntry on a hybrid account', () => {
   it('returns the finished AuthPayload with both signatures, from one prompt', async () => {
     const out = decode(await signAuthEntryXdr({ account: ACCOUNT, authEntryXdr: 'AAAA' }));
 
-    expect(out).toEqual({ type: AUTH_PAYLOAD_ENVELOPE, authPayload: btoa(String.fromCharCode(...PAYLOAD)) });
+    expect(AUTH_PAYLOAD_VERSION).toBe(1);
+    expect(out).toEqual({ type: AUTH_PAYLOAD_ENVELOPE, v: AUTH_PAYLOAD_VERSION, authPayload: btoa(String.fromCharCode(...PAYLOAD)) });
     expect(get).toHaveBeenCalledTimes(1);
     expect(get.mock.calls[0]![0].publicKey.extensions).toHaveProperty('prf');
   });

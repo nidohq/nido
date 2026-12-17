@@ -119,9 +119,10 @@ depends on the account:
   You build the account's `AuthPayload` from it, and must bind the same rule id
   the wallet signed for in its `context_rule_ids`.
 - `nido-auth-payload` (an account with a post-quantum key, the default for new
-  testnet accounts where the passkey supports it): `authPayload` is the base64
-  XDR of the finished `AuthPayload` `ScVal`, with both signatures (passkey and
-  ML-DSA) and the rule ids already in it. Set it as the entry's signature as is:
+  accounts where the passkey supports it), with `v: 1`, the format's version:
+  `authPayload` is the base64 XDR of the finished `AuthPayload` `ScVal`, with
+  both signatures (passkey and ML-DSA) and the rule ids already in it. Set it as
+  the entry's signature as is:
 
   ```ts
   const { type, authPayload } = JSON.parse(atob(signedAuthEntry.replace(/-/g, '+').replace(/_/g, '/')));
@@ -132,6 +133,12 @@ depends on the account:
 
   It is about 5.3 KB larger than the passkey-only result (the ML-DSA public
   key and signature), so leave room for it in the transaction.
+
+**Not yet: auth entries for calls on your own contract.** Today `signAuthEntry`
+signs under the passkey's rule scoped to the account itself, so an entry for a
+call on another contract (yours) is signed but refused on chain, for either
+account type (#331). Choosing a rule per called contract, as `signTransaction`
+does, is #475. Until then, send the whole transaction with `signTransaction`.
 
 **What the wallet refuses.** Before the passkey prompt, the sign page shows
 every call the account would authorize, sub-calls included, and refuses:
