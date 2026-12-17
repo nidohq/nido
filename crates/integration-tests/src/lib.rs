@@ -63,6 +63,22 @@ pub const UPGRADE_TARGET_WASM: &[u8] = include_bytes!("../fixtures/upgrade-targe
 /// account beside a current one and check each signs its own digest.
 pub const OLD_PERCH_ACCOUNT_WASM: &[u8] = include_bytes!("../fixtures/old-perch-account.wasm");
 
+/// Perch's shared fee-budget contract (stellar-registry/perch#225),
+/// `perch-fee-budget` 0.2.0 as Perch's registry publishes it: the attested
+/// build of Perch 489237f2, read from the chain. It is the wasm the testnet
+/// registry resolves for `perch-fee-budget` 0.2.0 and the instance at
+/// [`PERCH_FEE_BUDGET_TESTNET`] runs, whose hash is
+/// [`PERCH_FEE_BUDGET_SHA256`]. Not in Perch's deployment manifest, so it is
+/// pinned here rather than fetched by `just perch-infra`.
+pub const PERCH_FEE_BUDGET_WASM: &[u8] = include_bytes!("../fixtures/perch-fee-budget.wasm");
+/// The fee-budget wasm hash the wallet pins: `perch-fee-budget` 0.2.0.
+pub const PERCH_FEE_BUDGET_SHA256: &str =
+    "da45a8cf3d2acc2c7a750c1a7800335c879f1dfa3c8d0ab1924c8a237b3faac8";
+/// The fee-budget instance on testnet: 0.2.0's content address in Perch's
+/// testnet registry (`CDZGU4AI…`), deployed with the wasm hash as salt.
+pub const PERCH_FEE_BUDGET_TESTNET: &str =
+    "CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH";
+
 /// The account's typed client (Perch's `PerchSmartAccount` surface).
 pub use perch_account::PerchAccountClient as SmartAccountClient;
 
