@@ -18,12 +18,14 @@ const STELLAR_EXPERT_ACCOUNT_URL: Record<StellarNetwork, string> = {
 
 const PORT = Number(process.env.PORT ?? 4000);
 const INVITE_API_URL = (process.env.INVITE_API_URL ?? "http://localhost:8080").replace(/\/+$/, "");
-const INVITE_API_KEY = process.env.INVITE_API_KEY;
+// infra/invite's ADMIN_API_KEY (creating, listing and printing codes), not
+// the public API_KEY the frontend ships.
+const INVITE_ADMIN_API_KEY = process.env.INVITE_ADMIN_API_KEY;
 export const FRONTEND_BASE_URL = process.env.FRONTEND_BASE_URL ?? "http://nido.localhost:4321";
 const RECEIPT_POLL_INTERVAL_MS = Number(process.env.RECEIPT_POLL_INTERVAL_MS ?? 5000);
 const PRINT_OUTPUT_DIR = process.env.PRINT_OUTPUT_DIR ?? "./print-jobs";
 
-const client = new InviteClient(INVITE_API_URL, INVITE_API_KEY);
+const client = new InviteClient(INVITE_API_URL, INVITE_ADMIN_API_KEY);
 const printer = createPrinter(PRINT_OUTPUT_DIR);
 
 const app = express();

@@ -104,7 +104,7 @@ all.
 | --- | --- | --- |
 | `PORT` | `4000` | This service's own HTTP port |
 | `INVITE_API_URL` | `http://localhost:8080` | Base URL of `infra/invite` |
-| `INVITE_API_KEY` | unset | Must match `infra/invite`'s `API_KEY` secret once that's set |
+| `INVITE_ADMIN_API_KEY` | unset | `infra/invite`'s `ADMIN_API_KEY` secret (not its public `API_KEY`). Every call this service makes is an admin route |
 | `FRONTEND_BASE_URL` | `http://nido.localhost:4321` | Where the QR code points visitors |
 | `RECEIPT_POLL_INTERVAL_MS` | `5000` | How often ReceiptPoller checks for confirmed signups |
 | `PRINT_OUTPUT_DIR` | `./print-jobs` | Where `FilePrinter` writes its stand-in output |
@@ -119,6 +119,19 @@ all.
 
 ```bash
 npm install
-npm run dev     # tsx watch src/index.ts — point INVITE_API_URL at a locally-running infra/invite
+cp .env.example .env   # fill in INVITE_ADMIN_API_KEY; both scripts below load .env
+npm run dev            # tsx watch src/index.ts — point INVITE_API_URL at a locally-running infra/invite
+                       # (its ADMIN_API_KEY must equal INVITE_ADMIN_API_KEY here)
 npm test
 ```
+
+### Issuing invite links without the server
+
+```bash
+npm run invites        # one link
+npm run invites -- 5   # five links
+```
+
+Issues codes from whichever `INVITE_API_URL` `.env` names and prints a
+`FRONTEND_BASE_URL/demo/start?invitationCode=...` link for each. Codes are
+single-use and expire after a week.

@@ -48,13 +48,37 @@ A code moves `issued` → `claimed` → `used`, or → `expired` if the TTL
 
 ## Auth
 
-All `/codes*` routes (not `/health`) require an `x-api-key` header matching
-the `API_KEY` secret (`src/auth.ts`). This is a soft gate, not a real access
-boundary: the key has to ship inside the frontend's JS bundle for the
-(static, backend-less) dApp to call this service at all, so anyone can read
-it out of the page source — the same caveat `infra/relayer/Caddyfile`
-documents for its own key. It only raises the bar past casual/automated
-scanning. Unset locally, the check is skipped entirely.
+Two keys, sent as the `x-api-key` header (`src/auth.ts`):
+
+| Key | Routes | Who holds it |
+| --- | --- | --- |
+| `API_KEY` (public) | `POST /codes/:code/check`, `GET /codes/:code` | the frontend, inside its JS bundle |
+| `ADMIN_API_KEY` (secret) | `POST /codes`, `GET /codes`, `/pending-print/*`, `POST /codes/:code/requeue-print` | whoever issues invitations: `infra/demo-service`'s `INVITE_ADMIN_API_KEY` |
+
+`API_KEY` is a soft gate, not a real access boundary: it has to ship inside
+the frontend's JS bundle for the (static, backend-less) dApp to call this
+service at all, so anyone can read it out of the page source — the same
+caveat `infra/relayer/Caddyfile` documents for its own key. That's acceptable
+for its two routes, which each act on one code, and a code is a random UUID.
+
+`ADMIN_API_KEY` must never go in the frontend. With the public key alone,
+anyone could otherwise create invitations, or list every unclaimed code and
+claim it.
+
+Each key works only on its own routes: the admin key is refused on the
+public routes, so it can't stand in for the frontend's key. Only `/health`
+is open. There is no "keys off" mode: the service refuses to start if
+either key is missing, or if the two are the same.
+
+### Issuing a code by hand
+
+```bash
+curl -s -X POST https://nido-invite-mainnet.fly.dev/codes -H "x-api-key: $ADMIN_API_KEY"
+# → {"code":"<code>","expiresAt":...}; the invitation link is
+#   https://nido.fyi/demo/start?invitationCode=<code>
+```
+
+Or `npm run invites` in `infra/demo-service`, which prints the link.
 
 ## Known spike limitations
 
@@ -68,15 +92,20 @@ scanning. Unset locally, the check is skipped entirely.
 
 ```bash
 npm install
-npm run dev     # tsx watch src/index.ts
+API_KEY=dev ADMIN_API_KEY=dev-admin npm run dev   # tsx watch src/index.ts
 npm test
 ```
+
+Both keys are required, even locally. Use the same throwaway values in the
+callers: the frontend's `PUBLIC_INVITE_SERVICE_API_KEY=dev`, and
+`infra/demo-service`'s `INVITE_ADMIN_API_KEY=dev-admin`.
 
 ## Deploy
 
 ```bash
 fly postgres create                  # one-time, if nido-invite's Postgres doesn't exist yet
 fly postgres attach <postgres-app>   # injects DATABASE_URL as a secret
-fly secrets set API_KEY=$(openssl rand -hex 32)
+fly secrets set API_KEY=$(openssl rand -hex 32)        # public: also goes in the frontend build
+fly secrets set ADMIN_API_KEY=$(openssl rand -hex 32)  # secret: keep a copy, Fly secrets are write-only
 fly deploy
 ```
