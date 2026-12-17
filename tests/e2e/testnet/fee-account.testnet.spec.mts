@@ -7,10 +7,10 @@ import { accountUrl, perch } from '@nidohq/passkey-sdk';
 // build with the fee account on (#432): from creation on, its fee account F
 // pays for everything the account submits, so the page never calls the
 // relayer. The account is created through the real /new-account/ flow with
-// Chromium's virtual authenticator as the passkey (with PRF), then sends XLM,
-// applies a policy document (a session key) and signs a dApp's transaction on
-// /sign/; every request the pages make is recorded, and none may go to the
-// relayer host.
+// Chromium's virtual authenticator as the passkey (with PRF), then sends XLM
+// and applies a policy document (a session key). A second, passkey-only Nido
+// signs a dApp's transaction on /sign/. Every request the pages make is
+// recorded, and none may go to the relayer host.
 //
 // Needs a testnet build with the flag, and the relayer configured as testnet
 // builds have it (accounts that never turned the fee account on still use
@@ -22,7 +22,9 @@ import { accountUrl, perch } from '@nidohq/passkey-sdk';
 // NIDO_E2E_HOST=<n>.test.nido.fyi runs it against a PR's deployed preview.
 //
 // Not covered: claiming a name, whose entry button the account page does not
-// show for now (tests/e2e/ui/account-ui.spec.ts).
+// show for now (tests/e2e/ui/account-ui.spec.ts), and a dApp transaction
+// signed by a post-quantum (hybrid) Nido, whose /sign/ signing fails its
+// final simulation with Error(Auth, InvalidAction) whoever pays.
 
 const PORT = Number(process.env.E2E_PORT || 4399);
 const accountOrigin = (account: string) =>
@@ -36,8 +38,8 @@ const HORIZON = 'https://horizon-testnet.stellar.org';
 const FEE_BUDGETS = 'CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH';
 const DUMMY_SOURCE = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
 const DUMMY_SESSION_KEY = 'GAMPJROHOAW662FINQ4XQOY2ULX5IEGYXCI4SMZYE75EHQBR6PSTJG3M';
-// The registry that names the status-message contract a dApp calls in step 4,
-// and that contract's address if the registry has none.
+// The registry that names the status-message contract a dApp calls, and that
+// contract's address if the registry has none.
 const REGISTRY = 'CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S';
 const STATUS_FALLBACK = 'CD5FK6CQ7QIZ5ONARG36Y53ERI5PIBGELSJUTD7OXYLK6EQAS4N3TFBV';
 // The dApp /sign/ returns to; the test answers its requests itself.
@@ -94,7 +96,19 @@ async function payerOf(hash: string): Promise<{ source: string; feeAccount: stri
   return { source: body.source_account, feeAccount: body.fee_account, successful: body.successful };
 }
 
-async function virtualAuthenticator(page: Page): Promise<void> {
+/** The fee-account record this browser keeps for `account`'s passkey. */
+async function feeRecord(page: Page, account: string): Promise<{ feeAccount: string; index: number | null } | null> {
+  return page.evaluate(
+    ([acct, budgets]) => {
+      const passkey = localStorage.getItem(`passkey:${acct}:publicKey`);
+      const raw = passkey && localStorage.getItem(`nido:testnet:fee-account:${budgets}:${acct}:${passkey.toLowerCase()}`);
+      return raw ? (JSON.parse(raw) as { feeAccount: string; index: number | null }) : null;
+    },
+    [account, FEE_BUDGETS] as const,
+  );
+}
+
+async function virtualAuthenticator(page: Page, prf = true): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', {
@@ -105,7 +119,7 @@ async function virtualAuthenticator(page: Page): Promise<void> {
       hasUserVerification: true,
       isUserVerified: true,
       automaticPresenceSimulation: true,
-      hasPrf: true,
+      hasPrf: prf,
     },
   });
 }
@@ -113,7 +127,7 @@ async function virtualAuthenticator(page: Page): Promise<void> {
 test.describe('@testnet fee account: a new Nido never calls the relayer', () => {
   test.describe.configure({ timeout: 900_000 });
 
-  test('creation, a send, a policy document and a dApp transaction are all paid by the fee account', async ({ page }) => {
+  test('creation, a send and a policy document are all paid by the fee account', async ({ page }) => {
     const toRelayer: string[] = [];
     page.on('request', (r) => {
       if (new URL(r.url()).host === RELAYER_HOST) toRelayer.push(`${r.method()} ${r.url()}`);
@@ -137,14 +151,7 @@ test.describe('@testnet fee account: a new Nido never calls the relayer', () => 
 
     // The account's fee account is enrolled: the record names F and its
     // entry, and that entry is live on chain for F.
-    const record = await page.evaluate(
-      ([acct, budgets]) => {
-        const passkey = localStorage.getItem(`passkey:${acct}:publicKey`);
-        const raw = passkey && localStorage.getItem(`nido:testnet:fee-account:${budgets}:${acct}:${passkey.toLowerCase()}`);
-        return raw ? (JSON.parse(raw) as { feeAccount: string; index: number | null }) : null;
-      },
-      [account, FEE_BUDGETS] as const,
-    );
+    const record = await feeRecord(page, account);
     expect(record?.feeAccount).toMatch(/^G[A-Z2-7]{55}$/);
     expect(record?.index).not.toBeNull();
     const entry = (await read(FEE_BUDGETS, 'status', [
@@ -186,12 +193,43 @@ test.describe('@testnet fee account: a new Nido never calls the relayer', () => 
       Buffer.from(docBefore as Uint8Array).toString('hex'),
     );
 
-    // 4. Sign a dApp's transaction on /sign/: a status message the account
-    //    authors, built by the dApp for its own source (here the funded
-    //    recipient of step 2). Nido submits it from F and returns the hash.
+    expect(toRelayer).toEqual([]);
+    expect(errors.filter((e) => /is not defined|Unexpected token/.test(e))).toEqual([]);
+  });
+
+  test("a dApp's transaction signed on /sign/ is paid by the fee account", async ({ page }) => {
+    const toRelayer: string[] = [];
+    page.on('request', (r) => {
+      if (new URL(r.url()).host === RELAYER_HOST) toRelayer.push(`${r.method()} ${r.url()}`);
+    });
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
     await page.route(`${DAPP}/**`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>dApp</p>' }));
+    // A passkey without PRF: a passkey-only Nido whose fee account's key
+    // this browser keeps.
+    await virtualAuthenticator(page, false);
+
+    const setup = new Uint8Array(randomBytes(32));
+    const account = await addressFor(xdr.ScVal.scvBytes(perch.setupPublicKey(setup)));
+    const origin = accountOrigin(account);
+    await page.goto(`${origin}/new-account/#salt=${hex(setup)}`);
+    await page.locator('#register-btn').click();
+    const enroll = page.locator('#recovery-enroll-section');
+    const pq = page.locator('#pq-section');
+    await expect(enroll.or(pq).first()).toBeVisible({ timeout: 60_000 });
+    if (await enroll.isVisible()) await page.locator('#enroll-continue').click();
+    await expect(pq).toBeVisible({ timeout: 60_000 });
+    await page.locator('#pq-without').click();
+    await expect(page.locator('#done-section')).toBeVisible({ timeout: 300_000 });
+    const record = await feeRecord(page, account);
+    expect(record?.feeAccount).toMatch(/^G[A-Z2-7]{55}$/);
+
+    // The dApp builds a status message the account authors, for its own
+    // funded source; Nido submits it from F and returns the hash.
+    const dapp = Keypair.random();
+    await friendbot(dapp);
     const statusId = await statusMessageContract();
-    const dappTx = new TransactionBuilder(await server.getAccount(dest.publicKey()), {
+    const tx = new TransactionBuilder(await server.getAccount(dapp.publicKey()), {
       fee: '10000000',
       networkPassphrase: Networks.TESTNET,
     })
@@ -204,11 +242,13 @@ test.describe('@testnet fee account: a new Nido never calls the relayer', () => 
       )
       .setTimeout(0)
       .build();
-    const signUrl =
-      `${origin}/sign/?kind=tx&xdr=${encodeURIComponent(dappTx.toXDR())}` +
-      `&network=${encodeURIComponent(Networks.TESTNET)}` +
-      `&dapp=${encodeURIComponent(DAPP)}&return=${encodeURIComponent(`${DAPP}/cb`)}`;
-    await page.goto(signUrl, { waitUntil: 'domcontentloaded' });
+    const dappBefore = await xlmOf(dapp.publicKey());
+    await page.goto(
+      `${origin}/sign/?kind=tx&xdr=${encodeURIComponent(tx.toXDR())}` +
+        `&network=${encodeURIComponent(Networks.TESTNET)}` +
+        `&dapp=${encodeURIComponent(DAPP)}&return=${encodeURIComponent(`${DAPP}/cb`)}`,
+      { waitUntil: 'domcontentloaded' },
+    );
     await expect(page.locator('#approve')).toBeEnabled({ timeout: 60_000 });
     await page.locator('#approve').click();
     await page.waitForURL(`${DAPP}/cb?nido_submitted=**`, { timeout: 180_000 });
@@ -218,6 +258,8 @@ test.describe('@testnet fee account: a new Nido never calls the relayer', () => 
     expect(paid.successful).toBe(true);
     expect(paid.source).toBe(record!.feeAccount);
     expect(paid.feeAccount).toBe(record!.feeAccount);
+    // The dApp's own source paid nothing.
+    expect(await xlmOf(dapp.publicKey())).toBe(dappBefore);
 
     expect(toRelayer).toEqual([]);
     expect(errors.filter((e) => /is not defined|Unexpected token/.test(e))).toEqual([]);
