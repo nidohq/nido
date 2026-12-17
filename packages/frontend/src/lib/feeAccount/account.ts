@@ -37,8 +37,20 @@ export function feePrfSalt(fee: EnrolledFeeAccount): Uint8Array | undefined {
   return fee.record.source === 'prf-v1' ? feeAccount.FEE_DERIVATION_V1.prfSalt : undefined;
 }
 
+/** This passkey and browser cannot produce the key of the F the record
+ *  names. Nothing was sent. */
+export class FeeKeyUnavailable extends Error {
+  constructor(why: string) {
+    super(`${why} To pay fees without the fee account, close it on the Fees page.`);
+    this.name = 'FeeKeyUnavailable';
+  }
+}
+
 /** The fee account's key, from the ceremony's PRF output or this browser,
- *  and only if it is the F the record names. */
+ *  and only if it is the F the record names (`FeeKeyUnavailable` otherwise).
+ *  A derived F whose key this browser also keeps (its PRF output came from
+ *  `create()` and no `get()` has given it again) signs with the kept key
+ *  when the ceremony's output gives another F or none. */
 export function feeKeypairFor(
   fee: EnrolledFeeAccount,
   prfOutput: Uint8Array | null,
@@ -46,18 +58,21 @@ export function feeKeypairFor(
 ): Keypair {
   let kp: Keypair;
   if (fee.record.source === 'prf-v1') {
-    if (!prfOutput) {
-      throw new Error(
+    const derived = prfOutput ? feeAccount.deriveFeeKeypair(prfOutput) : null;
+    const kept = derived?.publicKey() === fee.record.feeAccount ? null : feeAccount.keptFeeKeypair(fee.account, fee.passkey, store);
+    if (kept?.publicKey() === fee.record.feeAccount) return kept;
+    if (!derived) {
+      throw new FeeKeyUnavailable(
         "This passkey gave no key for your Nido's fee account here, so nothing was sent. " +
           'Try again, or sign on the device you turned the fee account on with.',
       );
     }
-    kp = feeAccount.deriveFeeKeypair(prfOutput);
+    kp = derived;
   } else {
     kp = feeAccount.localFeeKeypair(fee.account, fee.passkey, store);
   }
   if (kp.publicKey() !== fee.record.feeAccount) {
-    throw new Error(
+    throw new FeeKeyUnavailable(
       "This device's passkey gives a different fee account than the one your Nido uses, so nothing was sent.",
     );
   }

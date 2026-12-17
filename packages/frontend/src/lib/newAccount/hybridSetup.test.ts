@@ -7,6 +7,8 @@ import { withMainPqKey } from '../pqKey/hybrid';
 import {
   checkHybridSetup,
   enrolMainKey,
+  createReadFor,
+  firstReadFrom,
   hybridFirstDoc,
   planMainKey,
   pqChoiceCopy,
@@ -157,14 +159,81 @@ describe('planMainKey', () => {
     expect(firstRead).toHaveBeenCalledOnce();
   });
 
-  it('derives the key from a get(), not from create()', async () => {
-    const firstRead = vi.fn(async () => prf);
-    const plan = await planMainKey({ verifier: VERIFIER, prfEnabledAtCreate: true, firstRead });
-    expect(firstRead).toHaveBeenCalledOnce();
+  it("takes create()'s PRF output as the first read, with no prompt", async () => {
+    const get = vi.fn(async () => otherPrf);
+    const plan = await planMainKey({ verifier: VERIFIER, prfEnabledAtCreate: true, firstRead: firstReadFrom(prf, get) });
+    expect(get).not.toHaveBeenCalled();
     expect(plan.kind).toBe('hybrid');
-    expect(bytesToHex((plan as Extract<MainKeyPlan, { kind: 'hybrid' }>).key.commitment)).toBe(
-      bytesToHex(deriveMainKey(prf, DERIVATION_V1).commitment),
-    );
+    const hybrid = plan as Extract<MainKeyPlan, { kind: 'hybrid' }>;
+    expect(bytesToHex(hybrid.firstPrf)).toBe(bytesToHex(prf));
+    expect(bytesToHex(hybrid.key.commitment)).toBe(bytesToHex(deriveMainKey(prf, DERIVATION_V1).commitment));
+  });
+
+  it("reads with a get() on a build without the fee account, whatever create() returned", async () => {
+    const get = vi.fn(async () => otherPrf);
+    const plan = await planMainKey({
+      verifier: VERIFIER,
+      prfEnabledAtCreate: true,
+      firstRead: firstReadFrom(createReadFor(prf, false), get),
+    });
+    expect(get).toHaveBeenCalledOnce();
+    expect(bytesToHex((plan as Extract<MainKeyPlan, { kind: 'hybrid' }>).firstPrf)).toBe(bytesToHex(otherPrf));
+  });
+
+  it("takes create()'s output on a build with the fee account", async () => {
+    const get = vi.fn(async () => otherPrf);
+    const plan = await planMainKey({
+      verifier: VERIFIER,
+      prfEnabledAtCreate: true,
+      firstRead: firstReadFrom(createReadFor(prf, true), get),
+    });
+    expect(get).not.toHaveBeenCalled();
+    expect(bytesToHex((plan as Extract<MainKeyPlan, { kind: 'hybrid' }>).firstPrf)).toBe(bytesToHex(prf));
+  });
+
+  it('reads with a get() where create() returned no PRF output', async () => {
+    const get = vi.fn(async () => prf);
+    const plan = await planMainKey({ verifier: VERIFIER, prfEnabledAtCreate: true, firstRead: firstReadFrom(null, get) });
+    expect(get).toHaveBeenCalledOnce();
+    expect(bytesToHex((plan as Extract<MainKeyPlan, { kind: 'hybrid' }>).firstPrf)).toBe(bytesToHex(prf));
+  });
+
+  it("lands a key from create()'s output only when the get() approving the first document gives it again", async () => {
+    const plan = (await planMainKey({
+      verifier: VERIFIER,
+      prfEnabledAtCreate: true,
+      firstRead: firstReadFrom(prf, async () => {
+        throw new Error('no get() expected');
+      }),
+    })) as Extract<MainKeyPlan, { kind: 'hybrid' }>;
+    const enrol = (second: Uint8Array | null, store: Storage) => {
+      const submitted: string[] = [];
+      const apply = (async (doc: Parameters<Parameters<typeof enrolMainKey>[0]['apply']>[0], prfReq: Parameters<Parameters<typeof enrolMainKey>[0]['apply']>[1]) => {
+        prfReq.use(second);
+        submitted.push(docHash(doc));
+        return { hash: 'tx' };
+      }) as Parameters<typeof enrolMainKey>[0]['apply'];
+      const run = enrolMainKey({
+        account: ACCOUNT,
+        network: NETWORK,
+        webauthnVerifier: perch.TESTNET.webauthnVerifier,
+        passkeyHex: PASSKEY,
+        plan,
+        landed: async () => false,
+        apply,
+        store,
+      });
+      return { run, submitted };
+    };
+    const mismatch = enrol(otherPrf, memoryStore());
+    await expect(mismatch.run).rejects.toThrow(PrfMismatch);
+    expect(mismatch.submitted).toEqual([]);
+    const none = enrol(null, memoryStore());
+    await expect(none.run).rejects.toThrow(NoPrf);
+    expect(none.submitted).toEqual([]);
+    const match = enrol(Uint8Array.from(prf), memoryStore());
+    await match.run;
+    expect(match.submitted).toHaveLength(1);
   });
 
   it('still reads when create() said nothing about PRF (some providers report it only at get())', async () => {

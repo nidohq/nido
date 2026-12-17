@@ -1,0 +1,127 @@
+/**
+ * Creating an account with a fee account (testnet builds where
+ * `feeAccountEnabled()`): every transaction setup sends is paid by F,
+ * never the relayer.
+ *
+ * 1. Before deploy, `feeAccountPrf` settles the PRF output F is derived
+ *    from: the one the post-quantum plan already read, otherwise one more
+ *    read (`create()`'s output where it gave one, `firstReadFrom`); `null`
+ *    (a key kept in this browser) where the passkey has none.
+ * 2. `createFeeAccount` (enroll.ts) records F, not yet enrolled, and has
+ *    Friendbot create it. An F derived from `create()`'s output
+ *    (`derivedFromCreate`) has its key kept in this browser too, until the
+ *    account's first document confirms that output with a `get()`
+ *    (`confirmFeeKey`); a different read there leaves it kept, and setup
+ *    goes on with the same F, its key from this browser.
+ * 3. F submits the factory's `create_account` (`NewAccountChain.invokeAs`)
+ *    and, for a hybrid account, the account's first document.
+ * 4. `finishNewFeeAccount`: F sends the account its starting balance,
+ *    keeping its reserve, the budget's `target` and one budget call
+ *    (`FEE_ACCOUNT_KEEPS`), then `enrollFeeAccount` opens the account's
+ *    entry and approves its allowance, two passkey prompts, paid by F.
+ *    Nothing taps for these prompts, and a browser may refuse them (Firefox
+ *    does whenever the page is not the active tab) or the user may close
+ *    one: `finalizeRefusal` turns that into a tap to continue, with the
+ *    account already created and funded.
+ *
+ * Every step can run again: F is created once, the starting balance moves
+ * only while F holds more than it keeps, and enrollment adopts the entry an
+ * earlier attempt opened.
+ */
+
+import { feeAccount } from '@nidohq/passkey-sdk';
+import type { MainKeyPlan } from '../newAccount/hybridSetup';
+import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
+import { transferOperation, type NewAccountChain } from './chain';
+import { FEE_ACCOUNT_KEEPS, FEE_BUDGET_CONTRACT } from './config';
+import { createFeeAccount, enrollFeeAccount, surplusAbove, type EnrollStep } from './enroll';
+
+type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+/** The PRF output F is derived from, settled before deploy. A hybrid plan
+ *  already read it; a passkey that reported no PRF at `create()`, a plan
+ *  that found none or was not asked here, or a browser that must not be
+ *  asked (`prfBlockedHere`; `userAgent` and `store` default to this
+ *  browser's), has none (`null`). Otherwise `read` makes one more read. */
+export async function feeAccountPrf(
+  plan: MainKeyPlan | null,
+  prfEnabledAtCreate: boolean | undefined,
+  read: () => Promise<Uint8Array | null>,
+  userAgent: string = currentUserAgent(),
+  store?: Pick<Storage, 'getItem'> | null,
+): Promise<Uint8Array | null> {
+  if (plan?.kind === 'hybrid') return plan.firstPrf;
+  if (prfEnabledAtCreate === false) return null;
+  if (plan?.kind === 'passkey-only' && plan.reason !== 'unavailable') return null;
+  if (prfBlockedHere(userAgent, store)) return null;
+  return read();
+}
+
+/** Whether F's PRF output `prf` is the one the passkey's `create()`
+ *  returned (`createPrf`), not yet confirmed by a `get()`. */
+export function derivedFromCreate(prf: Uint8Array | null, createPrf: Uint8Array | null): boolean {
+  return !!prf && !!createPrf && prf.length === createPrf.length && prf.every((b, i) => b === createPrf[i]);
+}
+
+/** A `get()` gave the PRF output `prf` that F was derived from again (the
+ *  account's first document, `enrolMainKey`): F's key comes back from the
+ *  passkey, so this browser stops keeping it. Only where this browser's
+ *  record names that F as `prf-v1`: an F recorded `local` signs with the
+ *  kept key alone, and a kept key of another F is left alone. */
+export function confirmFeeKey(
+  account: string,
+  passkey: string,
+  prf: Uint8Array,
+  store?: Pick<Storage, 'getItem' | 'removeItem'>,
+): void {
+  const fee = feeAccount.deriveFeeKeypair(prf).publicKey();
+  const record = feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store);
+  if (record?.source !== 'prf-v1' || record.feeAccount !== fee) return;
+  feeAccount.forgetKeptFeeKeypair(account, passkey, fee, store);
+}
+
+/** The account's starting balance from an F holding `feeBalance`
+ *  (Friendbot's 10,000 XLM): everything above what F keeps, or nothing
+ *  below one budget call's fee, so a transfer that already landed is not
+ *  repeated. */
+export function startingBalance(feeBalance: bigint | null): bigint {
+  return surplusAbove(feeBalance, FEE_ACCOUNT_KEEPS);
+}
+
+/** After the account exists: F sends it its starting balance, then the
+ *  account opens its entry and approves its allowance, paid by F. Returns
+ *  the enrolled record. */
+export async function finishNewFeeAccount(
+  account: string,
+  passkey: string,
+  deps: {
+    chain: NewAccountChain;
+    prf: Uint8Array | null;
+    store?: Store;
+    onStep?(step: EnrollStep): void;
+  },
+): Promise<feeAccount.FeeAccountRecord & { index: number }> {
+  const { chain, prf, store } = deps;
+  const { kp } = await createFeeAccount(account, passkey, { chain, prf, store });
+  const fee = kp.publicKey();
+
+  const amount = startingBalance(await chain.balance(fee));
+  if (amount > 0n) await chain.invokeAs(kp, transferOperation(fee, account, amount));
+
+  return enrollFeeAccount(account, passkey, { chain, readPrf: async () => prf, store, onStep: deps.onStep });
+}
+
+/** What is left after `finishNewFeeAccount` threw `err`, its last step
+ *  `step`, when `err` is a passkey prompt the browser refused or the user
+ *  closed (WebAuthn's `NotAllowedError` or `AbortError`) at one of the two
+ *  prompts `finishNewFeeAccount` itself makes: two confirmations (open,
+ *  then approve) or one (approve, the entry already open). `null` for any
+ *  other failure, a prompt refused at any other step included (the PRF
+ *  read that comes before it after a reload). */
+export function finalizeRefusal(err: unknown, step: EnrollStep | null): { left: 1 | 2 } | null {
+  const name = typeof err === 'object' && err !== null ? (err as { name?: unknown }).name : undefined;
+  if (name !== 'NotAllowedError' && name !== 'AbortError') return null;
+  if (step === 'open') return { left: 2 };
+  if (step === 'approve') return { left: 1 };
+  return null;
+}

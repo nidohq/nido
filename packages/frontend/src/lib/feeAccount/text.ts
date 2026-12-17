@@ -1,6 +1,5 @@
 /** What the Fees page says about a fee account (`readFeeAccountView`). */
 
-import type { feeAccount } from '@nidohq/passkey-sdk';
 import type { BudgetState, FeeAccountView } from './enroll';
 
 /** Stroops as XLM, trailing zeros dropped: 12_500_000n -> "1.25". */
@@ -42,16 +41,32 @@ export function payerText(path: 'relayer' | 'classic'): string {
   return path === 'relayer' ? 'Fees are paid for you today.' : "Fees are paid from this browser's testnet key today.";
 }
 
+/** What the page says turning the fee account on takes: opening the budget
+ *  and approving its allowance, after a prompt that reads the fee account's
+ *  key from the passkey where there is one (`readsPrf`, `enrollReadsPrf`). */
+export function turnOnText(readsPrf: boolean): string {
+  return `Turn on your fee account to pay them from your Nido instead. It takes ${readsPrf ? 'three' : 'two'} passkey confirmations.`;
+}
+
+/** New-account setup's "Finalizing your wallet" after its fee-budget
+ *  prompts were refused or closed (`finalizeRefusal`): the account exists
+ *  and holds its starting balance; `left` confirmations finish it. */
+export function finalizeContinueText(left: 1 | 2): string {
+  const confirmations = left === 2 ? 'Two passkey confirmations are' : 'One passkey confirmation is';
+  return `Your Nido is created and funded. ${confirmations} left to set up the budget that pays its network fees. Tap Continue when you're ready.`;
+}
+
 /** The toast once closing the budget has sent the account back to `path`. */
 export function closedText(path: 'relayer' | 'classic'): string {
   return path === 'relayer' ? 'Fees are paid for you again' : "Fees are paid from this browser's testnet key again";
 }
 
-/** What the page shows while closing, for the passkey prompts it brings: a
- *  `prf-v1` fee account's key takes a prompt of its own, and an entry that
- *  already reads closed is not closed again. `null` where nothing prompts. */
-export function closeProgressText(source: feeAccount.FeeKeySource, entryClosed: boolean): string | null {
-  if (source === 'prf-v1') {
+/** What the page shows while closing, for the passkey prompts it brings:
+ *  reading the fee account's key from the passkey (`readsPrf`,
+ *  `closeReadsPrf`) takes a prompt of its own, and an entry that already
+ *  reads closed is not closed again. `null` where nothing prompts. */
+export function closeProgressText(readsPrf: boolean, entryClosed: boolean): string | null {
+  if (readsPrf) {
     return entryClosed
       ? "Confirm with your passkey so your fee account's XLM comes back to your Nido…"
       : 'Confirm twice with your passkey: once to reach your fee account so its XLM comes back to your Nido, once to end the budget…';
