@@ -7,9 +7,10 @@
  * 1. `create()` asks for PRF with `eval` (`withPrfRequest`): Windows hides
  *    PRF support otherwise, and 1Password gives PRF only to a passkey created
  *    with it.
- * 2. `planMainKey`: where the network's gate is open, the first read is the
- *    PRF output `create()` returned, or, where it returned none, one `get()`
- *    (`firstReadFrom`), and the key is derived from it. No usable output (the
+ * 2. `planMainKey`: where the network's gate is open, the first read is
+ *    one `get()`, and the key is derived from it. A build with the fee
+ *    account takes the PRF output `create()` returned instead, where it
+ *    returned one (`createReadFor`, `firstReadFrom`). No usable output (the
  *    normalised value is not 32 bytes, or the passkey said at `create()` it
  *    has no PRF) means a passkey-only account, after the offer of a phone.
  *    The fee account's F, where the build has one, is derived from the same
@@ -101,6 +102,14 @@ export function withPrfRequest(
         : {}),
     } as PublicKeyCredentialCreationOptions,
   };
+}
+
+/** The PRF output `create()` returned (`prfResult(...).first`) that setup
+ *  may take as rule 2's first read: only on a build with the fee account,
+ *  whose F is derived from that read without another prompt. Elsewhere,
+ *  mainnet included, `null`, so the first read stays a `get()`. */
+export function createReadFor(createPrf: Uint8Array | null, withFeeAccount: boolean): Uint8Array | null {
+  return withFeeAccount ? createPrf : null;
 }
 
 /** Rule 2's first read: the PRF output `createPrf` that `create()` returned

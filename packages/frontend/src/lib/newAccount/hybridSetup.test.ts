@@ -7,6 +7,7 @@ import { withMainPqKey } from '../pqKey/hybrid';
 import {
   checkHybridSetup,
   enrolMainKey,
+  createReadFor,
   firstReadFrom,
   hybridFirstDoc,
   planMainKey,
@@ -166,6 +167,28 @@ describe('planMainKey', () => {
     const hybrid = plan as Extract<MainKeyPlan, { kind: 'hybrid' }>;
     expect(bytesToHex(hybrid.firstPrf)).toBe(bytesToHex(prf));
     expect(bytesToHex(hybrid.key.commitment)).toBe(bytesToHex(deriveMainKey(prf, DERIVATION_V1).commitment));
+  });
+
+  it("reads with a get() on a build without the fee account, whatever create() returned", async () => {
+    const get = vi.fn(async () => otherPrf);
+    const plan = await planMainKey({
+      verifier: VERIFIER,
+      prfEnabledAtCreate: true,
+      firstRead: firstReadFrom(createReadFor(prf, false), get),
+    });
+    expect(get).toHaveBeenCalledOnce();
+    expect(bytesToHex((plan as Extract<MainKeyPlan, { kind: 'hybrid' }>).firstPrf)).toBe(bytesToHex(otherPrf));
+  });
+
+  it("takes create()'s output on a build with the fee account", async () => {
+    const get = vi.fn(async () => otherPrf);
+    const plan = await planMainKey({
+      verifier: VERIFIER,
+      prfEnabledAtCreate: true,
+      firstRead: firstReadFrom(createReadFor(prf, true), get),
+    });
+    expect(get).not.toHaveBeenCalled();
+    expect(bytesToHex((plan as Extract<MainKeyPlan, { kind: 'hybrid' }>).firstPrf)).toBe(bytesToHex(prf));
   });
 
   it('reads with a get() where create() returned no PRF output', async () => {
