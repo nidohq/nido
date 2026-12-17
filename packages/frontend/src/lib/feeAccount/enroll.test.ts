@@ -20,7 +20,15 @@ import {
   replacedEntries,
   type EnrollStep,
 } from "./enroll";
-import { BUDGET_CALL_FEE, FEE_ACCOUNT_KEEPS, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT, FEE_BUDGET_TESTNET } from "./config";
+import {
+  BUDGET_CALL_FEE,
+  FEE_ACCOUNT_KEEPS,
+  FEE_ACCOUNT_RESERVE,
+  FEE_BUDGET_CONTRACT,
+  FEE_BUDGET_TESTNET,
+  MAX_ENTRY_TTL,
+  RECLAIM_ALLOWANCE,
+} from "./config";
 import { feeAccountToMove } from "./recovery";
 import { NATIVE_SAC_ID } from "../network";
 import { setBrowserTry } from "../pqKey/prf";
@@ -58,6 +66,18 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     entries: [...(opts.entries ?? [])],
     allowance: 0n,
     allowanceExpires: 0,
+    /** What an F allows the account (F's own `approve`), by F. */
+    fAllows: new Map<string, { amount: bigint; expirationLedger: number }>(),
+    /** F's own `approve`s, in order. */
+    fApproved: [] as { from: string; amount: bigint; expirationLedger: number }[],
+    /** The account's `transfer_from`s: what it took back, from which F. */
+    reclaims: [] as { from: string; amount: bigint; payer: string }[],
+    /** A reclaim fails on chain. */
+    reclaimFails: false,
+    /** Drop F's own `approve`, to test its read-back. */
+    dropFApprove: false,
+    /** The key an approval paid by the account's fee account gives (`onFeeKey`). */
+    feeKey: feeAccount.deriveFeeKeypair(PRF),
     calls: [] as Call[],
     funded: [] as string[],
     /** F's own calls (`invokeAs`): the native transfers it signed. */
@@ -85,10 +105,14 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
       state.balances.set(a, 10_000n * XLM);
     },
     entries: async (a) => (a === ACCOUNT ? state.entries.map((s) => ({ ...s })) : []),
-    allowance: async () => ({ amount: state.allowance, expirationLedger: state.allowanceExpires }),
-    execute: async (account, call, payer): Promise<xdr.ScVal | undefined> => {
+    allowance: async (from, spender = FEE_BUDGET_CONTRACT) =>
+      spender === FEE_BUDGET_CONTRACT
+        ? { amount: state.allowance, expirationLedger: state.allowanceExpires }
+        : (state.fAllows.get(from) ?? { amount: 0n, expirationLedger: 0 }),
+    execute: async (account, call, payer, onFeeKey): Promise<xdr.ScVal | undefined> => {
       expect(account).toBe(ACCOUNT);
       if (payer === "fee-account" && state.noFeeKey) throw new Error("no key for the fee account here");
+      if (payer === "fee-account") onFeeKey?.(state.feeKey);
       state.calls.push({ fn: call.fn, payer: payerName(payer) });
       if (payer === "fee-account" && state.feeAccountFails) throw state.feeAccountFails;
       if (payer instanceof Keypair) {
@@ -114,11 +138,34 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
         state.entries[Number(scValToNative(call.fnArgs[1]!))]!.closed = true;
         return undefined;
       }
+      if (call.fn === "transfer_from") {
+        expect(call.target).toBe(NATIVE_SAC_ID);
+        const [spender, from, to, amount] = call.fnArgs.map((a) => scValToNative(a)) as [string, string, string, bigint];
+        expect([spender, to]).toEqual([ACCOUNT, ACCOUNT]);
+        const allowed = state.fAllows.get(from);
+        if (state.reclaimFails || !allowed || allowed.expirationLedger < state.ledger || allowed.amount < amount) {
+          throw new Error("transfer_from failed");
+        }
+        if ((state.balances.get(from) ?? 0n) - amount < FEE_ACCOUNT_RESERVE) throw new Error("below the reserve");
+        state.fAllows.set(from, { ...allowed, amount: allowed.amount - amount });
+        state.balances.set(from, state.balances.get(from)! - amount);
+        state.balances.set(ACCOUNT, (state.balances.get(ACCOUNT) ?? 0n) + amount);
+        state.reclaims.push({ from, amount, payer: payerName(payer) });
+        return undefined;
+      }
       throw new Error(`unexpected ${call.fn}`);
     },
     invokeAs: async (fee, operation) => {
       const invoke = invokeContractOf(operation);
       expect(Address.fromScAddress(invoke.contractAddress).toString()).toBe(NATIVE_SAC_ID);
+      if (invoke.functionName.toString() === "approve") {
+        const [from, spender, amount, expirationLedger] = invoke.args.map((a) => scValToNative(a)) as [string, string, bigint, number];
+        expect([from, spender]).toEqual([fee.publicKey(), ACCOUNT]);
+        const allowed = { amount, expirationLedger: Number(expirationLedger) };
+        state.fApproved.push({ from, ...allowed });
+        if (!state.dropFApprove) state.fAllows.set(from, allowed);
+        return "hash";
+      }
       expect(invoke.functionName.toString()).toBe("transfer");
       const [from, to, amount] = invoke.args.map((a) => scValToNative(a)) as [string, string, bigint];
       expect(from).toBe(fee.publicKey());
@@ -174,7 +221,35 @@ describe("enrollFeeAccount", () => {
     expect(opened).toMatchObject({ treasury: ACCOUNT, fee: F, executor: F, token: NATIVE_SAC_ID, cap: 50n * XLM });
     expect(opened.expires).toBe(1000 + 3_110_399);
     expect(t.approved).toEqual({ amount: 50n * XLM, expiration: opened.expires });
-    expect(steps).toEqual(["key", "fund", "open", "approve", "done"]);
+    expect(steps).toEqual(["key", "fund", "open", "approve", "allow", "done"]);
+  });
+
+  it("has F let the account take back all it holds, as long as an allowance can last, signed by F with no passkey prompt", async () => {
+    const t = fakeChain();
+    await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store: memStore() });
+    expect(t.fApproved).toEqual([{ from: F, amount: RECLAIM_ALLOWANCE, expirationLedger: 1000 + MAX_ENTRY_TTL - 1 }]);
+    // Two passkey approvals, as before: F's approve is F's own transaction.
+    expect(t.calls.map((c) => c.fn)).toEqual(["open", "approve"]);
+    // It lasts at least as long as the entry it backs.
+    expect(t.fApproved[0]!.expirationLedger).toBeGreaterThanOrEqual(t.entries[0]!.config.expires);
+  });
+
+  it("lets F's allowance stand when finishing again, as it already outlasts F's entry", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
+    await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
+    expect(t.fApproved).toHaveLength(1);
+  });
+
+  it("does not mark the account enrolled when F's allowance does not reach the chain", async () => {
+    const t = fakeChain();
+    t.dropFApprove = true;
+    const store = memStore();
+    await expect(enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store })).rejects.toThrow(
+      /allowance to take back its funds did not reach the chain/,
+    );
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBeNull();
   });
 
   it("sends the account everything Friendbot gave F above what F keeps, before opening the entry", async () => {
@@ -438,6 +513,30 @@ describe("renewFeeBudget and closeFeeBudget", () => {
       { fn: "approve", payer: "fee-account" },
     ]);
     expect(t.approved?.amount).toBe(50n * XLM);
+  });
+
+  it("renews F's allowance to the account with the renewal, with the key the renewal's own approval gives", async () => {
+    const { t, store } = enrolled(entryFor(F, { spent: 50n * XLM }), 4n * XLM);
+    t.ledger = 40_000;
+    await renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(t.fApproved).toEqual([{ from: F, amount: RECLAIM_ALLOWANCE, expirationLedger: 40_000 + MAX_ENTRY_TTL - 1 }]);
+    expect(t.calls.map((c) => c.fn)).toEqual(["open", "approve"]);
+  });
+
+  it("renews F's allowance with a key this browser keeps when the Friendbot-funded submitter pays the renewal", async () => {
+    const { t, store } = enrolled(entryFor(F, { spent: 50n * XLM }), XLM);
+    feeAccount.keepFeeKeypair(ACCOUNT, PASSKEY, feeAccount.deriveFeeKeypair(PRF), store);
+    await renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(t.calls.map((c) => c.payer)).toEqual(["classic", "classic"]);
+    expect(t.fApproved.map((a) => a.from)).toEqual([F]);
+  });
+
+  it("leaves F's allowance as it is where F's key would take another passkey prompt", async () => {
+    const { t, store } = enrolled(entryFor(F, { spent: 50n * XLM }), XLM);
+    const record = await renewFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, store });
+    expect(record.index).toBe(1);
+    expect(t.calls.map((c) => c.payer)).toEqual(["classic", "classic"]);
+    expect(t.fApproved).toEqual([]);
   });
 
   it("has the Friendbot-funded submitter pay for a renewal F cannot afford, never the relayer", async () => {
@@ -878,9 +977,73 @@ describe("moving the fee account after a recovery", () => {
     expect(record).toMatchObject({ feeAccount: F, index: 3 });
     // Only the new entry stays live, so the allowance covers its cap alone.
     expect(c.allowance).toBe(50n * XLM);
-    expect(steps).toEqual(["key", "fund", "close", "close", "open", "approve", "done"]);
+    expect(steps).toEqual(["key", "fund", "close", "close", "open", "approve", "allow", "done"]);
     expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBe(3);
     expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
+  });
+
+  it("takes back what the replaced F holds above its reserve before closing its entries, authorized by the new passkey", async () => {
+    const c = fakeChain({ entries: [entryFor(OLD), entryFor(OLD, { spent: 3n * XLM })], balances: { [OLD]: 6n * XLM, [ACCOUNT]: 0n } });
+    c.fAllows.set(OLD, { amount: RECLAIM_ALLOWANCE, expirationLedger: 1000 + MAX_ENTRY_TTL - 1 });
+    const store = memStore();
+    markFeeAccountMove(ACCOUNT, 2, store);
+    const steps: EnrollStep[] = [];
+    const record = await moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store, onStep: (s) => steps.push(s) });
+
+    const spendable = 6n * XLM - FEE_ACCOUNT_RESERVE;
+    // One reclaim for the one replaced F, then its two entries close.
+    expect(c.calls.map((x) => x.fn)).toEqual(["transfer_from", "close", "close", "open", "approve"]);
+    expect(c.reclaims).toEqual([{ from: OLD, amount: spendable, payer: F }]);
+    expect(c.balances.get(OLD)).toBe(FEE_ACCOUNT_RESERVE);
+    expect(record.reclaimed).toBe(spendable);
+    expect(steps).toEqual(["key", "fund", "reclaim", "close", "close", "open", "approve", "allow", "done"]);
+  });
+
+  it("takes back no more than the replaced F allows", async () => {
+    const c = fakeChain({ entries: [entryFor(OLD)], balances: { [OLD]: 6n * XLM } });
+    c.fAllows.set(OLD, { amount: 2n * XLM, expirationLedger: 5000 });
+    const store = memStore();
+    markFeeAccountMove(ACCOUNT, 1, store);
+    const record = await moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
+    expect(c.reclaims.map((r) => r.amount)).toEqual([2n * XLM]);
+    expect(record.reclaimed).toBe(2n * XLM);
+  });
+
+  it("asks for no reclaim where the replaced F allows nothing, its allowance has ended, or it holds only its reserve", async () => {
+    for (const setup of [
+      { allows: undefined, balance: 6n * XLM },
+      { allows: { amount: RECLAIM_ALLOWANCE, expirationLedger: 999 }, balance: 6n * XLM },
+      { allows: { amount: RECLAIM_ALLOWANCE, expirationLedger: 5000 }, balance: FEE_ACCOUNT_RESERVE },
+    ]) {
+      const c = fakeChain({ entries: [entryFor(OLD)], balances: { [OLD]: setup.balance } });
+      if (setup.allows) c.fAllows.set(OLD, setup.allows);
+      const store = memStore();
+      markFeeAccountMove(ACCOUNT, 1, store);
+      const record = await moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
+      expect(c.calls.map((x) => x.fn)).toEqual(["close", "open", "approve"]);
+      expect(record.reclaimed).toBe(0n);
+    }
+  });
+
+  it("closes and opens all the same when the reclaim fails", async () => {
+    const c = fakeChain({ entries: [entryFor(OLD)], balances: { [OLD]: 6n * XLM } });
+    c.fAllows.set(OLD, { amount: RECLAIM_ALLOWANCE, expirationLedger: 5000 });
+    c.reclaimFails = true;
+    const store = memStore();
+    markFeeAccountMove(ACCOUNT, 1, store);
+    const record = await moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
+    expect(c.calls.map((x) => x.fn)).toEqual(["transfer_from", "close", "open", "approve"]);
+    expect(c.entries.map((x) => x.closed)).toEqual([true, false]);
+    expect(record).toMatchObject({ feeAccount: F, index: 1, reclaimed: 0n });
+    expect(c.balances.get(OLD)).toBe(6n * XLM);
+  });
+
+  it("gives the new F the allowance a later recovery reclaims through", async () => {
+    const c = fakeChain({ entries: [entryFor(OLD)] });
+    const store = memStore();
+    markFeeAccountMove(ACCOUNT, 1, store);
+    await moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
+    expect(c.fAllows.get(F)).toEqual({ amount: RECLAIM_ALLOWANCE, expirationLedger: 1000 + MAX_ENTRY_TTL - 1 });
   });
 
   it("finishes a move that stopped after its open landed without opening another", async () => {

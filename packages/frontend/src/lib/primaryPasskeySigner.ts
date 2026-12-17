@@ -331,6 +331,9 @@ export async function signAndSubmit(args: {
   /** Submit and pay from this key, or from this browser's Friendbot-funded
    *  submitter (`'classic'`), instead of the account's submit path. */
   submitter?: SubmitterOverride;
+  /** On the fee-account path, given the fee account's key once this
+   *  approval's PRF output has produced it, before anything is sent. */
+  onFeeKey?: (key: Keypair) => void;
 }): Promise<rpc.Api.SendTransactionResponse & { authHashHex: string }> {
   const cred = loadCredential(args.account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
@@ -376,6 +379,7 @@ export async function signAndSubmit(args: {
   );
   // The fee account's key, checked against the record before anything is sent.
   const feeKey = prepared.payer ? feeKeypairFor(prepared.payer, prfOutput) : null;
+  if (feeKey) args.onFeeKey?.(feeKey);
   // stellar-sdk 17 transactions are immutable: submit the signed copy.
   const assembledTx = cosigner
     ? injectAuthPayloadXdr(

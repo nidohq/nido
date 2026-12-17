@@ -7,7 +7,7 @@ import type { EnrollStep } from "./enroll";
 import { firstReadFrom } from "../newAccount/hybridSetup";
 import { feeKeypairFor } from "./account";
 import { createFeeAccount } from "./enroll";
-import { BUDGET_CALL_FEE, FEE_ACCOUNT_KEEPS, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT } from "./config";
+import { BUDGET_CALL_FEE, FEE_ACCOUNT_KEEPS, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT, MAX_ENTRY_TTL, RECLAIM_ALLOWANCE } from "./config";
 import { NATIVE_SAC_ID } from "../network";
 import type { MainKeyPlan } from "../newAccount/hybridSetup";
 import { invokeContractOf } from "../testXdr";
@@ -36,6 +36,8 @@ function fakeChain(opts: { balances?: Record<string, bigint> } = {}) {
     entries: [] as feeAccount.BudgetStatus[],
     allowance: 0n,
     allowanceExpires: 0,
+    /** What an F allows the account (`approve` from F): by F. */
+    fAllows: new Map<string, { amount: bigint; expirationLedger: number }>(),
     funded: [] as string[],
     sent: [] as { by: string; fn: string }[],
     callCost: 6_000_000n,
@@ -50,7 +52,10 @@ function fakeChain(opts: { balances?: Record<string, bigint> } = {}) {
       state.balances.set(a, 10_000n * XLM);
     },
     entries: async (a) => (a === ACCOUNT ? state.entries.map((s) => ({ ...s })) : []),
-    allowance: async () => ({ amount: state.allowance, expirationLedger: state.allowanceExpires }),
+    allowance: async (from, spender = FEE_BUDGET_CONTRACT) =>
+      spender === FEE_BUDGET_CONTRACT
+        ? { amount: state.allowance, expirationLedger: state.allowanceExpires }
+        : (state.fAllows.get(from) ?? { amount: 0n, expirationLedger: 0 }),
     execute: async (account, call, payer): Promise<xdr.ScVal | undefined> => {
       expect(account).toBe(ACCOUNT);
       state.sent.push({ by: payerName(payer), fn: call.fn });
@@ -77,6 +82,11 @@ function fakeChain(opts: { balances?: Record<string, bigint> } = {}) {
         expect(from).toBe(fee.publicKey());
         state.balances.set(from as string, state.balances.get(from as string)! - (amount as bigint));
         state.balances.set(to as string, (state.balances.get(to as string) ?? 0n) + (amount as bigint));
+      }
+      if (fn === "approve") {
+        const [from, spender, amount, expirationLedger] = args.args.map((a) => scValToNative(a));
+        expect([from, spender]).toEqual([fee.publicKey(), ACCOUNT]);
+        state.fAllows.set(from as string, { amount: amount as bigint, expirationLedger: Number(expirationLedger) });
       }
       return "hash";
     },
@@ -150,7 +160,10 @@ describe("creating an account with a fee account", () => {
       { by: F, fn: "transfer" },
       { by: F, fn: "open" },
       { by: F, fn: "approve" },
+      // F's own approve, signed by its key: the account may take back all F holds.
+      { by: F, fn: "approve" },
     ]);
+    expect(t.fAllows.get(F)).toEqual({ amount: RECLAIM_ALLOWANCE, expirationLedger: 2000 + MAX_ENTRY_TTL - 1 });
     // The account got everything above what F keeps; F paid the budget
     // calls out of that and still sits above `low`.
     expect(t.balances.get(ACCOUNT)).toBe(10_000n * XLM - 6_000_000n - FEE_ACCOUNT_KEEPS);
@@ -201,6 +214,7 @@ describe("creating an account with a fee account", () => {
       { by: F, fn: "create_account" },
       { by: local, fn: "transfer" },
       { by: local, fn: "open" },
+      { by: local, fn: "approve" },
       { by: local, fn: "approve" },
     ]);
     expect(t.entries).toHaveLength(1);

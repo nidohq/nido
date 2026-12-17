@@ -18,9 +18,17 @@
  * The allowance is approved unless the one on chain already covers every
  * live entry, in amount and for as long as the last of them lasts.
  *
+ * F also lets the account take back all it holds (`RECLAIM_ALLOWANCE`), for
+ * as long as an allowance can last, signed by F's key alone, so with no
+ * passkey prompt: whenever F is enrolled, and again with a renewal where F's
+ * key is here without asking for it (a key this browser keeps, or the
+ * renewal's own approval where F pays for it).
+ *
  * After a recovery the account has a new passkey, so a new F: moving the
  * fee account creates the new F and sends the account its surplus as above,
- * closes every entry of another F that was opened before the recovery
+ * takes back into the account what each replaced F can spend above its
+ * reserve, as far as that F's allowance reaches (best effort: a reclaim that
+ * fails or finds nothing does not stop the move), closes every entry of another F that was opened before the recovery
  * completed and could still refill it, then opens and approves the new F's
  * entry. The recovery page marks the move pending here
  * with how many entries the account had when it completed, and the Fees
@@ -41,7 +49,7 @@ import { feeAccount, nidoKey } from '@nidohq/passkey-sdk';
 import { NATIVE_SAC_ID } from '../network';
 import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
 import { FeeKeyUnavailable } from './account';
-import { transferOperation, type FeeChain, type Payer } from './chain';
+import { approveOperation, reclaimCall, transferOperation, type FeeChain, type Payer } from './chain';
 import {
   BUDGET_CALL_FEE,
   BUDGET_DEFAULTS,
@@ -49,6 +57,7 @@ import {
   FEE_ACCOUNT_RESERVE,
   FEE_BUDGET_CONTRACT,
   MAX_ENTRY_TTL,
+  RECLAIM_ALLOWANCE,
   REFILL_HEADROOM,
 } from './config';
 
@@ -122,7 +131,7 @@ export async function readFeeAccountView(
   };
 }
 
-export type EnrollStep = 'key' | 'fund' | 'close' | 'open' | 'approve' | 'done';
+export type EnrollStep = 'key' | 'fund' | 'reclaim' | 'close' | 'open' | 'approve' | 'allow' | 'done';
 
 /** Open an entry for `fee` and read it back: its index, once the contract
  *  reports exactly the config the wallet asked for. */
@@ -184,6 +193,61 @@ async function approveAllowance(account: string, fee: string, payer: () => Promi
   if (!(await covers())) {
     throw new Error("The fee budget's allowance did not reach the chain.");
   }
+}
+
+/** F lets the account take back all it holds, until the last ledger an
+ *  allowance may name, signed and paid by F (`kp`): what a recovery's move
+ *  reclaims from the replaced passkey's F (`reclaimReplaced`). Nothing where
+ *  F's allowance already outlasts every live entry of F; read back
+ *  otherwise. */
+async function allowReclaim(account: string, kp: Keypair, chain: FeeChain): Promise<void> {
+  const fee = kp.publicKey();
+  const ledger = await chain.latestLedger();
+  const lastEntry = Math.max(
+    ledger,
+    ...(await chain.entries(account))
+      .filter((s) => s.config.fee === fee && feeAccount.isLive(s, ledger))
+      .map((s) => s.config.expires),
+  );
+  const covers = async () => {
+    const has = await chain.allowance(fee, account);
+    return has.amount >= RECLAIM_ALLOWANCE && has.expirationLedger >= lastEntry;
+  };
+  if (await covers()) return;
+  await chain.invokeAs(kp, approveOperation(fee, account, RECLAIM_ALLOWANCE, ledger + MAX_ENTRY_TTL - 1));
+  if (!(await covers())) {
+    throw new Error("The fee account's allowance to take back its funds did not reach the chain.");
+  }
+}
+
+/** Take back into the account what each replaced F (`olds`) can spend above
+ *  its reserve, as far as its allowance to the account reaches, with one
+ *  passkey approval each, paid by `payer`. Best effort: an F with nothing to
+ *  take is skipped and a reclaim that fails is left, so the move goes on.
+ *  What the account took back, in total. */
+async function reclaimReplaced(
+  account: string,
+  olds: readonly string[],
+  payer: () => Promise<Payer>,
+  chain: FeeChain,
+  onStep?: (step: EnrollStep) => void,
+): Promise<bigint> {
+  let taken = 0n;
+  for (const old of olds) {
+    try {
+      const allowed = await chain.allowance(old, account);
+      const live = allowed.expirationLedger >= (await chain.latestLedger()) ? allowed.amount : 0n;
+      const spendable = ((await chain.balance(old)) ?? 0n) - FEE_ACCOUNT_RESERVE;
+      const amount = live < spendable ? live : spendable;
+      if (amount <= 0n) continue;
+      onStep?.('reclaim');
+      await chain.execute(account, reclaimCall(account, old, amount), await payer());
+      taken += amount;
+    } catch {
+      // Left with the replaced F: the move closes its entries all the same.
+    }
+  }
+  return taken;
 }
 
 /** F for `account` and `passkey`: derived from the passkey's PRF output, or
@@ -286,6 +350,8 @@ async function openAndApprove(
   }
   deps.onStep?.('approve');
   await approveAllowance(account, fee, payer, chain);
+  deps.onStep?.('allow');
+  await allowReclaim(account, kp, chain);
 
   const record = { ...feeAccount.feeAccountRecord(fee, source, index), index };
   feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, record, store);
@@ -349,8 +415,9 @@ export function replacedEntries(
 /**
  * After a recovery, move the fee account to this browser's passkey
  * (`passkey`, hex): create the new passkey's F and send the account its
- * surplus (F keeps enough to pay the calls that follow), close each entry
- * {@link replacedEntries} names for the count the move was marked with,
+ * surplus (F keeps enough to pay the calls that follow), take back what the
+ * replaced passkey's F can spend ({@link reclaimReplaced}; `reclaimed`, in
+ * total), close each entry {@link replacedEntries} names for the count the move was marked with,
  * reading every close back before anything is opened, then open and approve
  * the new F's entry, adopting its live entry if an earlier attempt opened
  * one.
@@ -364,7 +431,7 @@ export async function moveFeeAccount(
     store?: Store;
     onStep?(step: EnrollStep): void;
   },
-): Promise<feeAccount.FeeAccountRecord & { index: number }> {
+): Promise<feeAccount.FeeAccountRecord & { index: number; reclaimed: bigint }> {
   const { chain } = deps;
   const marked = feeAccountMoveCount(account, deps.store);
   if (marked === null) throw new Error("This Nido's fee account has no move pending here.");
@@ -373,7 +440,10 @@ export async function moveFeeAccount(
   const { kp, source } = await createFeeAccount(account, passkey, { ...deps, prf });
   await sendSurplus(account, kp, chain);
   const payer = feePayer(kp, chain);
-  const stale = replacedEntries(await chain.entries(account), kp.publicKey(), await chain.latestLedger(), marked);
+  const entries = await chain.entries(account);
+  const stale = replacedEntries(entries, kp.publicKey(), await chain.latestLedger(), marked);
+  const olds = [...new Set(stale.map((i) => entries[i]!.config.fee))];
+  const reclaimed = await reclaimReplaced(account, olds, payer, chain, deps.onStep);
   for (const index of stale) {
     deps.onStep?.('close');
     await chain.execute(account, feeAccount.closeCall(FEE_BUDGET_CONTRACT, account, index), await payer());
@@ -381,7 +451,7 @@ export async function moveFeeAccount(
       throw new Error("The replaced passkey's fee budget was not closed, so no new one was opened.");
     }
   }
-  return openAndApprove(account, passkey, kp, source, deps);
+  return { ...(await openAndApprove(account, passkey, kp, source, deps)), reclaimed };
 }
 
 function enrolledRecord(account: string, passkey: string, store?: Store) {
@@ -391,7 +461,10 @@ function enrolledRecord(account: string, passkey: string, store?: Store) {
 }
 
 /** Open the next entry for the same F once the current one has ended, or
- *  adopt the live one an earlier attempt opened, and approve its allowance. */
+ *  adopt the live one an earlier attempt opened, and approve its allowance.
+ *  F's own allowance to the account is renewed with it where F's key is
+ *  here without another prompt: a key this browser keeps, or the one a
+ *  renewal approval F pays for gives (`FeeChain.execute`'s `onFeeKey`). */
 export async function renewFeeBudget(
   account: string,
   passkey: string,
@@ -404,9 +477,18 @@ export async function renewFeeBudget(
     throw new Error("This Nido's fee budget is still live.");
   }
   const payer = async () => budgetCallPayer(await chain.balance(record.feeAccount));
+  let key = keptKeyFor(account, passkey, record, store);
+  const keyed: FeeChain = {
+    ...chain,
+    execute: (a, call, p) =>
+      chain.execute(a, call, p, (k) => {
+        if (k.publicKey() === record.feeAccount) key = k;
+      }),
+  };
   let index = await liveEntryFor(account, record.feeAccount, chain);
-  if (index < 0) index = await openEntry(account, record.feeAccount, await payer(), chain);
-  await approveAllowance(account, record.feeAccount, payer, chain);
+  if (index < 0) index = await openEntry(account, record.feeAccount, await payer(), keyed);
+  await approveAllowance(account, record.feeAccount, payer, keyed);
+  if (key) await allowReclaim(account, key, chain);
   const next = { ...feeAccount.feeAccountRecord(record.feeAccount, record.source, index), index };
   feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, next, store);
   return next;

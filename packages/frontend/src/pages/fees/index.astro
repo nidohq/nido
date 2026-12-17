@@ -149,9 +149,11 @@ import Icon from '../../components/Icon.astro';
     const STEP_TEXT: Record<EnrollStep, string> = {
       key: 'Confirm with your passkey to find your fee account…',
       fund: 'Creating your fee account…',
+      reclaim: "Confirm with your passkey to take back the replaced passkey's fee account funds…",
       close: "Confirm with your passkey to close the replaced passkey's budget…",
       open: 'Confirm with your passkey to open its budget…',
       approve: 'Confirm with your passkey to let the budget top it up…',
+      allow: 'Letting your Nido take back what your fee account holds…',
       done: 'Done.',
     };
     const progress = (text: string | null) => {
@@ -219,12 +221,17 @@ import Icon from '../../components/Icon.astro';
       );
     buttons.move.addEventListener('click', () => {
       const readsPrf = enrollReadsPrf(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, acct, passkey));
-      return run('Your fee account moved to this passkey', () =>
-        moveFeeAccount(acct, passkey, {
-          chain,
-          readPrf,
-          onStep: (s) => progress(s === 'key' && !readsPrf ? null : STEP_TEXT[s]),
-        }),
+      return run(
+        ({ reclaimed }: { reclaimed: bigint }) =>
+          reclaimed > 0n
+            ? `Your fee account moved to this passkey, and ${formatXlm(reclaimed)} XLM came back from the replaced one`
+            : 'Your fee account moved to this passkey',
+        () =>
+          moveFeeAccount(acct, passkey, {
+            chain,
+            readPrf,
+            onStep: (s) => progress(s === 'key' && !readsPrf ? null : STEP_TEXT[s]),
+          }),
       );
     });
     const enroll = () => {

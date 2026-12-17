@@ -62,3 +62,8 @@ export const BUDGET_CALL_FEE = 10_000_000n;
 /** What a working F keeps: its reserve, a refill's target and one budget
  *  call. Everything above it at enrolment goes to the account. */
 export const FEE_ACCOUNT_KEEPS = FEE_ACCOUNT_RESERVE + BUDGET_DEFAULTS.target + BUDGET_CALL_FEE;
+
+/** The allowance F gives the account, so that after a recovery the account
+ *  can take back what the replaced passkey's F holds: all F could ever hold,
+ *  since native balances are i64 stroops. */
+export const RECLAIM_ALLOWANCE = 9_223_372_036_854_775_807n;
