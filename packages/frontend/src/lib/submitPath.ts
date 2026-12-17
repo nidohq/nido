@@ -37,4 +37,3 @@ export function submitPathFor(account: string): SubmitPath {
   if (feeAccountEnabled() && enrolledFeeAccount(account)) return 'fee-account';
   return buildPath();
 }
-

@@ -3,10 +3,9 @@
  * `<account>.<base>/sign/`.
  *
  * Unlike `primaryPasskeySigner.signAndSubmit` (which BUILDS the tx and SUBMITS
- * it), the kit's `signTransaction` is handed a finished XDR by the dApp and
- * must return that XDR *with the wallet's signature attached* — submission is
- * the dApp's job (SEP-43 semantics). So these helpers take a tx XDR, attach a
- * primary-passkey signature, and return the new XDR.
+ * it), the kit's `signTransaction` is handed a finished XDR by the dApp. So
+ * these helpers take a tx XDR, attach a primary-passkey signature, and return
+ * the new XDR; `signing/runSign.ts` submits it.
  *
  * Two paths:
  *   - Soroban tx (single InvokeHostFunction op): we simulate to discover the
