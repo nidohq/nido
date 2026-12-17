@@ -29,9 +29,9 @@ import { NO_DEVICE_PASSKEY } from './devicePasskey.js';
 import { mainKeyCosigner, otherDeviceHint } from './pqKey/cosign';
 import { prfEvalExtension, prfResult } from './pqKey/prf';
 import { signatureExpirationOffset } from './relayerClient';
-import { submitPathFor, type SubmitPath } from './submitPath';
+import { buildPath, submitPathFor, type SubmitPath } from './submitPath';
 import { enrolledFeeAccount, feeKeypairFor, feePrfSalt, type EnrolledFeeAccount } from './feeAccount/account';
-import { feeAccountSubmitAndPoll } from './feeAccount/submit';
+import { feeAccountCovers, feeAccountSubmitAndPoll } from './feeAccount/submit';
 import { FEE_ACCOUNT_INCLUSION_FEE } from './feeAccount/config';
 import { RELAYER_SIM_SOURCE, RPC_URL, NETWORK_PASSPHRASE } from './network';
 import { relayerSubmitAndConfirm, classicSubmitAndPoll } from './signing/submit';
@@ -80,7 +80,7 @@ type Progress = (p: { phase: "build" | "sign" | "submit" | "confirm"; detail?: s
 /** An account invocation simulated and assembled, waiting for its
  *  `AuthPayload`: the Soroban signature payload a signer's digest is built
  *  from, and what `submitPrepared` needs afterwards. */
-interface PreparedInvocation {
+export interface PreparedInvocation {
   assembledTx: Transaction;
   signaturePayload: Uint8Array;
   lastLedger: number;
@@ -109,13 +109,31 @@ export function inclusionBid(path: SubmitPath, override?: SubmitterOverride): st
 
 /** Simulate `operation` against `account` (recording mode, which learns the
  *  account's auth entry) and assemble it, for submission by the account's
- *  submit path (`submitPathFor`, asked once here) or by `override`. */
-async function prepareInvocation(
+ *  submit path (`submitPathFor`, asked once here) or by `override`. An
+ *  action whose fee the account's fee account can never pay
+ *  (`feeAccountCovers`: a refill tops it up to its budget's `target` and no
+ *  further) is prepared again for the build's own path, before anything is
+ *  signed. */
+export async function prepareInvocation(
   operation: xdr.Operation,
   account: string,
   override?: SubmitterOverride,
 ): Promise<PreparedInvocation> {
   const path: SubmitPath = override ? 'classic' : submitPathFor(account);
+  const prepared = await prepareOn(path, operation, account, override);
+  if (prepared.payer && !(await feeAccountCovers(prepared.server, prepared.payer, prepared.fee))) {
+    return prepareOn(buildPath(), operation, account);
+  }
+  return prepared;
+}
+
+/** `prepareInvocation` for `path`. */
+async function prepareOn(
+  path: SubmitPath,
+  operation: xdr.Operation,
+  account: string,
+  override?: SubmitterOverride,
+): Promise<PreparedInvocation> {
   const server = new rpc.Server(RPC_URL);
 
   // 1. Pick the simulation source account. This is the tx source/fee-payer,

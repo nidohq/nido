@@ -25,8 +25,10 @@ import { enrolledFeeAccount } from './feeAccount/account';
 
 export type SubmitPath = 'relayer' | 'classic' | 'fee-account';
 
-/** The build's own path: the relayer when one is configured. */
-function buildPath(): 'relayer' | 'classic' {
+/** The build's own path: the relayer when one is configured. It also
+ *  carries an action too costly for an account's fee account
+ *  (`feeAccountCovers`). */
+export function buildPath(): 'relayer' | 'classic' {
   return relayerEnabled() ? 'relayer' : 'classic';
 }
 

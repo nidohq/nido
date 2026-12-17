@@ -53,6 +53,13 @@ export const BUDGET_DEFAULTS: feeAccount.BudgetDefaults = feeAccount.TESTNET_BUD
  *  setting shrinks below it. */
 export const MAX_ENTRY_TTL = 3_110_400;
 
+/** How far, in percent of the simulated resource fee, a transaction's fee
+ *  may still grow by the time F signs it (the enforce-mode re-simulation
+ *  runs the account's signature checks too): an action is left to F only
+ *  when that much more still fits (`feeAccountCovers`). On testnet the
+ *  re-simulated fee of a recovery setup came out about 1% below the first. */
+export const FEE_FIT_MARGIN_PERCENT = 5n;
+
 /** What F must be able to spend, above its reserve and `REFILL_HEADROOM`,
  *  to pay for a budget call itself (1 XLM): opening an entry cost
  *  0.59 XLM on testnet, for the new persistent entry. Below it the wallet's

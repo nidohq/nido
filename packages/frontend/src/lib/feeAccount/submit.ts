@@ -15,7 +15,13 @@ import { Account, Address, Contract, Keypair, Transaction, TransactionBuilder, r
 import { feeAccount } from '@nidohq/passkey-sdk';
 import { NATIVE_SAC_ID, NETWORK_PASSPHRASE, latestLedgerSequence } from '../network';
 import { classicSubmitAndPoll } from '../signing/submit';
-import { FEE_ACCOUNT_INCLUSION_FEE, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT, REFILL_HEADROOM } from './config';
+import {
+  FEE_ACCOUNT_INCLUSION_FEE,
+  FEE_ACCOUNT_RESERVE,
+  FEE_BUDGET_CONTRACT,
+  FEE_FIT_MARGIN_PERCENT,
+  REFILL_HEADROOM,
+} from './config';
 import type { EnrolledFeeAccount } from './account';
 import { formatXlm } from './text';
 
@@ -53,7 +59,8 @@ export class FeeAccountTooLow extends Error {
   }
 }
 
-/** The network fee is more than F can pay even after a refill. */
+/** The network fee is more than F can pay even after a refill: it came out
+ *  above what `feeAccountCovers` allowed for when F signed it. */
 export class FeeTooHigh extends Error {
   constructor(
     readonly fee: bigint,
@@ -61,7 +68,8 @@ export class FeeTooHigh extends Error {
   ) {
     super(
       `This action's network fee (${formatXlm(fee)} XLM) is more than your fee account can pay ` +
-        `(${formatXlm(spendable)} XLM), so nothing was sent. Try again when the network is less busy.`,
+        `(${formatXlm(spendable)} XLM), so nothing was sent. Your fee account holds only a few XLM ` +
+        `at a time, as its budget tops it up.`,
     );
     this.name = 'FeeTooHigh';
   }
@@ -102,6 +110,25 @@ export async function budgetStatus(
   return feeAccount.decodeStatus(
     await read(server, source, FEE_BUDGET_CONTRACT, 'status', feeAccount.statusArgs(account, index)),
   );
+}
+
+/**
+ * Whether F can pay for a transaction whose simulated resource fee is
+ * `resourceFee`, with `FEE_FIT_MARGIN_PERCENT` to spare and at F's inclusion
+ * bid, out of the most it can ever hold: its balance, or the entry's
+ * `target` where that is more, since a refill tops F up to `target` and no
+ * further. What F spends must leave its reserve and `REFILL_HEADROOM`. An
+ * action that never fits goes through the build's own path; one that fits
+ * once F is refilled is F's, and `feeAccountSubmitAndPoll` refuses it there
+ * if the entry has ended or the refill fails.
+ */
+export async function feeAccountCovers(server: rpc.Server, fee: EnrolledFeeAccount, resourceFee: bigint): Promise<boolean> {
+  const f = fee.record.feeAccount;
+  const balance = await feeAccountBalance(server, f);
+  const { target } = (await budgetStatus(server, f, fee.account, fee.record.index)).config;
+  const most = (balance > target ? balance : target) - FEE_ACCOUNT_RESERVE - REFILL_HEADROOM;
+  const needed = BigInt(FEE_ACCOUNT_INCLUSION_FEE) + resourceFee + (resourceFee * FEE_FIT_MARGIN_PERCENT) / 100n;
+  return needed <= most;
 }
 
 /** `tx` at sequence number `sequence`, unsigned. */

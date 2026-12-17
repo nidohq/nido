@@ -38,9 +38,17 @@ vi.mock("../network", async (importOriginal) => ({
   latestLedgerSequence: async () => h.ledger,
 }));
 
-import { FeeAccountTooLow, FeeBudgetEnded, FeeRefillFailed, FeeTooHigh, feeAccountSubmitAndPoll, withSequence } from "./submit";
+import {
+  FeeAccountTooLow,
+  FeeBudgetEnded,
+  FeeRefillFailed,
+  FeeTooHigh,
+  feeAccountCovers,
+  feeAccountSubmitAndPoll,
+  withSequence,
+} from "./submit";
 import type { EnrolledFeeAccount } from "./account";
-import { REFILL_HEADROOM } from "./config";
+import { FEE_ACCOUNT_INCLUSION_FEE, FEE_ACCOUNT_RESERVE, REFILL_HEADROOM } from "./config";
 
 function fnOf(tx: Transaction): string {
   const op = tx.operations[0] as unknown as { func: xdr.HostFunction };
@@ -301,6 +309,48 @@ describe("feeAccountSubmitAndPoll: the fee F pays", () => {
     ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(FeeAccountTooLow);
     expect(h.submitted).toEqual([]);
+  });
+});
+
+describe("feeAccountCovers", () => {
+  /** The most a resource fee may be for F to pay it, out of `most` F can
+   *  spend: the largest `r` with the inclusion bid, `r` and its 5% margin
+   *  (rounded down) within `most`. */
+  const largest = (most: bigint) => {
+    const fits = (r: bigint) => BigInt(FEE_ACCOUNT_INCLUSION_FEE) + r + (r * 5n) / 100n <= most;
+    let r = ((most - BigInt(FEE_ACCOUNT_INCLUSION_FEE)) * 100n) / 105n;
+    while (fits(r + 1n)) r++;
+    return r;
+  };
+
+  it("refuses a recovery setup's fee (5.39 XLM) for an F holding 5.68 XLM: no refill takes it past its 5 XLM target", async () => {
+    expect(await feeAccountCovers(server({ balances: [56_793_787n] }), fee, 53_897_065n)).toBe(false);
+  });
+
+  it("counts a refill to target for an F below low, and no further", async () => {
+    const most = 5n * XLM - FEE_ACCOUNT_RESERVE - REFILL_HEADROOM;
+    expect(await feeAccountCovers(server({ balances: [XLM + XLM / 2n] }), fee, largest(most))).toBe(true);
+    expect(await feeAccountCovers(server({ balances: [XLM + XLM / 2n] }), fee, largest(most) + 1n)).toBe(false);
+  });
+
+  it("counts F's own balance where it holds more than target, as it does once enrolled", async () => {
+    const most = 7n * XLM - FEE_ACCOUNT_RESERVE - REFILL_HEADROOM;
+    expect(await feeAccountCovers(server({ balances: [7n * XLM] }), fee, largest(most))).toBe(true);
+    expect(await feeAccountCovers(server({ balances: [7n * XLM] }), fee, largest(most) + 1n)).toBe(false);
+  });
+
+  it("leaves to F an action a refill makes room for, though the entry has ended: the submit refuses it there and says so", async () => {
+    expect(await feeAccountCovers(server({ balances: [XLM + XLM / 2n], closed: true }), fee, XLM)).toBe(true);
+  });
+});
+
+describe("FeeTooHigh", () => {
+  it("names what limits the fee account, not the network", () => {
+    const msg = new FeeTooHigh(53_997_065n, 46_293_787n).message;
+    expect(msg).toContain("5.3997065 XLM");
+    expect(msg).toContain("4.6293787 XLM");
+    expect(msg).not.toMatch(/less busy/);
+    expect(msg).toMatch(/holds only a few XLM/);
   });
 });
 
