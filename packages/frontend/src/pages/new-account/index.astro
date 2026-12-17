@@ -176,8 +176,13 @@ import { NETWORK_LABEL } from "../../lib/network";
       </h1>
       <p class="mut" style="font-size:14.5px; line-height:1.55; margin-top:10px; text-align:center; max-width:330px; margin-inline:auto;">
         Your Nido pays its own network fees from a small fee account. Send at least
-        <strong id="fund-minimum"></strong> XLM to it to finish setting up. Anything above what fees need moves into your Nido.
+        <strong id="fund-minimum"></strong> XLM to it to finish setting up.
       </p>
+      <ul class="mut" style="font-size:13.5px; line-height:1.55; margin:10px auto 0; max-width:330px; padding-left:18px;">
+        <li>About <span id="fund-keeps"></span> XLM stays in the fee account to pay future fees.</li>
+        <li>About <span id="fund-setup"></span> XLM pays for setting up your Nido.</li>
+        <li>All the rest goes into your Nido.</li>
+      </ul>
 
       <div style="margin-top:22px;">
         <div class="mut" style="font-size:12.5px; font-weight:600; margin-bottom:6px;">Fee account address</div>
@@ -188,7 +193,7 @@ import { NETWORK_LABEL } from "../../lib/network";
           <span class="copy-check" aria-hidden="true"><Icon name="check" size={15} color="var(--good)" /></span>
         </button>
         <div id="fund-status" role="status" class="mut" style="display:flex; align-items:center; gap:8px; font-size:13px; margin-top:12px;">
-          <span class="dot acc"></span><span id="fund-status-text">Waiting for XLM…</span>
+          <span id="fund-status-text" style="white-space:pre-line;">Waiting for XLM…</span>
         </div>
       </div>
 
@@ -395,7 +400,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   } from "../../lib/newAccount/hybridSetup";
   import { browserTry, prfBlockedHere, prfCreateGoesToSecurityKeys, setBrowserTry } from "../../lib/pqKey/prf";
   import { verifyHybridSetup } from "../../lib/newAccount/verifyNewAccount";
-  import { FEE_BUDGET_CONTRACT, feeAccountEnabled } from "../../lib/feeAccount/config";
+  import { FEE_ACCOUNT_KEEPS, FEE_BUDGET_CONTRACT, feeAccountEnabled } from "../../lib/feeAccount/config";
   import { rpcFeeChain } from "../../lib/feeAccount/chain";
   import {
     confirmFeeKey,
@@ -403,7 +408,9 @@ import { NETWORK_LABEL } from "../../lib/network";
     feeAccountPrf,
     finalizeRefusal,
     finishNewFeeAccount,
+    expectedStartingBalance,
     fundingShortfall,
+    SETUP_FEES,
     SETUP_FUNDING_MINIMUM,
   } from "../../lib/feeAccount/create";
   import type { EnrollStep } from "../../lib/feeAccount/enroll";
@@ -565,6 +572,8 @@ import { NETWORK_LABEL } from "../../lib/network";
   const $step2 = document.getElementById("step-2")!;
   const $fundSection = document.getElementById("fund-section")!;
   const $fundMinimum = document.getElementById("fund-minimum")!;
+  const $fundKeeps = document.getElementById("fund-keeps")!;
+  const $fundSetup = document.getElementById("fund-setup")!;
   const $fundAddress = document.getElementById("fund-address")!;
   const $fundCopy = document.getElementById("fund-copy") as HTMLButtonElement;
   const $fundStatusText = document.getElementById("fund-status-text")!;
@@ -1115,6 +1124,8 @@ import { NETWORK_LABEL } from "../../lib/network";
     $pqSection.classList.add("hidden");
     $fundSection.classList.remove("hidden");
     $fundMinimum.textContent = formatXlm(SETUP_FUNDING_MINIMUM);
+    $fundKeeps.textContent = formatXlm(FEE_ACCOUNT_KEEPS);
+    $fundSetup.textContent = formatXlm(SETUP_FEES);
     $fundAddress.textContent = fee;
     $fundFriendbot.classList.toggle("hidden", NETWORK_NAME !== "testnet");
     void refreshFunding(fee);
@@ -1132,10 +1143,12 @@ import { NETWORK_LABEL } from "../../lib/network";
     $fundContinue.disabled = short > 0n;
     $fundStatusText.textContent =
       short === 0n
-        ? `Received ${formatXlm(balance ?? 0n)} XLM. You're ready to continue.`
+        ? expectedStartingBalance(balance) === 0n
+          ? `Received ${formatXlm(balance ?? 0n)} XLM.\n\nYou can continue, but your Nido will start empty: it all goes to your fee account. Send more to start with a balance.`
+          : `Received ${formatXlm(balance ?? 0n)} XLM.\nYou're ready to continue: about ${formatXlm(expectedStartingBalance(balance))} XLM will go into your Nido.`
         : balance === null
           ? "Waiting for XLM…"
-          : `Received ${formatXlm(balance)} XLM. Send ${formatXlm(short)} XLM more.`;
+          : `Received ${formatXlm(balance)} XLM.\nSend ${formatXlm(short)} XLM more to continue.`;
   }
 
   $fundCopy.addEventListener("click", async () => {

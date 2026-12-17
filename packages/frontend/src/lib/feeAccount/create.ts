@@ -101,6 +101,16 @@ export const SETUP_FEES = 30_000_000n;
  *  account's starting balance. */
 export const SETUP_FUNDING_MINIMUM = FEE_ACCOUNT_KEEPS + SETUP_FEES;
 
+/** Roughly what the new account starts with once setup is done, from F's
+ *  balance before setup: everything above `SETUP_FUNDING_MINIMUM`. An
+ *  estimate, since setup's real fees vary; `startingBalance` decides the
+ *  actual transfer. Shown on "Fund your Nido" so sending only the minimum
+ *  isn't a surprise (nido#470). */
+export function expectedStartingBalance(feeBalance: bigint | null): bigint {
+  const left = (feeBalance ?? 0n) - SETUP_FUNDING_MINIMUM;
+  return left > 0n ? left : 0n;
+}
+
 /** How much more F needs before setup can start: `0n` once its balance
  *  (`null` while F does not exist) reaches `SETUP_FUNDING_MINIMUM`. */
 export function fundingShortfall(feeBalance: bigint | null): bigint {

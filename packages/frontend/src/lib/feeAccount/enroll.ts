@@ -198,8 +198,8 @@ export class FeeAccountNotFunded extends Error {
 /** F for `account` and `passkey`: derived from the passkey's PRF output, or
  *  a key kept in this browser where it has none. An F not yet recorded is
  *  recorded before anything is on chain, not yet enrolled, so a reload finds
- *  the same F; a record of the same F is kept as it is. Friendbot creates F
- *  if it does not exist (unless `fund` is false). */
+ *  the same F; a record of the same F is kept as it is. If F does not exist
+ *  yet, testnet's Friendbot creates it, unless `fund` is false. */
 export async function createFeeAccount(
   account: string,
   passkey: string,
@@ -210,9 +210,10 @@ export async function createFeeAccount(
      *  yet: keep F's key in this browser too (`keepFeeKeypair`), so F stays
      *  usable if a later read gives another. */
     keep?: boolean;
-    /** Have Friendbot create F when it does not exist yet (default). New
-     *  accounts pass `false`: the person funds F on the "Fund your Nido"
-     *  screen before setup, so F must already exist. */
+    /** Have testnet's Friendbot create F when it does not exist yet
+     *  (default; the fee account is testnet-only today). New accounts pass
+     *  `false`: the person funds F on the "Fund your Nido" screen before
+     *  setup, so F must already exist. */
     fund?: boolean;
     store?: Store;
     onStep?(step: EnrollStep): void;

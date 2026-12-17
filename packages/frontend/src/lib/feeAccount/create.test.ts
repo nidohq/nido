@@ -5,6 +5,7 @@ import type { NewAccountChain, Payer } from "./chain";
 import {
   confirmFeeKey,
   derivedFromCreate,
+  expectedStartingBalance,
   feeAccountPrf,
   finalizeRefusal,
   finishNewFeeAccount,
@@ -149,8 +150,20 @@ describe("fundingShortfall", () => {
   });
 });
 
+describe("expectedStartingBalance", () => {
+  it("expects an empty Nido when F holds only the minimum, or less", () => {
+    expect(expectedStartingBalance(null)).toBe(0n);
+    expect(expectedStartingBalance(4n * XLM)).toBe(0n);
+    expect(expectedStartingBalance(SETUP_FUNDING_MINIMUM)).toBe(0n);
+  });
+
+  it("expects everything above the minimum to go into the Nido", () => {
+    expect(expectedStartingBalance(SETUP_FUNDING_MINIMUM + 15n * XLM)).toBe(15n * XLM);
+  });
+});
+
 describe("an F the person funds (\"Fund your Nido\")", () => {
-  it("records F but never calls Friendbot, and says F needs XLM while it does not exist", async () => {
+  it("records F but never calls testnet's Friendbot, and says F needs XLM while it does not exist", async () => {
     const t = fakeChain();
     const store = memStore();
     const err = await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, fund: false, store }).catch((e) => e);
@@ -160,7 +173,7 @@ describe("an F the person funds (\"Fund your Nido\")", () => {
     expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toEqual({ v: 1, feeAccount: F, source: "prf-v1", index: null });
   });
 
-  it("goes on with an F the person already funded, still without Friendbot", async () => {
+  it("goes on with an F the person already funded, still without testnet's Friendbot", async () => {
     const t = fakeChain({ balances: { [F]: SETUP_FUNDING_MINIMUM } });
     const { kp } = await createFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, prf: PRF, fund: false, store: memStore() });
     expect(kp.publicKey()).toBe(F);
