@@ -19,7 +19,7 @@ import { NETWORK_PASSPHRASE, RPC_URL, latestLedgerSequence } from '../network.js
 import { NO_DEVICE_PASSKEY } from '../devicePasskey.js';
 import { adminBaseline } from '../policy/docDraft.js';
 import { fetchVerifierAddress } from '../policyChainFetch.js';
-import { applyDocWithPasskey, getSubmitter, signAndSubmit } from '../primaryPasskeySigner.js';
+import { applyDocWithPasskey, signAndSubmit } from '../primaryPasskeySigner.js';
 import { submitGuardianOp, submitPermissionlessOp } from '../recoverySubmit.js';
 import { requireDeployment } from './deployment.js';
 import { summarizeRecovery, type RecoverySummary } from './model.js';
@@ -127,12 +127,13 @@ export async function submitAsGuardian(
   return result.hash;
 }
 
-/** A permissionless transaction, paid by this browser's submitter. */
+/** A permissionless transaction, paid by the relayer where the build has
+ *  one, otherwise by this browser's Friendbot-funded submitter
+ *  (`submitPermissionlessOp`). */
 export async function submitOpen(
   operation: xdr.Operation,
   authMode?: 'enforce',
 ): Promise<{ hash: string; retval?: xdr.ScVal }> {
-  await getSubmitter();
   return submitPermissionlessOp(operation, authMode);
 }
 
