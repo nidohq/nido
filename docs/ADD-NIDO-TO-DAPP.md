@@ -111,6 +111,28 @@ const { signedTxXdr } = await StellarWalletsKit.signTransaction(tx.toXDR(), {
 
 `signMessage` and `signAuthEntry` work the same way (popup + passkey).
 
+**What `signAuthEntry` returns.** A base64url-encoded JSON object; its `type`
+depends on the account:
+
+- `nido-webauthn-assertion` (an account with a passkey only): the WebAuthn
+  assertion (`publicKey`, `authenticatorData`, `clientData`, `signature`, hex).
+  You build the account's `AuthPayload` from it, and must bind the same rule id
+  the wallet signed for in its `context_rule_ids`.
+- `nido-auth-payload` (an account with a post-quantum key, the default for new
+  testnet accounts where the passkey supports it): `authPayload` is the base64
+  XDR of the finished `AuthPayload` `ScVal`, with both signatures (passkey and
+  ML-DSA) and the rule ids already in it. Set it as the entry's signature as is:
+
+  ```ts
+  const { type, authPayload } = JSON.parse(atob(signedAuthEntry.replace(/-/g, '+').replace(/_/g, '/')));
+  if (type === 'nido-auth-payload') {
+    entry.credentials().address().signature(xdr.ScVal.fromXDR(authPayload, 'base64'));
+  }
+  ```
+
+  It is about 5.3 KB larger than the passkey-only result (the ML-DSA public
+  key and signature), so leave room for it in the transaction.
+
 **What the wallet refuses.** Before the passkey prompt, the sign page shows
 every call the account would authorize, sub-calls included, and refuses:
 
@@ -119,12 +141,7 @@ every call the account would authorize, sub-calls included, and refuses:
 - a request for a network other than the wallet's (testnet);
 - for `signAuthEntry`: anything but a Soroban authorization preimage, or one
   whose `signatureExpirationLedger` is already past or more than 720 ledgers
-  (about an hour) ahead. Build auth entries with a short expiry;
-- `signAuthEntry` for an account with a post-quantum key (the default for new
-  testnet accounts where the passkey supports it). Such an account approves
-  with two signatures, and an auth-entry signature can carry only the
-  passkey's. Send the whole transaction with `signTransaction` instead, which
-  attaches both. `signMessage` still works: it uses the passkey alone.
+  (about an hour) ahead. Build auth entries with a short expiry.
 
 **Soroban only.** `signTransaction` expects a Soroban transaction (a single
 `InvokeHostFunction` op): it simulates to find the smart account's auth entry,
