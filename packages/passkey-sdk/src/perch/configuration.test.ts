@@ -1,11 +1,12 @@
 // `configuration()` as the bindings return it, decoded with a rule scoped to
 // no one contract: the `Default` context type Perch reports for its
-// any-contract scope, which perch-js's own decoder refuses.
+// any-contract admin rule. `readConfiguration` decodes with the pinned
+// perch-js, which must report such a rule as `contract: null` (perch-js 0.5.0
+// refused it, and Nido carried a decoder shim until the pin moved).
 
 import { describe, expect, it } from 'vitest';
 import { StrKey } from '@stellar/stellar-sdk';
 import { decodeConfiguration } from '@stellar-registry/perch';
-import { decodeAccountConfiguration } from './account.js';
 
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 1));
 const VERIFIER = StrKey.encodeContract(Buffer.alloc(32, 2));
@@ -32,22 +33,17 @@ const raw = (rules: unknown[]) => ({
   infra: { doc_compiler: 'C1', interpreter: 'C2', spending_limit: 'C3' },
 });
 
-describe('decodeAccountConfiguration', () => {
-  const admin = rule(0, 'admin', { tag: 'CallContract', values: [ACCOUNT] });
-  const anyContract = rule(4, 'admin-any', { tag: 'Default', values: undefined });
+describe('decodeConfiguration (the pinned perch-js)', () => {
+  const admin = rule(0, 'admin', { tag: 'Default', values: undefined });
+  const selfAdmin = rule(4, 'admin-self', { tag: 'CallContract', values: [ACCOUNT] });
 
   it('decodes a Default rule as scoped to no one contract', () => {
-    const config = decodeAccountConfiguration(raw([admin, anyContract]));
+    const config = decodeConfiguration(raw([admin, selfAdmin]));
     expect(config.rules.map((r) => [r.id, r.name, r.contract])).toEqual([
-      [0, 'admin', ACCOUNT],
-      [4, 'admin-any', null],
+      [0, 'admin', null],
+      [4, 'admin-self', ACCOUNT],
     ]);
-    expect(config.rules[1]!.signers).toEqual([{ kind: 'external', verifier: VERIFIER, key: Uint8Array.from(KEY) }]);
+    expect(config.rules[0]!.signers).toEqual([{ kind: 'external', verifier: VERIFIER, key: Uint8Array.from(KEY) }]);
     expect(config.revision).toBe(3n);
-  });
-
-  it('agrees with perch-js where perch-js decodes', () => {
-    expect(decodeAccountConfiguration(raw([admin]))).toEqual(decodeConfiguration(raw([admin])));
-    expect(() => decodeConfiguration(raw([admin, anyContract]))).toThrow(/context type Default/);
   });
 });

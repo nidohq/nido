@@ -173,29 +173,17 @@ export function signRequestDigest(reader: PerchAccountReader, request: SignReque
 
 /** An installed rule as {@link readConfiguration} reports it. `contract` is
  *  null for a rule whose context type is `Default`: it is scoped to no one
- *  contract, which is how Perch reports its any-contract scope. */
-export type ConfiguredRule = Omit<InstalledRule, 'contract'> & { contract: string | null };
+ *  contract, which is how Perch reports its any-contract admin rule. */
+export type ConfiguredRule = InstalledRule;
 
 /** The account's `configuration()` view, with {@link ConfiguredRule}s. */
-export type Configuration = Omit<AccountConfiguration, 'rules'> & { rules: ConfiguredRule[] };
-
-/** perch-js's `decodeConfiguration`, which refuses any rule but a
- *  `CallContract` one, extended to `Default` rules (`contract` null). */
-export function decodeAccountConfiguration(raw: Record<string, unknown>): Configuration {
-  const rules = raw.rules as { context_type: { tag: string } }[];
-  const anyContract = rules.map((r) => r.context_type.tag === 'Default');
-  const decoded = decodeConfiguration({
-    ...raw,
-    rules: rules.map((r, i) => (anyContract[i] ? { ...r, context_type: { tag: 'CallContract', values: [''] } } : r)),
-  });
-  return { ...decoded, rules: decoded.rules.map((r, i) => (anyContract[i] ? { ...r, contract: null } : r)) };
-}
+export type Configuration = AccountConfiguration;
 
 /** The account's `configuration()` view, decoded: its rules, recovery rule,
  *  freeze, pinned infrastructure, and the revision they belong to. */
 export async function readConfiguration(args: AccountArgs): Promise<Configuration> {
   const { result } = await client(args).configuration();
-  return decodeAccountConfiguration(result as unknown as Record<string, unknown>);
+  return decodeConfiguration(result as unknown as Record<string, unknown>);
 }
 
 /** {@link accountSnapshotReader} over the compiler the account pins, read

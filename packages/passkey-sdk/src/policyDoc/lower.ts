@@ -44,7 +44,8 @@ export const MAX_STACK_DEPTH = 128;
 
 export interface LowerOptions {
   /** The smart account the plan installs onto — a `self-admin` doc rule
-   *  lowers to `CallContract(account)`. */
+   *  lowers to `CallContract(account)` (an `any-contract` one to OZ's
+   *  `Default`, contract null). */
   account: string;
 }
 
@@ -76,7 +77,8 @@ export function lowerDoc(doc: PolicyDoc, opts: LowerOptions): LoweredDoc {
 }
 
 function lowerRule(doc: PolicyDoc, rule: Rule, account: string): LoweredRule {
-  const contract = rule.scope.type === 'contract' ? rule.scope.address : account;
+  const contract =
+    rule.scope.type === 'contract' ? rule.scope.address : rule.scope.type === 'any-contract' ? null : account;
 
   if (rule.principals.type === 'self-authenticating') {
     throw new LowerErr(

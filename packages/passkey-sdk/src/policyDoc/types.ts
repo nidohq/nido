@@ -40,9 +40,10 @@ export interface LoweredRule {
   /** Lowercase-hex `rule_hash` (perch-js `ruleHash`): the provenance an
    *  interpreter program carries for this rule. */
   ruleHash: string;
-  /** Always a CallContract scope: a `self-admin` doc rule lowers to
-   *  `CallContract(the account itself)`. */
-  contract: string;
+  /** The rule's `CallContract` scope (a `self-admin` doc rule lowers to
+   *  `CallContract(the account itself)`), or null for an `any-contract`
+   *  doc rule, which lowers to OZ's `Default`, scoped to no one contract. */
+  contract: string | null;
   /** Resolved signers, in doc order. Reuses the chain-facing signer shape. */
   signers: ChainSigner[];
   /** OZ `valid_until` (inclusive), from the doc's exclusive
@@ -106,7 +107,8 @@ export type DecompiledRule =
  *  optional: the less context provided, the more rules fall back to raw. */
 export interface DecompileContext {
   /** The smart account address — a rule scoped to it decompiles to
-   *  `self-admin`. */
+   *  `self-admin`. A rule scoped to no one contract (OZ `Default`)
+   *  decompiles to `any-contract`. */
   account: string;
   /** The perch interpreter's address; rules carrying other policies at this
    *  address are decoded via `programs`. */

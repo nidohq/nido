@@ -48,8 +48,8 @@ export type {
 
 // Nido's doc layer.
 export * from './types.js';
-export { buildPolicyDoc, scopedSessionKeyDoc } from './build.js';
-export type { NidoSigner, ScopedSessionKeyDocOptions } from './build.js';
+export { adminDoc, buildPolicyDoc, installedAdminScope, scopedSessionKeyDoc } from './build.js';
+export type { AdminScope, NidoSigner, ScopedSessionKeyDocOptions } from './build.js';
 export { PROGRAM_VERSION, lowerDoc, signerDeclToChain, validateProgram } from './lower.js';
 export type { LowerOptions } from './lower.js';
 export { validateDoc } from './validate.js';

@@ -42,9 +42,11 @@ export function decompileRules(chainRules: ChainRule[], ctx: DecompileContext): 
     const rule: Rule = {
       name: chainRule.name,
       scope:
-        mapped.contract === ctx.account
-          ? { type: 'self-admin' }
-          : { type: 'contract', address: mapped.contract },
+        mapped.contract === null
+          ? { type: 'any-contract' }
+          : mapped.contract === ctx.account
+            ? { type: 'self-admin' }
+            : { type: 'contract', address: mapped.contract },
       principals:
         mapped.anySigner && ids.length > 1
           ? { type: 'threshold', signers: ids, m: 1 }
@@ -86,7 +88,9 @@ export function decompileRules(chainRules: ChainRule[], ctx: DecompileContext): 
 /** What one chain rule maps to, before signer ids exist; a string is a raw-
  *  fallback reason. */
 interface MappedRule {
-  contract: string;
+  /** The rule's contract, or null for a rule scoped to no one contract (OZ
+   *  `Default`): Perch's any-contract admin rule. */
+  contract: string | null;
   functions?: string[];
   args?: ArgConstraint[];
   cap?: Rule['cap'];
@@ -99,17 +103,27 @@ interface MappedRule {
 }
 
 function mapRule(chainRule: ChainRule, ctx: DecompileContext): MappedRule | string {
-  if (chainRule.contextType.kind !== 'call-contract') {
-    return `a ${chainRule.contextType.kind} rule has no doc equivalent (perch docs describe contract-call and self-admin scopes)`;
+  const { contextType } = chainRule;
+  if (contextType.kind === 'create-contract') {
+    return 'a create-contract rule has no doc equivalent (perch docs describe contract-call, self-admin and any-contract scopes)';
   }
   if (chainRule.signers.length === 0) {
     return 'zero-signer rule (policy-only rules such as ZK recovery have no doc equivalent)';
+  }
+  if (contextType.kind === 'default') {
+    // Perch installs a `Default` rule only for an any-contract admin rule,
+    // which asks its signers nothing else (perch-ir's
+    // `AnyContractNotAdmin`): any policy or expiry has no doc equivalent.
+    if (chainRule.policies.length > 0 || chainRule.validUntil !== null) {
+      return 'a default-context rule with policies or an expiry has no doc equivalent (an any-contract rule is an admin rule)';
+    }
+    return { contract: null };
   }
   if (chainRule.validUntil === 0xffffffff) {
     return 'valid_until u32::MAX has no doc equivalent (the exclusive not-after-ledger would overflow u32)';
   }
 
-  const mapped: MappedRule = { contract: chainRule.contextType.contract };
+  const mapped: MappedRule = { contract: contextType.contract };
 
   for (const policy of chainRule.policies) {
     if (ctx.interpreterAddress !== undefined && policy === ctx.interpreterAddress) {
