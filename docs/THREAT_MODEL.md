@@ -301,8 +301,10 @@ and infrastructure bring.
     under a domain prefix no other signing path uses; every dApp path on
     `/sign/` refuses a message with that prefix and an authorization of
     that shape. The apex checks the assertion's challenge, origin, rpId and
-    flags and its P-256 signature against a signer of a self-admin rule
-    (scoped to the account, any function, no conditions or cap, not
+    flags and its P-256 signature against a signer of an admin rule
+    (scoped to the account with any function, or the any-contract admin
+    rule whose target leaves the account in and whose excluded functions
+    are only ones the account does not expose; no conditions or cap, not
     expired) chosen from the account's stored rule set, never by a fixed id,
     as `getLedgerEntries` reads it
     (`packages/frontend/src/lib/registry/proofVerifier.ts`). It does not run

@@ -119,9 +119,10 @@ every call the account would authorize, sub-calls included, and refuses:
 - for `signTransaction`: a call on a contract that no rule on the account lets
   the passkey approve. Each call the account authorizes is signed under a rule
   scoped to that call's contract, otherwise under a rule that covers any
-  contract: the merged admin rule, or a separate any-contract rule beside an
-  older admin rule scoped to the account itself. An account with neither needs
-  a rule for your contract first. The error names the contract. A transaction
+  contract: the any-contract admin rule every new Nido account is created
+  with, or a separate any-contract rule beside an older account's admin rule
+  scoped to the account itself. An older account with neither needs a rule
+  for your contract first. The error names the contract. A transaction
   whose calls fall under rules with different signers is refused too;
 - a request for a network other than the wallet's (testnet);
 - for `signAuthEntry`: anything but a Soroban authorization preimage, or one
