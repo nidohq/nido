@@ -1,8 +1,8 @@
 /**
  * What enrolling, renewing and closing a fee account read and write on
  * chain (`FeeChain`), F's own calls among them (`invokeAs`), and its
- * implementation over RPC (`rpcFeeChain`).
- * `enroll.ts` takes a `FeeChain`, so its rules run against a stub in tests.
+ * implementation over RPC (`rpcFeeChain`). `enroll.ts` and `create.ts` take
+ * a `FeeChain`, so their rules run against a stub in tests.
  */
 
 import {
@@ -62,6 +62,10 @@ export function transferOperation(from: string, to: string, amount: bigint): xdr
   });
 }
 
+/** What creating an account with a fee account uses: the `FeeChain`, whose
+ *  `invokeAs` also submits the factory's `create_account` from F. */
+export type NewAccountChain = FeeChain;
+
 /** The ledger key of the native token's allowance from `account` to the
  *  fee-budget contract: the stellar-asset contract's temporary
  *  `DataKey::Allowance(AllowanceDataKey { from, spender })`. */
@@ -100,7 +104,7 @@ export function executeOperation(account: string, call: feeAccount.AccountCall):
   });
 }
 
-export function rpcFeeChain(server = new rpc.Server(RPC_URL)): FeeChain {
+export function rpcFeeChain(server = new rpc.Server(RPC_URL)): NewAccountChain {
   const exists = async (address: string) => {
     try {
       await server.getAccount(address);

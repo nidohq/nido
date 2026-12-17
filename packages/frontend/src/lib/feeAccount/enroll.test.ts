@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { Address, Keypair, StrKey, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { feeAccount } from "@nidohq/passkey-sdk";
+import { feeAccount, nidoKey } from "@nidohq/passkey-sdk";
+import { FeeKeyUnavailable } from "./account";
 import { allowanceLedgerKey, decodeAllowance, type FeeChain, type Payer } from "./chain";
 import {
   budgetCallPayer,
   budgetState,
   enrollFeeAccount,
+  closeReadsPrf,
+  enrollPrf,
+  enrollReadsPrf,
   ledgerDate,
   closeFeeBudget,
   readFeeAccountView,
@@ -14,6 +18,7 @@ import {
 } from "./enroll";
 import { BUDGET_CALL_FEE, FEE_ACCOUNT_KEEPS, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT, FEE_BUDGET_TESTNET } from "./config";
 import { NATIVE_SAC_ID } from "../network";
+import { setBrowserTry } from "../pqKey/prf";
 import { invokeContractOf } from "../testXdr";
 import { feeActions, formatXlm } from "./text";
 
@@ -22,8 +27,6 @@ const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 7));
 const PASSKEY = "ab".repeat(32);
 const PRF = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 const F = feeAccount.deriveFeeKeypair(PRF).publicKey();
-/** The testnet instance pinned before the repin. */
-const PREVIOUS_BUDGETS = "CAYP32PVC7JX6IAF3W7UEYQOCBQ2YVSTTPWHEU4E3YVPTVX7SHG4GZBL";
 
 function memStore() {
   const m = new Map<string, string>();
@@ -59,6 +62,9 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     approved: null as null | { amount: bigint; expiration: number },
     /** What a call costs a key that pays for it. */
     callCost: 0n,
+    /** What a call paid by the account's fee account fails with before
+     *  anything is sent, as the signer does when F's key is not available. */
+    feeAccountFails: null as null | Error,
     /** This browser cannot produce F's key, so the account's fee-account
      *  submit path fails, as `feeKeypairFor` does. */
     noFeeKey: false,
@@ -77,6 +83,7 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
       expect(account).toBe(ACCOUNT);
       if (payer === "fee-account" && state.noFeeKey) throw new Error("no key for the fee account here");
       state.calls.push({ fn: call.fn, payer: payerName(payer) });
+      if (payer === "fee-account" && state.feeAccountFails) throw state.feeAccountFails;
       if (payer instanceof Keypair) {
         state.balances.set(payer.publicKey(), state.balances.get(payer.publicKey())! - state.callCost);
       }
@@ -278,6 +285,134 @@ describe("enrollFeeAccount", () => {
   });
 });
 
+describe("closeReadsPrf, against the PRF reads a Fees page close makes", () => {
+  const FIREFOX_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0";
+  const CHROME_MAC =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+  /** A close as the Fees page runs it (its PRF read through `enrollPrf`):
+   *  what `closeReadsPrf` said beforehand, and how often the passkey was
+   *  then asked for the PRF output. */
+  async function close(source: feeAccount.FeeKeySource, userAgent: string, kept?: Keypair) {
+    const t = fakeChain({ balances: { [F]: 4n * XLM }, entries: [entryFor(F)] });
+    const store = memStore();
+    const record = feeAccount.feeAccountRecord(F, source, 0);
+    feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, record, store);
+    if (kept) feeAccount.keepFeeKeypair(ACCOUNT, PASSKEY, kept, store);
+    const said = closeReadsPrf(ACCOUNT, PASSKEY, record, userAgent, store);
+    let asked = 0;
+    const read = async () => {
+      asked++;
+      return PRF;
+    };
+    await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: () => enrollPrf(record, read, userAgent, store), store });
+    return { said, asked };
+  }
+
+  it("says a passkey-derived F whose key is not kept here is read from the passkey", async () => {
+    expect(await close("prf-v1", CHROME_MAC)).toEqual({ said: true, asked: 1 });
+  });
+
+  it("says no read where this browser keeps the passkey-derived F's key", async () => {
+    expect(await close("prf-v1", CHROME_MAC, feeAccount.deriveFeeKeypair(PRF))).toEqual({ said: false, asked: 0 });
+  });
+
+  it("says a read where the key kept here is another F's", async () => {
+    expect(await close("prf-v1", CHROME_MAC, Keypair.random())).toEqual({ said: true, asked: 1 });
+  });
+
+  it("says no read in Firefox on a Mac, which would ask security keys alone", async () => {
+    expect(await close("prf-v1", FIREFOX_MAC)).toEqual({ said: false, asked: 0 });
+  });
+
+  it("says no read for an F recorded as kept in this browser", async () => {
+    expect(await close("local", CHROME_MAC)).toEqual({ said: false, asked: 0 });
+  });
+});
+
+describe("enrollReadsPrf, against the PRF reads turning on from the Fees page makes", () => {
+  const FIREFOX_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0";
+  const CHROME_MAC =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+  /** Turning on as the Fees page runs it (its PRF read through
+   *  `enrollPrf`), from the record `store` holds: what `enrollReadsPrf` said
+   *  beforehand, and how often the passkey was then asked for the PRF
+   *  output. */
+  async function turnOn(userAgent: string, t = fakeChain(), store = memStore()) {
+    const record = feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store);
+    const said = enrollReadsPrf(record, userAgent, store);
+    let asked = 0;
+    const read = async () => {
+      asked++;
+      return PRF;
+    };
+    await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: () => enrollPrf(record, read, userAgent, store), store });
+    return { said, asked };
+  }
+
+  it("says a fresh account's key is read from the passkey", async () => {
+    expect(await turnOn(CHROME_MAC)).toEqual({ said: true, asked: 1 });
+  });
+
+  it("says no read in Firefox on a Mac, which would ask security keys alone", async () => {
+    expect(await turnOn(FIREFOX_MAC)).toEqual({ said: false, asked: 0 });
+  });
+
+  it("says no read where the record already names an F kept in this browser", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => null, store });
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.source).toBe("local");
+    expect(await turnOn(CHROME_MAC, t, store)).toEqual({ said: false, asked: 0 });
+  });
+});
+
+describe("enrollPrf", () => {
+  const FIREFOX_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0";
+  const CHROME_MAC =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  const read = async () => PRF;
+  const failRead = async (): Promise<Uint8Array | null> => {
+    throw new Error("no PRF prompt expected");
+  };
+  const record = (source: feeAccount.FeeKeySource) => feeAccount.feeAccountRecord(F, source, null);
+
+  it("gives none, with no prompt, in Firefox on a Mac, which would ask security keys alone", async () => {
+    expect(await enrollPrf(null, failRead, FIREFOX_MAC, memStore())).toBeNull();
+    expect(await enrollPrf(record("prf-v1"), failRead, FIREFOX_MAC, memStore())).toBeNull();
+  });
+
+  it("gives none, with no prompt, for an F already kept in this browser, so finishing keeps that F", async () => {
+    expect(await enrollPrf(record("local"), failRead, CHROME_MAC, memStore())).toBeNull();
+  });
+
+  it("reads where the browser can be asked and no F is kept in this browser", async () => {
+    expect(await enrollPrf(null, read, CHROME_MAC, memStore())).toBe(PRF);
+    expect(await enrollPrf(record("prf-v1"), read, CHROME_MAC, memStore())).toBe(PRF);
+  });
+
+  it("reads in Firefox on a Mac once the person chose to try here", async () => {
+    const store = memStore();
+    setBrowserTry("on", store);
+    expect(await enrollPrf(null, read, FIREFOX_MAC, store)).toBe(PRF);
+  });
+
+  it("finishes turning on with the browser-kept F a setup recorded, not a PRF-derived one", async () => {
+    const t = fakeChain();
+    const store = memStore();
+    const local = (await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => null, store })).feeAccount;
+    const again = await enrollFeeAccount(ACCOUNT, PASSKEY, {
+      chain: t.chain,
+      readPrf: () => enrollPrf(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store), read, CHROME_MAC, memStore()),
+      store,
+    });
+    expect(again.feeAccount).toBe(local);
+    expect(again.feeAccount).not.toBe(F);
+    expect(again.source).toBe("local");
+  });
+});
+
 describe("renewFeeBudget and closeFeeBudget", () => {
   function enrolled(entry: feeAccount.BudgetStatus, balance: bigint) {
     const t = fakeChain({ balances: { [F]: balance }, entries: [entry] });
@@ -383,12 +518,36 @@ describe("renewFeeBudget and closeFeeBudget", () => {
     expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toBeNull();
   });
 
-  it("forgets the record of an entry that already reads closed without sending anything", async () => {
+  it("sends nothing for an entry that already reads closed, and forgets the record", async () => {
     const { t, store } = enrolled(entryFor(F, { closed: true }), 4n * XLM);
+    t.feeAccountFails = new FeeKeyUnavailable("This passkey gave no key for the fee account, so nothing was sent.");
+    const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
+    expect(view.entry?.state).toBe("closed");
+    expect(feeActions(view)).toEqual(["renew", "close"]);
     await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
     expect(t.calls).toEqual([]);
     expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toBeNull();
-    expect(feeActions(await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store))).toEqual(["turn-on"]);
+  });
+
+  it("pays for the close from this browser's submitter when F's key cannot be produced here", async () => {
+    const { t, store } = enrolled(entryFor(F), 4n * XLM);
+    t.feeAccountFails = new FeeKeyUnavailable("This passkey gave no key for the fee account, so nothing was sent.");
+    await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
+    expect(t.calls).toEqual([
+      { fn: "close", payer: "fee-account" },
+      { fn: "close", payer: "classic" },
+    ]);
+    expect(t.entries[0]!.closed).toBe(true);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).toBeNull();
+  });
+
+  it("does not close a second time, and stays enrolled, when the close fails for another reason", async () => {
+    const { t, store } = enrolled(entryFor(F), 4n * XLM);
+    t.feeAccountFails = new Error("The passkey prompt was closed.");
+    await expect(closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store })).rejects.toThrow(/prompt was closed/);
+    expect(t.calls).toEqual([{ fn: "close", payer: "fee-account" }]);
+    expect(t.entries[0]!.closed).toBe(false);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)).not.toBeNull();
   });
 
   it("sends the account what F holds above its reserve and one call once the entry is closed", async () => {
@@ -405,6 +564,23 @@ describe("renewFeeBudget and closeFeeBudget", () => {
     const result = await closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
     expect(t.calls).toEqual([]);
     expect(result.swept).toBe(3n * XLM - FEE_ACCOUNT_RESERVE - BUDGET_CALL_FEE);
+  });
+
+  it("sweeps with the key this browser keeps for a derived F, without asking the passkey", async () => {
+    const { t, store } = enrolled(entryFor(F), 4n * XLM);
+    feeAccount.keepFeeKeypair(ACCOUNT, PASSKEY, feeAccount.deriveFeeKeypair(PRF), store);
+    let asked = 0;
+    const result = await closeFeeBudget(ACCOUNT, PASSKEY, {
+      chain: t.chain,
+      readPrf: async () => {
+        asked++;
+        return null;
+      },
+      store,
+    });
+    expect(asked).toBe(0);
+    expect(result.swept).toBe(4n * XLM - FEE_ACCOUNT_RESERVE - BUDGET_CALL_FEE);
+    expect(t.calls).toEqual([{ fn: "close", payer: "fee-account" }]);
   });
 
   it("closes and forgets without sweeping where this browser has no key for F", async () => {
@@ -482,10 +658,13 @@ describe("the Fees page's view", () => {
     expect(feeActions(view)).toEqual(["close"]);
   });
 
-  it("offers Turn on when the only record is for the previous fee-budget instance", async () => {
-    const t = fakeChain();
+  it("offers turning on, as not enrolled, where the record is the one kept for the previous fee-budget instance", async () => {
+    const t = fakeChain({ balances: { [F]: 3n * XLM } });
     const store = memStore();
-    feeAccount.saveFeeAccountRecord(PREVIOUS_BUDGETS, ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 0), store);
+    store.setItem(
+      nidoKey(`fee-account:${ACCOUNT}:${PASSKEY}`),
+      JSON.stringify({ v: 1, feeAccount: F, source: "prf-v1", index: 0 }),
+    );
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
     expect(view).toMatchObject({ record: null, entry: null });
     expect(feeActions(view)).toEqual(["turn-on"]);

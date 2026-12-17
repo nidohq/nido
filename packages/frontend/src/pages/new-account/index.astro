@@ -201,9 +201,12 @@ import { NETWORK_LABEL } from "../../lib/network";
             <span class="check-text">Your Nido is ready</span>
           </div>
         </div>
-        <!-- Shown when "Finalizing your wallet" fails; resumes only that step. -->
+        <!-- Shown when "Finalizing your wallet" stops; resumes only that step.
+             After a refused or closed fee-budget prompt it reads "Continue",
+             above it the confirmations left (finalizeContinueText). -->
+        <p id="finalize-note" role="status" class="mut hidden" style="margin:22px 0 0; max-width:340px; font-size:13.5px; line-height:1.45; text-align:center;"></p>
         <button id="finalize-retry" type="button" class="btn acc hidden" style="margin-top:22px; width:100%; max-width:340px;">
-          <span>Try again</span>
+          <span id="finalize-retry-label">Try again</span>
         </button>
         <!-- Shown when the post-quantum approval closed or failed: try again,
              or go on passkey-only (the key can be added later). -->
@@ -297,7 +300,7 @@ import { NETWORK_LABEL } from "../../lib/network";
 </style>
 
 <script>
-  import { TransactionBuilder, Operation, Address, Account, rpc, xdr, hash } from "@stellar/stellar-sdk";
+  import { TransactionBuilder, Operation, Address, Account, rpc, xdr, hash, type Keypair } from "@stellar/stellar-sdk";
   import { Buffer } from "buffer";
   import {
     parseRegistration,
@@ -316,6 +319,7 @@ import { NETWORK_LABEL } from "../../lib/network";
     stripSubdomain,
     splitHost,
     perch,
+    feeAccount as sdkFeeAccount,
   } from "@nidohq/passkey-sdk";
   import { fetchFactoryAddress } from "../../lib/policyChainFetch.js";
   import { newAccountRefusal, setupAddressMismatch } from "../../lib/newAccount/deployGuard";
@@ -336,7 +340,9 @@ import { NETWORK_LABEL } from "../../lib/network";
   import { prfResult } from "../../lib/pqKey/prf";
   import { publishedMlDsaVerifier, rpcFetchHash } from "../../lib/pqKey/registry";
   import {
+    createReadFor,
     enrolMainKey,
+    firstReadFrom,
     planMainKey,
     PQ_BROWSER_NOTICE,
     pqBrowserNoticeUpFront,
@@ -347,6 +353,12 @@ import { NETWORK_LABEL } from "../../lib/network";
   } from "../../lib/newAccount/hybridSetup";
   import { browserTry, prfBlockedHere, prfCreateGoesToSecurityKeys, setBrowserTry } from "../../lib/pqKey/prf";
   import { verifyHybridSetup } from "../../lib/newAccount/verifyNewAccount";
+  import { FEE_BUDGET_CONTRACT, feeAccountEnabled } from "../../lib/feeAccount/config";
+  import { rpcFeeChain } from "../../lib/feeAccount/chain";
+  import { confirmFeeKey, derivedFromCreate, feeAccountPrf, finalizeRefusal, finishNewFeeAccount } from "../../lib/feeAccount/create";
+  import type { EnrollStep } from "../../lib/feeAccount/enroll";
+  import { finalizeContinueText } from "../../lib/feeAccount/text";
+  import { createFeeAccount } from "../../lib/feeAccount/enroll";
   import { perchDeployment } from "../../lib/recovery/deployment";
 
   // --- State ---
@@ -419,6 +431,11 @@ import { NETWORK_LABEL } from "../../lib/network";
       : Promise.resolve(null);
   // What create() said about PRF (`prf.enabled`; undefined when it said nothing).
   let prfEnabledAtCreate: boolean | undefined;
+  // The PRF output create() returned (normalised), if any, on a build with
+  // the fee account (createReadFor): the first read (firstReadFrom). None
+  // elsewhere, where the first read is a get(). Not kept across a reload,
+  // which reads with a get().
+  let createPrf: Uint8Array | null = null;
   // The plan for this passkey: decided once before deploy, kept across retries.
   let mainKeyPlan: MainKeyPlan | null = null;
   // "Continue without it" on the first screen's browser notice: this setup
@@ -428,6 +445,20 @@ import { NETWORK_LABEL } from "../../lib/network";
   let triedPhone = false;
   // The account's first document landed, or setup goes on passkey-only.
   let pqSettled = false;
+
+  // --- Fee account (lib/feeAccount/create.ts) ---
+  //
+  // Where the build pays fees from the user's account (testnet with
+  // PUBLIC_FEE_ACCOUNT), the fee account F pays for every transaction setup
+  // sends, never the relayer. F's PRF output is settled before deploy:
+  // undefined until then, null for a passkey without PRF or once setup goes
+  // on without its post-quantum key (F is then a key kept in this browser).
+  const withFeeAccount = feeAccountEnabled();
+  let feePrf: Uint8Array | null | undefined;
+  let feeKey: Keypair | null = null;
+  // The account's first document read F's PRF output again (confirmFeeKey):
+  // this browser no longer keeps F's key.
+  let feeKeyConfirmed = false;
 
   // --- Finalizing (funding) ---
   //
@@ -459,6 +490,8 @@ import { NETWORK_LABEL } from "../../lib/network";
   const $deployNestStatic = document.getElementById("deploy-nest-static")!;
   const $doneSection = document.getElementById("done-section")!;
   const $finalizeRetry = document.getElementById("finalize-retry") as HTMLButtonElement;
+  const $finalizeRetryLabel = document.getElementById("finalize-retry-label")!;
+  const $finalizeNote = document.getElementById("finalize-note")!;
   const $pqInfoRow = document.getElementById("pq-info-row")!;
   const $pqBrowserNotice = document.getElementById("pq-browser-notice")!;
   const $pqBrowserCopy = document.getElementById("pq-browser-copy") as HTMLButtonElement;
@@ -495,7 +528,9 @@ import { NETWORK_LABEL } from "../../lib/network";
   // Animated "Setting up your Nido" checklist — full-sized boxed checkbox cards.
   // Each step is one of: "pending" (dim box) · "active" (spinner) · "done" (teal
   // checkmark). "Finalizing your wallet" is backed by a relayer-funded treasury
-  // transfer (see finalizeWallet / lib/newAccount/fundWallet.ts), run after deploy and never surfaced as a detail.
+  // transfer (lib/newAccount/fundWallet.ts), or by the fee account's starting
+  // balance and enrollment (lib/feeAccount/create.ts); see finalizeWallet. Run
+  // after deploy and never surfaced as a detail.
   const CHECK_LABELS = ["check-0", "check-1", "check-2", "check-3", "check-4", "check-5"];
 
   function renderCheck(i: number, state: "pending" | "active" | "done") {
@@ -909,9 +944,11 @@ import { NETWORK_LABEL } from "../../lib/network";
 
   // Every new passkey is asked for its PRF output with `eval`: Windows hides
   // PRF support otherwise, and 1Password gives PRF only to passkeys created
-  // with it. What create() returns is never used as a key (rule 2,
-  // lib/newAccount/hybridSetup.ts). `phone` steers the browser to a phone
-  // over QR.
+  // with it. A build with the fee account takes what create() returns as
+  // the first read where it gives one; every other build reads with a get()
+  // (rule 2, lib/newAccount/hybridSetup.ts). The account's first document
+  // lands only when a get() gives the same output (rule 3). `phone` steers
+  // the browser to a phone over QR.
   function buildPasskeyCreateOptions(opts: { phone?: boolean } = {}): CredentialCreationOptions {
     const userId = new Uint8Array(16);
     crypto.getRandomValues(userId);
@@ -935,8 +972,13 @@ import { NETWORK_LABEL } from "../../lib/network";
     const reg = parseRegistration(credential as any);
     passkeyPublicKey = reg.publicKey;
     credentialIdBytes = reg.credentialId;
-    prfEnabledAtCreate = prfResult(credential.getClientExtensionResults?.()).enabled;
+    const created = prfResult(credential.getClientExtensionResults?.());
+    prfEnabledAtCreate = created.enabled;
+    createPrf = createReadFor(created.first, withFeeAccount);
     mainKeyPlan = null;
+    feePrf = undefined;
+    feeKey = null;
+    feeKeyConfirmed = false;
 
     sdkSaveCredential(contractId!, credentialIdBytes, passkeyPublicKey);
   }
@@ -989,7 +1031,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   async function planThenDeploy() {
     if (pqDeclined) mainKeyPlan ??= { kind: "passkey-only", reason: "browser" };
     if (mainKeyPlan) {
-      proceedToDeploy();
+      if (await settleFeePrf()) proceedToDeploy();
       return;
     }
     $enrollContinueBtn.disabled = $enrollNowBtn.disabled = $pqPrimary.disabled = true;
@@ -997,11 +1039,12 @@ import { NETWORK_LABEL } from "../../lib/network";
       mainKeyPlan = await planMainKey({
         verifier: await pqVerifier,
         prfEnabledAtCreate,
-        firstRead: () =>
+        firstRead: firstReadFrom(createPrf, () =>
           withPasskeySheet(() => passkeyPrfSecret(contractId!, DERIVATION_V1.prfSalt), {
             title: "Add post-quantum protection",
             sub: "Confirm with your passkey to make your Nido's post-quantum key.",
           }),
+        ),
       });
     } catch {
       // A "Try anyway" in Firefox on a Mac whose prompt failed or closed: this
@@ -1030,7 +1073,66 @@ import { NETWORK_LABEL } from "../../lib/network";
       showPqChoice(triedPhone ? "phone-no-prf" : "no-prf");
       return;
     }
-    proceedToDeploy();
+    if (await settleFeePrf()) proceedToDeploy();
+  }
+
+  // --- Fee account: its key, before deploy ---
+
+  // Settle F's PRF output from a tap, before deploy (feeAccountPrf): the
+  // post-quantum plan's read where it made one, otherwise create()'s output
+  // or, where it gave none, one more prompt.
+  // A closed prompt is tried again from the same button.
+  async function settleFeePrf(): Promise<boolean> {
+    if (!withFeeAccount || feePrf !== undefined) return true;
+    $enrollContinueBtn.disabled = $enrollNowBtn.disabled = $pqPrimary.disabled = true;
+    try {
+      feePrf = await feeAccountPrf(mainKeyPlan, prfEnabledAtCreate, firstReadFrom(createPrf, readFeePrf));
+      return true;
+    } catch {
+      showError("The passkey prompt closed before your fee account was made. Try again.");
+      return false;
+    } finally {
+      $enrollContinueBtn.disabled = $enrollNowBtn.disabled = $pqPrimary.disabled = false;
+    }
+  }
+
+  function readFeePrf(): Promise<Uint8Array | null> {
+    return withPasskeySheet(() => passkeyPrfSecret(contractId!, DERIVATION_V1.prfSalt), {
+      title: "Make your fee account",
+      sub: "Confirm with your passkey to make the account that pays your Nido's network fees.",
+    });
+  }
+
+  // F's PRF output, read again when a reload lost it: none for an F kept in
+  // this browser, the post-quantum plan's where one was made after the
+  // reload, otherwise one prompt.
+  async function resumeFeePrf(): Promise<Uint8Array | null> {
+    if (feePrf !== undefined) return feePrf;
+    const record = sdkFeeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, contractId!, feePasskey());
+    feePrf =
+      record?.source === "local"
+        ? null
+        : await feeAccountPrf(mainKeyPlan, prfEnabledAtCreate, firstReadFrom(createPrf, readFeePrf));
+    return feePrf;
+  }
+
+  // The passkey the fee account's record is kept under (enrolledFeeAccount).
+  function feePasskey(): string {
+    const cred = loadCredential(contractId!);
+    if (!cred) throw new Error("This device's passkey for the new Nido is missing.");
+    return cred.publicKey;
+  }
+
+  // F, recorded and created by Friendbot before the first transaction it
+  // pays for. An F derived from create()'s output has its key kept here
+  // too until a get() gives that output again (lib/feeAccount/create.ts).
+  async function setupFeeKey(): Promise<Keypair> {
+    if (!feeKey) {
+      const prf = await resumeFeePrf();
+      const keep = !feeKeyConfirmed && derivedFromCreate(prf, createPrf);
+      feeKey = (await createFeeAccount(contractId!, feePasskey(), { chain: rpcFeeChain(), prf, keep })).kp;
+    }
+    return feeKey;
   }
 
   // The screen offered when this passkey gave no post-quantum key
@@ -1234,39 +1336,49 @@ import { NETWORK_LABEL } from "../../lib/network";
 
   // --- Step 2 · Setting up your Nido (deploy account) ---
 
-  // Submit create_account(setup_pk, key, setup_sig) through the relayer and
-  // wait for its confirmation. What the confirmation proves is checked by
-  // deploy().
-  async function submitCreateAccount(server: rpc.Server, key: Uint8Array): Promise<void> {
-    if (!RELAYER_URL || !RELAYER_SIM_SOURCE) {
-      throw new Error("Relayer is not configured for account setup.");
-    }
-    const sourceAccount = await waitForSourceAccount(server, RELAYER_SIM_SOURCE);
+  // Submit create_account(setup_pk, key, setup_sig) and wait for its
+  // confirmation: from the fee account `fee` where the build has one,
+  // otherwise through the relayer. What the confirmation proves is checked
+  // by deploy().
+  async function submitCreateAccount(server: rpc.Server, key: Uint8Array, fee: Keypair | null): Promise<void> {
     const factory = await fetchFactoryAddress();
     // The setup key signs this passkey for this factory and network: the
     // factory deploys at the setup key's address only with that signature,
-    // so the relayer, which sees the public key, can't bind another passkey.
+    // so whoever submits it, which sees the public key, can't bind another
+    // passkey.
     const secret = saltBytes();
     const setupSig = perch.signSetupBinding(secret, NETWORK_PASSPHRASE, factory, key);
 
     // Deploy only: the factory mints a Perch account whose constructor
     // rule is this passkey. Recovery (and every other rule) arrives with
     // the account's first apply_doc.
+    const createAccount = Operation.invokeContractFunction({
+      contract: factory,
+      function: "create_account",
+      args: [
+        xdr.ScVal.scvBytes(perch.setupPublicKey(secret)),
+        xdr.ScVal.scvBytes(Buffer.from(key)),
+        xdr.ScVal.scvBytes(setupSig),
+      ],
+    });
+
+    if (fee) {
+      // F sources, authorizes and pays it; invokeAs waits for it to land.
+      setCheckProgress(2, 2);
+      await rpcFeeChain(server).invokeAs(fee, createAccount);
+      setCheckProgress(3, 3);
+      return;
+    }
+
+    if (!RELAYER_URL || !RELAYER_SIM_SOURCE) {
+      throw new Error("Relayer is not configured for account setup.");
+    }
+    const sourceAccount = await waitForSourceAccount(server, RELAYER_SIM_SOURCE);
     const simTxn = new TransactionBuilder(sourceAccount, {
       fee: "100",
       networkPassphrase: NETWORK_PASSPHRASE,
     })
-      .addOperation(
-        Operation.invokeContractFunction({
-          contract: factory,
-          function: "create_account",
-          args: [
-            xdr.ScVal.scvBytes(perch.setupPublicKey(secret)),
-            xdr.ScVal.scvBytes(Buffer.from(key)),
-            xdr.ScVal.scvBytes(setupSig),
-          ],
-        })
-      )
+      .addOperation(createAccount)
       .setTimeout(0)
       .build();
 
@@ -1323,11 +1435,11 @@ import { NETWORK_LABEL } from "../../lib/network";
       } else if (!saltHex) {
         throw new Error("this setup expired before your Nido was created. Please start again from the home page.");
       } else {
-        await submitCreateAccount(server, passkeyPublicKey);
+        await submitCreateAccount(server, passkeyPublicKey, withFeeAccount ? await setupFeeKey() : null);
       }
 
-      // The relayer's confirmation says some transaction succeeded, not what
-      // it created. Read the account back from RPC and go on only if it is
+      // The confirmation says some transaction succeeded, not what it
+      // created. Read the account back from RPC and go on only if it is
       // exactly the account create_account makes for this passkey; activating
       // it, sending users to it, and funding it all wait on this.
       await verifyNewOrHybrid();
@@ -1349,8 +1461,9 @@ import { NETWORK_LABEL } from "../../lib/network";
       await addMainKey();
 
       // Checked — 3 done, 4 · "Finalizing your wallet" begins. Funds the new
-      // account directly from the relayer's `fund` treasury; must follow the
-      // check above since the account contract is the destination.
+      // account from the relayer's `fund` treasury, or from its fee account;
+      // must follow the check above since the account contract is the
+      // destination.
       await finalizeWallet();
     } catch (err: any) {
       if (err instanceof perch.NewAccountRefused) {
@@ -1401,7 +1514,7 @@ import { NETWORK_LABEL } from "../../lib/network";
         mainKeyPlan = await planMainKey({
           verifier: await pqVerifier,
           prfEnabledAtCreate,
-          firstRead: () => passkeyPrfSecret(contractId!, DERIVATION_V1.prfSalt),
+          firstRead: firstReadFrom(createPrf, () => passkeyPrfSecret(contractId!, DERIVATION_V1.prfSalt)),
         });
       } catch {
         if (!(await pqTryAgain("The passkey prompt closed before your Nido's post-quantum key was made."))) {
@@ -1433,14 +1546,29 @@ import { NETWORK_LABEL } from "../../lib/network";
                 throw err;
               },
             ),
-          apply: (doc, prf) => applyDocWithPasskey({ account: contractId!, doc, baseRevision: 0n, prf }),
+          apply: async (doc, prf) =>
+            applyDocWithPasskey({
+              account: contractId!,
+              doc,
+              baseRevision: 0n,
+              prf,
+              submitter: withFeeAccount ? await setupFeeKey() : undefined,
+            }),
         });
         pqSettled = true;
+        // The get() gave the output F was derived from: F's key comes back
+        // from the passkey, so this browser stops keeping it.
+        if (withFeeAccount) {
+          confirmFeeKey(contractId!, feePasskey(), plan.firstPrf);
+          feeKeyConfirmed = true;
+        }
         renderPqCheck("done");
         return;
       } catch (err: any) {
         if (err instanceof PrfMismatch || err instanceof NoPrf) {
           mainKeyPlan = { kind: "passkey-only", reason: "no-prf" };
+          feePrf = null;
+          feeKey = null;
           pqSettled = true;
           $checkPq.classList.add("hidden");
           $pqSkippedNote.textContent = err.message;
@@ -1455,6 +1583,8 @@ import { NETWORK_LABEL } from "../../lib/network";
         );
         if (!again) {
           mainKeyPlan = { kind: "passkey-only", reason: "no-prf" };
+          feePrf = null;
+          feeKey = null;
           pqSettled = true;
           $checkPq.classList.add("hidden");
           return;
@@ -1493,6 +1623,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   // of redeploying; fundWallet waits on a top-up already sent (fundingProgress)
   // and then re-asks the relayer, whose once-per-destination record
   // (infra/relayer/plugins/funder/fundOnce.ts) is what stops a second payment.
+  // With a fee account, finishNewFeeAccount's own steps each run once.
   function finalizeWallet(): Promise<void> {
     finalizing ??= runFinalizeWallet().finally(() => {
       finalizing = null;
@@ -1503,11 +1634,24 @@ import { NETWORK_LABEL } from "../../lib/network";
   async function runFinalizeWallet() {
     clearError();
     $finalizeRetry.classList.add("hidden");
+    $finalizeNote.classList.add("hidden");
     $deployNestSpinning.style.display = "";
     $deployNestStatic.style.display = "none";
     setCheckProgress(4, 4);
+    let feeStep: EnrollStep | null = null;
     try {
-      await fundWallet(contractId!, fundingProgress, fundingDeps(new rpc.Server(RPC_URL)));
+      if (withFeeAccount) {
+        // F sends the account its starting balance, then the account opens
+        // its fee budget and approves its allowance (two passkey prompts),
+        // all paid by F.
+        await finishNewFeeAccount(contractId!, feePasskey(), {
+          chain: rpcFeeChain(),
+          prf: await resumeFeePrf(),
+          onStep: (step) => (feeStep = step),
+        });
+      } else {
+        await fundWallet(contractId!, fundingProgress, fundingDeps(new rpc.Server(RPC_URL)));
+      }
     } catch (fundingErr) {
       console.warn("[nido] wallet finalize failed", fundingErr);
       renderCheck(4, "pending");
@@ -1515,6 +1659,18 @@ import { NETWORK_LABEL } from "../../lib/network";
       $deployNestSpinning.style.display = "none";
       $deployNestStatic.style.display = "block";
       $finalizeRetry.classList.remove("hidden");
+      // Nothing tapped for the fee-budget prompts: a browser that refused
+      // one (Firefox, when this is not the active tab) or a closed prompt
+      // is not a failure. Say what is left; the tap that continues starts
+      // the prompts from a user gesture.
+      const refusal = withFeeAccount ? finalizeRefusal(fundingErr, feeStep) : null;
+      $finalizeRetryLabel.textContent = refusal ? "Continue" : "Try again";
+      if (refusal) {
+        $finalizeNote.textContent = finalizeContinueText(refusal.left);
+        $finalizeNote.classList.remove("hidden");
+        $finalizeRetry.scrollIntoView({ block: "nearest" });
+        return;
+      }
       showError(
         fundingErr instanceof Error
           ? `Couldn't finish setting up your wallet: ${fundingErr.message}`

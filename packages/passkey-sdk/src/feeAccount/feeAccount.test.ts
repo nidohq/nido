@@ -20,6 +20,9 @@ import {
   feeAccountRecord,
   feeSeed,
   forgetFeeAccountRecord,
+  forgetKeptFeeKeypair,
+  keepFeeKeypair,
+  keptFeeKeypair,
   invalidConfigReason,
   isLive,
   feeBudgetError,
@@ -315,6 +318,25 @@ describe('fee account record', () => {
     saveFeeAccountRecord(BUDGETS, C, pk, { v: 1, feeAccount: F, source: 'local', index: -1 }, s);
     expect(loadFeeAccountRecord(BUDGETS, C, pk, s)).toBeNull();
     expect(() => feeAccountRecord(C, 'prf-v1', null)).toThrow(/G address/);
+  });
+
+  it("keeps a derived F's key until a later read confirms it, never over another kept key", () => {
+    const s = memStore();
+    const derived = deriveFeeKeypair(prf);
+    expect(keptFeeKeypair(C, pk, s)).toBeNull();
+    expect(keepFeeKeypair(C, pk, derived, s)).toBe(true);
+    expect(keptFeeKeypair(C, pk, s)?.publicKey()).toBe(F);
+    // A local F (no PRF) reads the same slot, so the kept key is the one it gets.
+    expect(localFeeKeypair(C, pk, s).publicKey()).toBe(F);
+    // Only F's own key is dropped.
+    forgetKeptFeeKeypair(C, pk, Keypair.random().publicKey(), s);
+    expect(keptFeeKeypair(C, pk, s)?.publicKey()).toBe(F);
+    forgetKeptFeeKeypair(C, pk, F, s);
+    expect(keptFeeKeypair(C, pk, s)).toBeNull();
+
+    const local = localFeeKeypair(C, pk, s);
+    expect(keepFeeKeypair(C, pk, derived, s)).toBe(false);
+    expect(keptFeeKeypair(C, pk, s)?.publicKey()).toBe(local.publicKey());
   });
 
   it("keeps a passkey-without-PRF's F in this browser, past forgetting the record", () => {
