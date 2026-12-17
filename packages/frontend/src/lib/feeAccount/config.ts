@@ -67,3 +67,8 @@ export const FEE_ACCOUNT_KEEPS = FEE_ACCOUNT_RESERVE + BUDGET_DEFAULTS.target + 
  *  can take back what the replaced passkey's F holds: all F could ever hold,
  *  since native balances are i64 stroops. */
 export const RECLAIM_ALLOWANCE = 9_223_372_036_854_775_807n;
+
+/** What F must be able to spend, above its reserve and `REFILL_HEADROOM`,
+ *  to renew that allowance with a budget renewal (0.02 XLM): its 0.01 XLM
+ *  inclusion bid and room for the call's resource fee. */
+export const RECLAIM_APPROVE_FEE = 200_000n;

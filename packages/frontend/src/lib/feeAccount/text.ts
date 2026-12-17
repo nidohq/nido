@@ -26,6 +26,17 @@ export const MOVE_TEXT = {
     'Each step asks for your passkey.',
 };
 
+/** The toast once a recovery's move is done: what came back from the
+ *  replaced fee account (`reclaimed`) and what stayed with it above its
+ *  reserve (`left`, `null` where its balance could not be read). */
+export function movedText(reclaimed: bigint, left: bigint | null): string {
+  const moved = 'Your fee account moved to this passkey';
+  const back = reclaimed > 0n ? `, and ${formatXlm(reclaimed)} XLM came back from the replaced one` : '';
+  if (left === 0n) return moved + back;
+  const stayed = left === null ? 'some XLM may have stayed' : `${formatXlm(left)} XLM stayed`;
+  return `${moved}${back}, but ${stayed} with the replaced fee account`;
+}
+
 /** Why the Fees page has nothing to set up. */
 export type FeesUnavailable = 'not-enabled' | 'no-account' | 'no-passkey';
 

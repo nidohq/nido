@@ -88,6 +88,7 @@ import Icon from '../../components/Icon.astro';
     UNAVAILABLE_TEXT,
     feeActions,
     formatXlm,
+    movedText,
     closeProgressText,
     closedText,
     sweptText,
@@ -222,10 +223,7 @@ import Icon from '../../components/Icon.astro';
     buttons.move.addEventListener('click', () => {
       const readsPrf = enrollReadsPrf(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, acct, passkey));
       return run(
-        ({ reclaimed }: { reclaimed: bigint }) =>
-          reclaimed > 0n
-            ? `Your fee account moved to this passkey, and ${formatXlm(reclaimed)} XLM came back from the replaced one`
-            : 'Your fee account moved to this passkey',
+        ({ reclaimed, left }: { reclaimed: bigint; left: bigint | null }) => movedText(reclaimed, left),
         () =>
           moveFeeAccount(acct, passkey, {
             chain,

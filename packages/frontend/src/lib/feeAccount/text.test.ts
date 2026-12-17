@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNAVAILABLE_TEXT, closeProgressText, closedText, finalizeContinueText, payerText, sweptText, turnOnText } from "./text";
+import { UNAVAILABLE_TEXT, closeProgressText, closedText, finalizeContinueText, movedText, payerText, sweptText, turnOnText } from "./text";
 
 describe("the Fees page's copy about who pays", () => {
   it("says a build without the fee account has it turned off, not that the network pays", () => {
@@ -73,6 +73,36 @@ describe("new-account setup's copy when its fee-budget prompts were refused or c
     );
     expect(finalizeContinueText(1)).toBe(
       "Your Nido is created and funded. One passkey confirmation is left to set up the budget that pays its network fees. Tap Continue when you're ready.",
+    );
+  });
+});
+
+describe("the Fees page's toast once a recovery's move is done", () => {
+  it("says only that the fee account moved where nothing came back and nothing stayed", () => {
+    expect(movedText(0n, 0n)).toBe("Your fee account moved to this passkey");
+  });
+
+  it("names what came back from the replaced fee account", () => {
+    expect(movedText(50_000_000n, 0n)).toBe(
+      "Your fee account moved to this passkey, and 5 XLM came back from the replaced one",
+    );
+  });
+
+  it("names what stayed with the replaced fee account when nothing was taken back", () => {
+    expect(movedText(0n, 44_700_000n)).toBe(
+      "Your fee account moved to this passkey, but 4.47 XLM stayed with the replaced fee account",
+    );
+  });
+
+  it("names both where only part came back", () => {
+    expect(movedText(20_000_000n, 30_000_000n)).toBe(
+      "Your fee account moved to this passkey, and 2 XLM came back from the replaced one, but 3 XLM stayed with the replaced fee account",
+    );
+  });
+
+  it("says XLM may have stayed where the replaced fee account's balance could not be read", () => {
+    expect(movedText(0n, null)).toBe(
+      "Your fee account moved to this passkey, but some XLM may have stayed with the replaced fee account",
     );
   });
 });
