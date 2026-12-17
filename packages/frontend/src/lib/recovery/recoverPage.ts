@@ -331,14 +331,18 @@ async function progressCard(
       );
     }
     savePending(account, undefined);
-    if (feeAccountEnabled() && (await feeAccountToMove(account))) {
-      body.append(
-        el('p', { style: 'margin:0;font-size:13.5px;' },
-          'Your fee account belonged to the passkey you replaced. Move it to this passkey so the old one can no longer top itself up from your Nido.'),
-        el('a', { class: 'btn acc', href: '/fees/' }, 'Move my fee account'),
-      );
+    const openNido = el('a', { class: 'btn primary', href: '/account/' }, 'Open my Nido');
+    body.append(openNido);
+    if (feeAccountEnabled()) {
+      void feeAccountToMove(account).then((found) => {
+        if (!found) return;
+        openNido.before(
+          el('p', { style: 'margin:0;font-size:13.5px;' },
+            'Your fee account belonged to the passkey you replaced. Move it to this passkey so the old one can no longer top itself up from your Nido.'),
+          el('a', { class: 'btn acc', href: '/fees/' }, 'Move my fee account'),
+        );
+      });
     }
-    body.append(el('a', { class: 'btn primary', href: '/account/' }, 'Open my Nido'));
     return c;
   }
   if (state === 'Cancelled' || !(await client.attemptLive(account, attemptId))) {

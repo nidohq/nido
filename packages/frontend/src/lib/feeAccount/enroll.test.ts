@@ -25,10 +25,10 @@ import { feeActions, formatXlm } from "./text";
 const XLM = 10_000_000n;
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 7));
 const PASSKEY = "ab".repeat(32);
-/** The testnet instance pinned before the repin. */
-const PREVIOUS_BUDGETS = "CAYP32PVC7JX6IAF3W7UEYQOCBQ2YVSTTPWHEU4E3YVPTVX7SHG4GZBL";
 const PRF = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 const F = feeAccount.deriveFeeKeypair(PRF).publicKey();
+/** The testnet instance pinned before the repin. */
+const PREVIOUS_BUDGETS = "CAYP32PVC7JX6IAF3W7UEYQOCBQ2YVSTTPWHEU4E3YVPTVX7SHG4GZBL";
 
 function memStore() {
   const m = new Map<string, string>();
@@ -494,6 +494,7 @@ describe("the Fees page's view", () => {
     const view = await readFeeAccountView(ACCOUNT, PASSKEY, t.chain, store);
     expect(view).toMatchObject({ record: null, entry: null });
     expect(feeActions(view)).toEqual(["turn-on"]);
+    await expect(closeFeeBudget(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store })).rejects.toThrow(/not turned on/);
 
     const record = await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: t.chain, readPrf: async () => PRF, store });
     expect(record).toMatchObject({ feeAccount: F, index: 0 });

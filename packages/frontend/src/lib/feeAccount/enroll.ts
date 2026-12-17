@@ -188,7 +188,7 @@ async function approveAllowance(account: string, fee: string, payer: () => Promi
  *  recorded before anything is on chain, not yet enrolled, so a reload finds
  *  the same F; a record of the same F is kept as it is. Friendbot creates F
  *  if it does not exist. */
-export async function createFeeAccount(
+async function createFeeAccount(
   account: string,
   passkey: string,
   deps: { chain: FeeChain; prf: Uint8Array | null; store?: Store; onStep?(step: EnrollStep): void },
