@@ -154,7 +154,7 @@ export async function hybridSigners(
 }
 
 /** `op` (a call needing `account`'s authorization, with the account's auth
- *  entry first), signed by `sign` under the rule named `ruleName`, from
+ *  entry first), signed by `sign` under the admin rule, from
  *  `payer`. `enforce` simulates it in enforce mode and returns the error, or
  *  `null` when the account accepts it; `submit` also sends it and waits. */
 export async function authorizeAs(
@@ -162,7 +162,6 @@ export async function authorizeAs(
   payer: Keypair,
   op: xdr.Operation,
   sign: (digest: Uint8Array) => Part[],
-  ruleName = 'admin',
 ): Promise<{ enforce(): Promise<string | null>; submit(): Promise<string> }> {
   const source = await server.getAccount(payer.publicKey());
   const simTx = new TransactionBuilder(source, { fee: '10000000', networkPassphrase: T.network })
@@ -173,7 +172,7 @@ export async function authorizeAs(
   if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
   const payload = buildAuthHash(getAuthEntry(sim), T.network, sim.latestLedger, 120);
   const config = await perch.readConfiguration({ account, rpcUrl: RPC, networkPassphrase: T.network });
-  const ruleId = config.rules.find((r) => r.name === ruleName && !r.recovery)!.id;
+  const ruleId = config.rules.find((r) => r.name === 'admin' && !r.recovery)!.id;
   const scheme = await perch.authDigestScheme({ account, rpcUrl: RPC, networkPassphrase: T.network });
   const digest = new Uint8Array(computeAuthDigest(account, payload, [ruleId], scheme));
   const authPayload = perch.buildAuthPayload({ account, revision: config.revision, ruleIds: [ruleId] }, sign(digest));
