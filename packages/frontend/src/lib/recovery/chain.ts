@@ -38,6 +38,12 @@ export function accountArgs(account: string): perch.AccountArgs {
   return { account, rpcUrl: RPC_URL, networkPassphrase: NETWORK_PASSPHRASE };
 }
 
+/** The sha256 of the wasm `account` runs (lowercase hex), or `null` when
+ *  nothing, or no wasm, is deployed there. */
+export async function accountWasmHash(account: string): Promise<string | null> {
+  return (await perch.readAccountCode(accountArgs(account)))?.wasmHash ?? null;
+}
+
 export interface RecoveryState {
   doc: PolicyDoc | undefined;
   /** The configuration revision `doc` belongs to: what an apply composed

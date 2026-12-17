@@ -29,7 +29,12 @@ const deployment: perch.PerchDeployment = {
 /** The stack the account enrolled with, before the redeploy. */
 const EARLIER = { ...deployment, recoveryController: contract(50), zkPool: contract(51), zkAdapter: contract(52) };
 
-const page = vi.hoisted(() => ({ state: undefined as unknown, events: [] as string[] }));
+const page = vi.hoisted(() => ({
+  state: undefined as unknown,
+  events: [] as string[],
+  /** The account's code: the deployment's unless a test says otherwise. */
+  code: undefined as string | null | Error | undefined,
+}));
 const client = {
   baseline: vi.fn(async () => {
     page.events.push('baseline read');
@@ -43,6 +48,10 @@ const client = {
 
 vi.mock('./chain.js', () => ({
   readRecoveryState: vi.fn(async () => page.state),
+  accountWasmHash: vi.fn(async () => {
+    if (page.code instanceof Error) throw page.code;
+    return page.code === undefined ? deployment.accountWasmHash : page.code;
+  }),
   recoveryClient: () => client,
   applyDoc: vi.fn(async () => {
     page.events.push('applied');
@@ -126,6 +135,7 @@ const moved = () => vi.mocked(applyDoc).mock.calls[0]![1] as PolicyDoc;
 beforeEach(() => {
   vi.clearAllMocks();
   page.events = [];
+  page.code = undefined;
   URL.createObjectURL = vi.fn(() => 'blob:kit');
 });
 
@@ -207,6 +217,61 @@ describe('settings page: moving recovery to the current controller', () => {
     expect(condition).toEqual({ guardians: 2, zk: true });
     expect(vi.mocked(applyDoc).mock.calls[0]![2]).toEqual({ baseRevision: 6n, approvalValidUntil: 777 });
     expect(page.events).toEqual(['baseline read', 'approved', 'applied', 'baseline published']);
+  });
+
+  // nidohq/nido#442: an October mainnet account calls `install` on its
+  // recovery controller, which the current one doesn't have.
+  it('offers an account on earlier account code no move and no settings, and says recovery stays', async () => {
+    page.code = 'bb'.repeat(32);
+    at(enrolled(EARLIER, { mode: 'zk-only', zk: { enrollmentId: new Uint8Array(32).fill(5), commitment: new Uint8Array(32).fill(6) } }));
+    const root = await mount();
+    expect(root.textContent).not.toMatch(/Move recovery/);
+    expect(root.textContent).not.toMatch(/Change recovery/);
+    expect(root.querySelectorAll('button')).toHaveLength(0);
+    expect(root.textContent).toContain(EARLIER.recoveryController);
+    expect(root.textContent).toMatch(/keeps working there/);
+    expect(root.textContent).toMatch(/create a new Nido and move your funds/);
+    expect(applyDoc).not.toHaveBeenCalled();
+  });
+
+  it('offers no recovery setup to an account on earlier account code without recovery', async () => {
+    page.code = 'bb'.repeat(32);
+    page.state = {
+      doc: undefined,
+      revision: 0n,
+      summary: undefined,
+      wiring: { controller: deployment.recoveryController, adopted: false },
+      gate: undefined,
+      epoch: 0n,
+    };
+    const root = await mount();
+    expect(root.textContent).not.toMatch(/Set up recovery|Turn on recovery/);
+    expect(root.querySelectorAll('button')).toHaveLength(0);
+    expect(root.textContent).toMatch(/recovery can’t be set up for it here/);
+  });
+
+  it('offers no move, but keeps the settings, when the account’s code can’t be read', async () => {
+    page.code = new Error('rpc down');
+    at(enrolled(EARLIER, {}));
+    const root = await mount();
+    expect(button(root, /Move my recovery/)).toBeUndefined();
+    expect(root.textContent).toMatch(/Change recovery/);
+    expect(root.textContent).not.toMatch(/earlier version of Nido/);
+  });
+
+  it('says nothing changed, and the old kit still works, when the move fails', async () => {
+    vi.mocked(applyDoc).mockRejectedValueOnce(new Error('Simulation failed: HostError: Error(WasmVm, MissingValue)'));
+    at(enrolled(EARLIER, { mode: 'zk-only', zk: { enrollmentId: new Uint8Array(32).fill(5), commitment: new Uint8Array(32).fill(6) } }));
+    const root = await mount();
+    button(root, /Create my new recovery kit/).click();
+    await vi.waitFor(() => expect(root.querySelector('[data-kit-saved]')).not.toBeNull());
+    const saved = root.querySelector<HTMLInputElement>('[data-kit-saved]')!;
+    saved.checked = true;
+    saved.dispatchEvent(new Event('change'));
+    button(root, /Move my recovery/).click();
+    await vi.waitFor(() => expect(root.textContent).toMatch(/Nothing changed/));
+    expect(root.textContent).toMatch(/current recovery kit still works, and the new one was not enrolled\./);
+    expect(submitOpen).not.toHaveBeenCalled();
   });
 
   it('refuses to save settings that would keep a kit enrolled in an earlier pool', async () => {
