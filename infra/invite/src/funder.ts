@@ -66,7 +66,7 @@ export function checkFunderConfig(env: NodeJS.ProcessEnv = process.env): string[
   }
   const amount = env.FUND_AMOUNT_XLM;
   if (amount !== undefined && (!/^\d+(\.\d{1,7})?$/.test(amount) || Number(amount) <= 0)) {
-    errors.push("FUND_AMOUNT_XLM must be a positive XLM amount, e.g. 5");
+    errors.push("FUND_AMOUNT_XLM must be a positive XLM amount, e.g. 10");
   }
   return errors;
 }

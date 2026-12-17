@@ -10,7 +10,7 @@ const CODE_TTL_MS = Number(process.env.CODE_TTL_MS ?? 7 * 24 * 60 * 60 * 1000); 
 const POLL_INTERVAL_MS = Number(process.env.POLL_INTERVAL_MS ?? 5000);
 // Funded invitations (nidohq/nido#453). FUNDER_SECRET is a secret (`fly
 // secrets set`); without it the fund route answers `funding_disabled`.
-const FUND_AMOUNT_XLM = process.env.FUND_AMOUNT_XLM ?? "5";
+const FUND_AMOUNT_XLM = process.env.FUND_AMOUNT_XLM ?? "10";
 
 async function main() {
   const keyErrors = [...checkKeyConfig(), ...checkFunderConfig()];

@@ -20,7 +20,7 @@ primary_region = "iad"
   RPC_URL = "https://soroban-testnet.stellar.org"
   CODE_TTL_MS = "604800000"
   POLL_INTERVAL_MS = "5000"
-  FUND_AMOUNT_XLM = "5"
+  FUND_AMOUNT_XLM = "10"
 
 [http_service]
   internal_port = 8080

@@ -85,7 +85,7 @@ Or `npm run invites` in `infra/demo-service`, which prints the link.
 `POST /codes/:code/fund` (public key, body `{ "feeAccount": "G…" }`) sends a new account's fee account its starting XLM ([nidohq/nido#453](https://github.com/nidohq/nido/issues/453)). The dApp calls it during onboarding, after `/check` has claimed the code.
 
 - **Who pays:** the account whose secret is in `FUNDER_SECRET` (a Fly secret, never in `[env]`). It uses `createAccount` when the fee account doesn't exist yet, otherwise a payment.
-- **How much:** `FUND_AMOUNT_XLM` (default `5`).
+- **How much:** `FUND_AMOUNT_XLM` (default `10`: the minimum Nido's "Fund your Nido" step asks for).
 - **Once per code:** the code must be claimed. The fee account is reserved before anything is sent, so a code funds one fee account even when requests race. A retry for the same fee account returns the earlier hash.
 - **Failures:** if the payment definitely wasn't sent, the code is released to try again. If the outcome is unknown (e.g. a timeout while confirming), the code stays reserved and the route answers `funding_unconfirmed` (502). Check it by hand rather than risk paying twice.
 - **Off by default:** without `FUNDER_SECRET`, the route answers `funding_disabled` (503).
