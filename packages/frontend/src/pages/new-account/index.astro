@@ -340,6 +340,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   import { prfResult } from "../../lib/pqKey/prf";
   import { publishedMlDsaVerifier, rpcFetchHash } from "../../lib/pqKey/registry";
   import {
+    createReadFor,
     enrolMainKey,
     firstReadFrom,
     planMainKey,
@@ -430,8 +431,10 @@ import { NETWORK_LABEL } from "../../lib/network";
       : Promise.resolve(null);
   // What create() said about PRF (`prf.enabled`; undefined when it said nothing).
   let prfEnabledAtCreate: boolean | undefined;
-  // The PRF output create() returned (normalised), if any: the first read
-  // (firstReadFrom). Not kept across a reload, which reads with a get().
+  // The PRF output create() returned (normalised), if any, on a build with
+  // the fee account (createReadFor): the first read (firstReadFrom). None
+  // elsewhere, where the first read is a get(). Not kept across a reload,
+  // which reads with a get().
   let createPrf: Uint8Array | null = null;
   // The plan for this passkey: decided once before deploy, kept across retries.
   let mainKeyPlan: MainKeyPlan | null = null;
@@ -941,11 +944,11 @@ import { NETWORK_LABEL } from "../../lib/network";
 
   // Every new passkey is asked for its PRF output with `eval`: Windows hides
   // PRF support otherwise, and 1Password gives PRF only to passkeys created
-  // with it. What create() returns is the first read where it gives one,
-  // with a get() only where it gives none (rule 2,
-  // lib/newAccount/hybridSetup.ts); the account's first document lands only
-  // when a get() gives the same output (rule 3). `phone` steers the browser
-  // to a phone over QR.
+  // with it. A build with the fee account takes what create() returns as
+  // the first read where it gives one; every other build reads with a get()
+  // (rule 2, lib/newAccount/hybridSetup.ts). The account's first document
+  // lands only when a get() gives the same output (rule 3). `phone` steers
+  // the browser to a phone over QR.
   function buildPasskeyCreateOptions(opts: { phone?: boolean } = {}): CredentialCreationOptions {
     const userId = new Uint8Array(16);
     crypto.getRandomValues(userId);
@@ -971,7 +974,7 @@ import { NETWORK_LABEL } from "../../lib/network";
     credentialIdBytes = reg.credentialId;
     const created = prfResult(credential.getClientExtensionResults?.());
     prfEnabledAtCreate = created.enabled;
-    createPrf = created.first;
+    createPrf = createReadFor(created.first, withFeeAccount);
     mainKeyPlan = null;
     feePrf = undefined;
     feeKey = null;

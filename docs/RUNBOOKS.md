@@ -99,8 +99,9 @@ the default fallback down can be routed around without a code change.
 ## 2. Deploying
 
 Contract deploys are manual and follow audit sign-off; CI deploys only the
-front end and workers. Record the commit, the `stellar-cli` version, and every
-wasm hash in [DEPLOYED.md](../DEPLOYED.md).
+front end and workers, and publishes the factory's wasm to the testnet
+registry (§2.5), which deploys nothing. Record the commit, the `stellar-cli`
+version, and every wasm hash in [DEPLOYED.md](../DEPLOYED.md).
 
 ### 2.1 Perch's stack
 
@@ -237,6 +238,65 @@ automatically. Do these in order:
    unactivated relayer can't relay anything yet.
 
 Only after all six steps does a mainnet relayer actually work.
+
+### 2.5 Factory releases through the registry (testnet)
+
+The factory's wasm is released with
+[stellar-registry/actions](https://github.com/stellar-registry/actions), the
+same reusable workflows Perch releases with. Mainnet isn't covered yet.
+
+**Release.** Bump `version` in `contracts/factory/Cargo.toml` in a PR. Once
+Tests passes on `main`, `release.yml` tags `nido-factory-v<version>`, builds
+it (`contract-release`: an attested build under the `contract` profile,
+attached to a GitHub release), and publishes it as `nido-factory` in the
+testnet `nido` registry (`CDTMMWLB…`), authored by the Nido author smart
+account and signed by its `ci-publish` delegate. Publishing changes no
+deployed contract. The build compiles in the committed testnet account pin
+(`contracts/factory/wasm/perch-account.sha256`), so it is a testnet build:
+mainnet can't promote these bytes.
+
+To publish an existing tag again (a transient RPC failure, or a release that
+merged before the secrets existed), dispatch `release.yml` with
+`publish_tag`. It builds and tags nothing.
+
+**Upgrade.** Dispatch `upgrade-factory.yml` with a published version (empty
+for the latest). It runs `registry-upgrade`: the registry's
+`upgrade_contract("factory", "nido-factory", version)` needs the factory
+admin's authorization, then calls the factory's `upgrade`. A dispatch is a
+dry run until `dry_run` is cleared, and it runs in the `testnet-upgrade`
+environment.
+
+**One-time setup.** Already on chain, from Perch's
+[`scripts/bootstrap-registry.sh`](https://github.com/stellar-registry/perch/blob/main/scripts/bootstrap-registry.sh)
+(its step 8, `create-author --project nido` and `names --project nido`):
+
+- The Nido author, `CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY`
+  (`deployer(GAMPJROH…, sha256("nido-author"))`). Its `ci-publish` rule lets
+  the delegate `GCYKIEDE4YNEPLSSS5THRX4NOQDWYVZH7U6QL2WLAXQECSDTD7AX2X7C`
+  sign `publish` and `publish_hash` on the `nido` registry until ledger
+  6,999,999. Renewing it means re-applying the author's document with its
+  admin key.
+- `nido-factory` bound to that author at version `0.0.0`, so the first
+  release needs no manager signature.
+
+Still to do, in the repository settings and on chain:
+
+1. Repository variable `NIDO_AUTHOR_ADDRESS` = the Nido author. The publish
+   leg is skipped until it is set.
+2. Environment `testnet` (deployment branch `main` only), holding the secret
+   `NIDO_CI_PUBLISH_SECRET_KEY`: the delegate's seed. The delegate's account
+   pays the publish fees, so keep it funded.
+3. For upgrades, register the testnet factory as `factory` in the `nido`
+   registry. The registry's manager (`GAMPJROH…`) signs
+   `register_contract --contract_name factory --contract_address <factory>
+   --owner <owner>`.
+4. Environment `testnet-upgrade` (`main` only, a required reviewer), holding
+   `NIDO_CI_UPGRADE_SECRET_KEY`: a key that signs for the factory's admin.
+   The testnet factory's admin is the Aha deploy key `GAMPJROH…`, which
+   doesn't belong in GitHub. Either hand the factory (`set_admin`) to the
+   Nido author and give the author a rule that lets a CI delegate sign the
+   registry's `upgrade_contract`, or hand it to a testnet-only key kept in
+   this environment.
 
 ## 3. Governance
 

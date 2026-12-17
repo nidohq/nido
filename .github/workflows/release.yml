@@ -1,0 +1,164 @@
+name: Release
+
+# Releases Nido's factory through stellar-registry/actions (nidohq/nido#239),
+# testnet only:
+#
+#   1. `detect-releases`: once Tests passes on main, tag `nido-factory-v<version>`
+#      when contracts/factory/Cargo.toml carries a version with no tag yet. To
+#      release the factory, bump that version in a PR.
+#   2. `build`: an attested build of that commit (contract-release), attached
+#      to a GitHub release as `nido-factory_v<version>.wasm`.
+#   3. `publish`: verify the asset's provenance and publish it as
+#      `nido-factory` in the testnet `nido` registry, authored by the Nido
+#      author smart account and signed by its `ci-publish` delegate.
+#
+# Publishing changes no deployed contract. Upgrading the testnet factory to a
+# published version is upgrade-factory.yml, dispatched by hand. Mainnet is not
+# published from here. Setup and recovery: docs/RUNBOOKS.md §2.5.
+#
+# The publish leg runs only once `vars.NIDO_AUTHOR_ADDRESS` is set, so a
+# release merged before the secrets exist still tags and builds; publish it
+# afterwards with the `publish_tag` dispatch input.
+
+on:
+  # Release work starts only after Tests finishes on main; ci-green checks
+  # the conclusion and that the event came from a push to this repository.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Tests]
+    types: [completed]
+    branches: [main]
+  # Publish-only recovery: re-run the publish for an existing tag's release
+  # asset (e.g. after a transient RPC failure, or once the secrets exist).
+  # It never builds or tags.
+  workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: "Existing tag to (re)publish to the testnet nido registry, e.g. nido-factory-v0.1.0"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && format('release-dispatch-{0}', inputs.publish_tag) || 'release' }}
+  cancel-in-progress: false
+
+jobs:
+  # Tests passed on a push to main of this repository, and the commit it
+  # tested is still main's tip: contract-release builds the run's sha, so the
+  # tagged commit and the built commit must be the same.
+  ci-green:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      go: ${{ steps.tip.outputs.go }}
+    steps:
+      - name: Is the commit Tests passed still main's tip?
+        id: tip
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          TIP_SHA: ${{ github.sha }}
+        run: |
+          if [ "$HEAD_SHA" = "$TIP_SHA" ]; then
+            echo "go=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "go=false" >>"$GITHUB_OUTPUT"
+            echo "Tests passed on $HEAD_SHA, but main is now at $TIP_SHA: that commit's run releases any pending bump" >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+  detect-releases:
+    needs: ci-green
+    if: needs.ci-green.outputs.go == 'true'
+    permissions:
+      contents: write # push the release tag
+    uses: stellar-registry/actions/.github/workflows/detect-releases.yml@1f99fcb9199722090e5f9e1dc62adb56768f6d15 # v2.3.0
+    with:
+      contracts: '[{"name": "nido-factory", "manifest": "contracts/factory/Cargo.toml"}]'
+
+  build:
+    needs: detect-releases
+    if: needs.detect-releases.outputs.releases_created == 'true'
+    permissions:
+      id-token: write
+      contents: write
+      attestations: write
+    uses: stellar-registry/actions/.github/workflows/contract-release.yml@1f99fcb9199722090e5f9e1dc62adb56768f6d15 # v2.3.0
+    with:
+      package: nido-factory
+      # The profile `just build-contracts` builds with (Cargo.toml).
+      profile: contract
+      release_name: ${{ fromJSON(needs.detect-releases.outputs.releases)[0].tag }}
+      release_description: >-
+        Attested build of nido-factory, published to the testnet `nido`
+        registry (see the attached publish receipt). It compiles in the
+        testnet Perch account hash (contracts/factory/wasm/perch-account.sha256),
+        so it is a testnet build.
+    secrets:
+      release_token: ${{ secrets.GITHUB_TOKEN }}
+
+  # The tag to publish: this run's release, or the dispatch input.
+  publish-plan:
+    needs: [detect-releases, build]
+    if: >-
+      !cancelled() && vars.NIDO_AUTHOR_ADDRESS != '' &&
+      (github.event_name == 'workflow_dispatch' || needs.build.result == 'success')
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - id: plan
+        env:
+          DISPATCH_TAG: ${{ inputs.publish_tag }}
+          RELEASES: ${{ needs.detect-releases.outputs.releases }}
+        run: |
+          set -euo pipefail
+          if [ -n "$DISPATCH_TAG" ]; then
+            tag="$DISPATCH_TAG"
+          else
+            tag=$(jq -r '.[0].tag' <<<"$RELEASES")
+          fi
+          # The tag reaches the publish job's inputs: accept only the shape
+          # detect-releases creates.
+          if ! [[ "$tag" =~ ^nido-factory-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::'$tag' is not a nido-factory-v<semver> tag"
+            exit 1
+          fi
+          {
+            echo "tag=$tag"
+            echo "version=${BASH_REMATCH[1]}"
+          } >>"$GITHUB_OUTPUT"
+
+  publish:
+    needs: publish-plan
+    if: "!cancelled() && needs.publish-plan.result == 'success'"
+    permissions:
+      contents: write # attach the publish receipt
+      id-token: write # gh attestation verify
+    uses: stellar-registry/actions/.github/workflows/registry-publish.yml@1f99fcb9199722090e5f9e1dc62adb56768f6d15 # v2.3.0
+    with:
+      # The testnet `nido` registry, root/nido.
+      registry: CDTMMWLBD2F4OCQXTJYNVUFXOWGAPA3OQBZPPZUINN7VITCKOAVXRG4T
+      # The Nido author smart account, whose `ci-publish` rule lets the
+      # delegate sign `publish` / `publish_hash` on that registry.
+      author: ${{ vars.NIDO_AUTHOR_ADDRESS }}
+      wasm_name: nido-factory
+      version: ${{ needs.publish-plan.outputs.version }}
+      release_tag: ${{ needs.publish-plan.outputs.tag }}
+      wasm_asset: nido-factory_v${{ needs.publish-plan.outputs.version }}.wasm
+      network: testnet
+      # A factory has a constructor: publish only, never deploy_stateless.
+      deploy: false
+      environment: testnet
+    secrets:
+      # The Nido author's `ci-publish` delegate: signs the author's
+      # authorization and pays the fee. Lives in the `testnet` environment.
+      signing_key: ${{ secrets.NIDO_CI_PUBLISH_SECRET_KEY }}
+      release_token: ${{ secrets.GITHUB_TOKEN }}
