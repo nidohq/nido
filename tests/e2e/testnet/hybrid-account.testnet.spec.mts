@@ -1,18 +1,18 @@
-import { createPrivateKey, hkdfSync, randomBytes } from 'node:crypto';
-import { test, expect, type CDPSession, type Page } from '@playwright/test';
-import { Address, Contract, Keypair, nativeToScVal, rpc, TransactionBuilder, xdr, type FeeBumpTransaction, type Operation } from '@stellar/stellar-sdk';
-import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
-import { p256 } from '@noble/curves/nist.js';
-import { sha256 } from '@noble/hashes/sha2.js';
+import { test, expect, type Page } from '@playwright/test';
+import { Address, Contract, Keypair, nativeToScVal, TransactionBuilder, xdr, type FeeBumpTransaction, type Operation } from '@stellar/stellar-sdk';
 import {
-  accountUrl,
-  buildAuthHash,
-  computeAuthDigest,
-  getAuthEntry,
-  injectAuthPayloadXdr,
-  operationWithoutAuth,
-  perch,
-} from '@nidohq/passkey-sdk';
+  HORIZON,
+  T,
+  accountOrigin,
+  adminSigners,
+  authorizeAs,
+  createNido,
+  friendbot,
+  hex,
+  hybridSigners,
+  server,
+  virtualAuthenticator,
+} from '../../support/hybridTestnet.mts';
 
 // Real-chain, quarantined with the testnet tier. A new Nido on testnet through
 // the real /new-account/ flow, with Chromium's virtual authenticator as the
@@ -39,67 +39,7 @@ import {
 // account as setup always does. NIDO_E2E_HOST=<n>.test.nido.fyi runs it
 // against a PR's deployed preview (over https) instead of the local build.
 
-const PORT = Number(process.env.E2E_PORT || 4399);
-/** The account's origin, as the wallet itself names it: `<c>.nido.localhost`
- *  locally, `<c>--<n>.test.nido.fyi` on a preview. */
-const accountOrigin = (account: string) =>
-  process.env.NIDO_E2E_HOST
-    ? `https:${accountUrl(process.env.NIDO_E2E_HOST, account, '')}`
-    : `http:${accountUrl(`nido.localhost:${PORT}`, account, '')}`;
-const RPC = 'https://soroban-testnet.stellar.org';
-const HORIZON = 'https://horizon-testnet.stellar.org';
-const T = perch.TESTNET;
-const server = new rpc.Server(RPC);
 const NATIVE_SAC = (await import('@stellar/stellar-sdk')).Asset.native().contractId(T.network);
-const PRF_SALT = new TextEncoder().encode('nido/mldsa/main/prf/v1');
-const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
-
-async function friendbot(kp: Keypair): Promise<void> {
-  const resp = await fetch(`https://friendbot.stellar.org?addr=${kp.publicKey()}`);
-  if (!resp.ok) throw new Error(`friendbot: ${resp.status}`);
-}
-
-/** The address Nido's factory gives `setupPk`. */
-async function addressFor(setupPk: xdr.ScVal, payer: Keypair): Promise<string> {
-  const source = await server.getAccount(payer.publicKey());
-  const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: T.network })
-    .addOperation(new Contract(T.factory).call('get_c_address', setupPk))
-    .setTimeout(0)
-    .build();
-  const sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
-  return Address.fromScVal(sim.result!.retval).toString();
-}
-
-async function virtualAuthenticator(page: Page, prf: boolean): Promise<{ cdp: CDPSession; id: string }> {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('WebAuthn.enable');
-  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
-    options: {
-      protocol: 'ctap2',
-      transport: 'internal',
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-      hasPrf: prf,
-    },
-  });
-  return { cdp, id: authenticatorId };
-}
-
-/** Run the new-account page for a fresh setup key, up to its "Continue"
- *  (`beforeContinue` runs just before that tap). */
-async function createNido(page: Page, payer: Keypair, beforeContinue?: () => Promise<void>): Promise<string> {
-  const setup = new Uint8Array(randomBytes(32));
-  const account = await addressFor(xdr.ScVal.scvBytes(perch.setupPublicKey(setup)), payer);
-  await page.goto(`${accountOrigin(account)}/new-account/#salt=${hex(setup)}`);
-  await page.locator('#register-btn').click();
-  await expect(page.locator('#recovery-enroll-section')).toBeVisible({ timeout: 30_000 });
-  await beforeContinue?.();
-  await page.locator('#enroll-continue').click();
-  return account;
-}
 
 /** The next passkey prompt closes, as the browser reports it when the user
  *  dismisses it: `get()` rejects with NotAllowedError, once. */
@@ -114,11 +54,6 @@ async function closeNextPrompt(page: Page): Promise<void> {
   });
 }
 
-async function adminSigners(account: string): Promise<perch.SignerKey[]> {
-  const config = await perch.readConfiguration({ account, rpcUrl: RPC, networkPassphrase: T.network });
-  return config.rules.find((r) => r.name === 'admin' && !r.recovery)!.signers;
-}
-
 /** `execute(native XLM, transfer, [account, to, amount])`, signed by
  *  `parts` under the admin rule and simulated in enforce mode: the
  *  simulation's error, or `null` when the account accepts it. */
@@ -126,7 +61,7 @@ async function enforce(
   account: string,
   payer: Keypair,
   to: string,
-  sign: (digest: Uint8Array) => { signer: perch.SignerKey; signature: Uint8Array }[],
+  sign: Parameters<typeof authorizeAs>[3],
 ): Promise<string | null> {
   const op = new Contract(account).call(
     'execute',
@@ -138,30 +73,8 @@ async function enforce(
       nativeToScVal(1_000_000n, { type: 'i128' }),
     ]),
   );
-  const source = await server.getAccount(payer.publicKey());
-  const simTx = new TransactionBuilder(source, { fee: '10000000', networkPassphrase: T.network })
-    .addOperation(operationWithoutAuth(op))
-    .setTimeout(0)
-    .build();
-  const sim = await server.simulateTransaction(simTx, undefined, undefined, false);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
-  const payload = buildAuthHash(getAuthEntry(sim), T.network, sim.latestLedger, 120);
-  const config = await perch.readConfiguration({ account, rpcUrl: RPC, networkPassphrase: T.network });
-  const ruleId = config.rules.find((r) => r.name === 'admin' && !r.recovery)!.id;
-  const scheme = await perch.authDigestScheme({ account, rpcUrl: RPC, networkPassphrase: T.network });
-  const digest = new Uint8Array(computeAuthDigest(account, payload, [ruleId], scheme));
-  const authPayload = perch.buildAuthPayload({ account, revision: config.revision, ruleIds: [ruleId] }, sign(digest));
-  const signed = injectAuthPayloadXdr(rpc.assembleTransaction(simTx, sim).build(), authPayload, sim.latestLedger, 120);
-  const enforced = await server.simulateTransaction(signed, undefined, 'enforce', false);
-  return rpc.Api.isSimulationError(enforced) ? enforced.error : null;
+  return (await authorizeAs(account, payer, op, sign)).enforce();
 }
-
-const scMapBytes = (entries: [string, Uint8Array][]) =>
-  new Uint8Array(
-    xdr.ScVal.scvMap(
-      entries.map(([k, v]) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(k), val: xdr.ScVal.scvBytes(Buffer.from(v)) })),
-    ).toXDR(),
-  );
 
 test.describe('@testnet hybrid post-quantum account (virtual authenticator)', () => {
   test.describe.configure({ timeout: 600_000 });
@@ -212,49 +125,9 @@ test.describe('@testnet hybrid post-quantum account (virtual authenticator)', ()
 
     // The derived key: HKDF-SHA256 of this passkey's PRF output, info
     // "nido/mldsa/main/v1", then ML-DSA-65 keygen; the chain holds its hash.
-    const prfHex = await page.evaluate(async ({ salt, account }) => {
-      const id = localStorage.getItem(`passkey:${account}:credentialId`)!;
-      const raw = Uint8Array.from(atob(id.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-      const cred = (await navigator.credentials.get({
-        publicKey: {
-          challenge: crypto.getRandomValues(new Uint8Array(32)),
-          allowCredentials: [{ id: raw, type: 'public-key' }],
-          userVerification: 'required',
-          extensions: { prf: { eval: { first: new Uint8Array(salt) } } } as AuthenticationExtensionsClientInputs,
-        },
-      })) as PublicKeyCredential;
-      const first = (cred.getClientExtensionResults() as { prf?: { results?: { first?: ArrayBuffer } } }).prf?.results?.first;
-      return Array.from(new Uint8Array(first!), (b) => b.toString(16).padStart(2, '0')).join('');
-    }, { salt: Array.from(PRF_SALT), account });
-    const seed = new Uint8Array(hkdfSync('sha256', Buffer.from(prfHex, 'hex'), new Uint8Array(0), 'nido/mldsa/main/v1', 32));
-    const pq = ml_dsa65.keygen(seed);
-    expect(hex(sha256(pq.publicKey))).toBe(hex(commitment));
-
-    // The passkey's own key, from the virtual authenticator.
-    const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId: id });
-    const jwk = createPrivateKey({ key: Buffer.from(credentials[0]!.privateKey, 'base64'), format: 'der', type: 'pkcs8' }).export({ format: 'jwk' });
-    const d = Buffer.from(jwk.d!, 'base64url');
     const passkeyKey = (signers[0] as { key: Uint8Array }).key;
-    const passkeyPart = (digest: Uint8Array) => {
-      const challenge = Buffer.from(digest).toString('base64url');
-      const clientData = new TextEncoder().encode(`{"type":"webauthn.get","challenge":"${challenge}","origin":"https://nido.fyi","crossOrigin":false}`);
-      const authData = new Uint8Array(37);
-      authData[32] = 0x1d;
-      const msg = new Uint8Array([...authData, ...sha256(clientData)]);
-      const sig = p256.sign(sha256(msg), d, { prehash: false, lowS: true });
-      return {
-        signer: { kind: 'external' as const, verifier: T.webauthnVerifier, key: passkeyKey },
-        signature: scMapBytes([['authenticator_data', authData], ['client_data', clientData], ['signature', sig]]),
-      };
-    };
-    const pqPart = (digest: Uint8Array, tamper = false) => {
-      const sig = ml_dsa65.sign(digest, pq.secretKey, { context: new TextEncoder().encode('nido-mldsa-v1') });
-      if (tamper) sig[100] ^= 1;
-      return {
-        signer: { kind: 'external' as const, verifier: T.mldsaVerifier!, key: commitment },
-        signature: scMapBytes([['public_key', pq.publicKey], ['signature', sig]]),
-      };
-    };
+    const { commitment: derived, passkeyPart, pqPart } = await hybridSigners(page, cdp, id, account, passkeyKey);
+    expect(hex(derived)).toBe(hex(commitment));
 
     // Each half alone, and a tampered ML-DSA signature, are refused; both pass.
     expect(await enforce(account, payer, dest.publicKey(), (g) => [passkeyPart(g)])).toMatch(/Error\(Auth, InvalidAction\)/);
