@@ -343,7 +343,7 @@ describe("classicSubmitAndPoll: an accepted transaction whose result can't be re
     const err = await classicSubmitAndPoll(fakeSignedTx(), submitter, s).catch((e: unknown) => e);
     expect(handed).toHaveLength(1);
     expect(err).toBeInstanceOf(SubmitOutcomeUnknown);
-    expect((err as SubmitOutcomeUnknown).details.hash).toBe(handed[0]!.hash().toString("hex"));
+    expect((err as SubmitOutcomeUnknown).details.hash).toBe(Buffer.from(handed[0]!.hash()).toString("hex"));
     expect((err as SubmitOutcomeUnknown).details.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(submitOutcomeBlocksRetry(err)).toBe(true);
     expect(submitOutcomeBlocksRetry(err, true)).toBe(true);

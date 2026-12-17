@@ -10,6 +10,7 @@
  */
 import { rpc, TransactionBuilder, Keypair, xdr } from "@stellar/stellar-sdk";
 import type { Transaction } from "@stellar/stellar-sdk";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import {
   type RelayerStatus,
   RelayerError,
@@ -181,7 +182,7 @@ export async function classicSubmitAndPoll(
   checkFee?.(BigInt(refitted_tx.fee));
   refitted_tx.sign(submitter);
   const sendResult = await server.sendTransaction(refitted_tx).catch((err: unknown) => {
-    const sentHash = refitted_tx.hash().toString("hex");
+    const sentHash = bytesToHex(refitted_tx.hash());
     const detail = err instanceof Error ? err.message : String(err);
     throw new SubmitOutcomeUnknown(sentHash, `Tx ${sentHash} was sent, but the network's answer was lost: ${detail}`);
   });
