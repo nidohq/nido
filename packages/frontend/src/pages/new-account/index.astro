@@ -161,6 +161,53 @@ import { NETWORK_LABEL } from "../../lib/network";
       </div>
     </section>
 
+    <!-- ===================== FUND YOUR NIDO · fee account ===================== -->
+    <!-- With a fee account (lib/feeAccount/create.ts), shown after "You're
+         almost in" and before setup: the fee account F pays for setup and for
+         every later transaction, so it needs XLM first. A deposit to F's
+         address, or Friendbot on testnet. Anything above what fees need moves
+         into the Nido as its starting balance. -->
+    <section id="fund-section" class="hidden">
+      <div style="display:grid; place-items:center; margin:10px 0 22px;">
+        <Nest size={104} />
+      </div>
+      <h1 class="disp" style="font-weight:800; font-size:28px; line-height:1.06; text-align:center;">
+        Fund your Nido
+      </h1>
+      <p class="mut" style="font-size:14.5px; line-height:1.55; margin-top:10px; text-align:center; max-width:330px; margin-inline:auto;">
+        Your Nido pays its own network fees from a small fee account. Send at least
+        <strong id="fund-minimum"></strong> XLM to it to finish setting up.
+      </p>
+      <ul class="mut" style="font-size:13.5px; line-height:1.55; margin:10px auto 0; max-width:330px; padding-left:18px;">
+        <li>About <span id="fund-keeps"></span> XLM stays in the fee account to pay future fees.</li>
+        <li>About <span id="fund-setup"></span> XLM pays for setting up your Nido.</li>
+        <li>All the rest goes into your Nido.</li>
+      </ul>
+
+      <div style="margin-top:22px;">
+        <div class="mut" style="font-size:12.5px; font-weight:600; margin-bottom:6px;">Fee account address</div>
+        <!-- The account page's full-address copy button (nido.css .addr-full). -->
+        <button id="fund-copy" type="button" class="addr addr-full" title="Copy the fee account address" style="width:100%;">
+          <code id="fund-address" style="flex:1; min-width:0; background:none; padding:0;"></code>
+          <span class="copy-ico" aria-hidden="true"><Icon name="copy" size={15} color="var(--ink-soft)" /></span>
+          <span class="copy-check" aria-hidden="true"><Icon name="check" size={15} color="var(--good)" /></span>
+        </button>
+        <div id="fund-status" role="status" class="mut" style="display:flex; align-items:center; gap:8px; font-size:13px; margin-top:12px;">
+          <span id="fund-status-text" style="white-space:pre-line;">Waiting for XLM…</span>
+        </div>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:12px; margin-top:26px;">
+        <button id="fund-continue" type="button" class="btn acc" disabled>
+          <span>Continue</span>
+        </button>
+        <!-- Testnet only: Friendbot creates the fee account with test XLM. -->
+        <button id="fund-friendbot" type="button" class="btn soft hidden">
+          <span>Fund with Friendbot (testnet)</span>
+        </button>
+      </div>
+    </section>
+
     <!-- ===================== STEP 2 · SETTING UP ===================== -->
     <section id="deploy-section" class="hidden" style="min-height:440px;">
       <div style="flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center;">
@@ -331,7 +378,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   import { withPasskeySheet } from "../../lib/passkeySheet";
   import { shortAddr } from "../../lib/address";
   import { checkPasskeySupport } from "../../lib/passkeySupport";
-  import { RELAYER_SIM_SOURCE, RELAYER_URL, NETWORK_PASSPHRASE, RPC_URL, NATIVE_SAC_ID } from "../../lib/network";
+  import { RELAYER_SIM_SOURCE, RELAYER_URL, NETWORK_NAME, NETWORK_PASSPHRASE, RPC_URL, NATIVE_SAC_ID } from "../../lib/network";
   import { extractFuncAndAuth, submitSorobanTransaction, waitForConfirmation } from "../../lib/relayerClient";
   import { bridgeSyncNeeded, requestBridgeSync, type BridgeSyncResult } from "../../lib/nidoSharedStorage";
   import { handoffUrl } from "../../lib/signInListHandoff";
@@ -353,12 +400,22 @@ import { NETWORK_LABEL } from "../../lib/network";
   } from "../../lib/newAccount/hybridSetup";
   import { browserTry, prfBlockedHere, prfCreateGoesToSecurityKeys, setBrowserTry } from "../../lib/pqKey/prf";
   import { verifyHybridSetup } from "../../lib/newAccount/verifyNewAccount";
-  import { FEE_BUDGET_CONTRACT, feeAccountEnabled } from "../../lib/feeAccount/config";
+  import { FEE_ACCOUNT_KEEPS, FEE_BUDGET_CONTRACT, feeAccountEnabled } from "../../lib/feeAccount/config";
   import { rpcFeeChain } from "../../lib/feeAccount/chain";
-  import { confirmFeeKey, derivedFromCreate, feeAccountPrf, finalizeRefusal, finishNewFeeAccount } from "../../lib/feeAccount/create";
+  import {
+    confirmFeeKey,
+    derivedFromCreate,
+    feeAccountPrf,
+    finalizeRefusal,
+    finishNewFeeAccount,
+    expectedStartingBalance,
+    fundingShortfall,
+    SETUP_FEES,
+    SETUP_FUNDING_MINIMUM,
+  } from "../../lib/feeAccount/create";
   import type { EnrollStep } from "../../lib/feeAccount/enroll";
-  import { finalizeContinueText } from "../../lib/feeAccount/text";
-  import { createFeeAccount } from "../../lib/feeAccount/enroll";
+  import { finalizeContinueText, formatXlm } from "../../lib/feeAccount/text";
+  import { createFeeAccount, FeeAccountNotFunded } from "../../lib/feeAccount/enroll";
   import { perchDeployment } from "../../lib/recovery/deployment";
 
   // --- State ---
@@ -513,6 +570,15 @@ import { NETWORK_LABEL } from "../../lib/network";
   const $pqSkippedNote = document.getElementById("pq-skipped-note")!;
   const $step1 = document.getElementById("step-1")!;
   const $step2 = document.getElementById("step-2")!;
+  const $fundSection = document.getElementById("fund-section")!;
+  const $fundMinimum = document.getElementById("fund-minimum")!;
+  const $fundKeeps = document.getElementById("fund-keeps")!;
+  const $fundSetup = document.getElementById("fund-setup")!;
+  const $fundAddress = document.getElementById("fund-address")!;
+  const $fundCopy = document.getElementById("fund-copy") as HTMLButtonElement;
+  const $fundStatusText = document.getElementById("fund-status-text")!;
+  const $fundContinue = document.getElementById("fund-continue") as HTMLButtonElement;
+  const $fundFriendbot = document.getElementById("fund-friendbot") as HTMLButtonElement;
 
   // --- UI helpers ---
 
@@ -1000,14 +1066,122 @@ import { NETWORK_LABEL } from "../../lib/network";
   // Advance out of the recovery choice into "Setting up your Nido": both
   // choices deploy identically; only the hand-off differs.
   function proceedToDeploy() {
+    stopFundingPoll();
     $recoveryEnrollSection.classList.add("hidden");
     $pqSection.classList.add("hidden");
+    $fundSection.classList.add("hidden");
     $step1.classList.remove("on");
     $step1.classList.add("done");
     $step2.classList.add("on");
     $deploySection.classList.remove("hidden");
     void deploy();
   }
+
+  // --- Fund your Nido (fee account) ---
+
+  // Out of "You're almost in" (or the post-quantum screen) into setup. With a
+  // fee account, F pays for setup itself, so it must hold
+  // SETUP_FUNDING_MINIMUM before anything is sent: "Fund your Nido" comes
+  // first. An account that already exists (an earlier attempt landed) or an
+  // F that is already funded goes straight on.
+  async function continueToSetup() {
+    if (!withFeeAccount) {
+      proceedToDeploy();
+      return;
+    }
+    let fee: string;
+    try {
+      fee = (await setupFeeKey()).publicKey();
+      if ((await accountDeployed(contractId!)) || fundingShortfall(await rpcFeeChain().balance(fee)) === 0n) {
+        proceedToDeploy();
+        return;
+      }
+    } catch (err: any) {
+      // F is recorded but doesn't exist yet: the person funds it next.
+      if (err instanceof FeeAccountNotFunded) {
+        showFundStep(err.feeAccount);
+        return;
+      }
+      showError(`Couldn't prepare your fee account: ${err.message}`);
+      return;
+    }
+    showFundStep(fee);
+  }
+
+  let fundingPoll: ReturnType<typeof setInterval> | null = null;
+
+  function stopFundingPoll() {
+    if (fundingPoll) clearInterval(fundingPoll);
+    fundingPoll = null;
+  }
+
+  // Show F's address and wait for it to hold enough: a deposit from anywhere
+  // (an exchange, another wallet), or Friendbot on testnet.
+  function showFundStep(fee: string) {
+    clearError();
+    $passkeySection.classList.add("hidden");
+    $recoveryEnrollSection.classList.add("hidden");
+    $pqSection.classList.add("hidden");
+    $fundSection.classList.remove("hidden");
+    $fundMinimum.textContent = formatXlm(SETUP_FUNDING_MINIMUM);
+    $fundKeeps.textContent = formatXlm(FEE_ACCOUNT_KEEPS);
+    $fundSetup.textContent = formatXlm(SETUP_FEES);
+    $fundAddress.textContent = fee;
+    $fundFriendbot.classList.toggle("hidden", NETWORK_NAME !== "testnet");
+    void refreshFunding(fee);
+    fundingPoll ??= setInterval(() => void refreshFunding(fee), 5000);
+  }
+
+  async function refreshFunding(fee: string): Promise<void> {
+    let balance: bigint | null;
+    try {
+      balance = await rpcFeeChain().balance(fee);
+    } catch {
+      return; // A failed read is retried on the next poll.
+    }
+    const short = fundingShortfall(balance);
+    $fundContinue.disabled = short > 0n;
+    $fundStatusText.textContent =
+      short === 0n
+        ? expectedStartingBalance(balance) === 0n
+          ? `Received ${formatXlm(balance ?? 0n)} XLM.\n\nYou can continue, but your Nido will start empty: it all goes to your fee account. Send more to start with a balance.`
+          : `Received ${formatXlm(balance ?? 0n)} XLM.\nYou're ready to continue: about ${formatXlm(expectedStartingBalance(balance))} XLM will go into your Nido.`
+        : balance === null
+          ? "Waiting for XLM…"
+          : `Received ${formatXlm(balance)} XLM.\nSend ${formatXlm(short)} XLM more to continue.`;
+  }
+
+  $fundCopy.addEventListener("click", async () => {
+    const fee = $fundAddress.textContent;
+    if (!fee) return;
+    try {
+      await navigator.clipboard.writeText(fee);
+      $fundCopy.classList.add("copied");
+      setTimeout(() => $fundCopy.classList.remove("copied"), 1300);
+    } catch {
+      // Clipboard refused: the address stays on screen to copy by hand.
+    }
+  });
+
+  $fundFriendbot.addEventListener("click", async () => {
+    const fee = $fundAddress.textContent;
+    if (!fee) return;
+    clearError();
+    $fundFriendbot.disabled = true;
+    try {
+      await rpcFeeChain().fund(fee);
+      await refreshFunding(fee);
+    } catch (err: any) {
+      showError(`Friendbot couldn't fund your fee account: ${err.message}`);
+    } finally {
+      $fundFriendbot.disabled = false;
+    }
+  });
+
+  $fundContinue.addEventListener("click", () => {
+    clearError();
+    proceedToDeploy();
+  });
 
   $enrollContinueBtn.addEventListener("click", () => {
     clearError();
@@ -1031,7 +1205,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   async function planThenDeploy() {
     if (pqDeclined) mainKeyPlan ??= { kind: "passkey-only", reason: "browser" };
     if (mainKeyPlan) {
-      if (await settleFeePrf()) proceedToDeploy();
+      if (await settleFeePrf()) await continueToSetup();
       return;
     }
     $enrollContinueBtn.disabled = $enrollNowBtn.disabled = $pqPrimary.disabled = true;
@@ -1073,7 +1247,7 @@ import { NETWORK_LABEL } from "../../lib/network";
       showPqChoice(triedPhone ? "phone-no-prf" : "no-prf");
       return;
     }
-    if (await settleFeePrf()) proceedToDeploy();
+    if (await settleFeePrf()) await continueToSetup();
   }
 
   // --- Fee account: its key, before deploy ---
@@ -1123,14 +1297,16 @@ import { NETWORK_LABEL } from "../../lib/network";
     return cred.publicKey;
   }
 
-  // F, recorded and created by Friendbot before the first transaction it
-  // pays for. An F derived from create()'s output has its key kept here
-  // too until a get() gives that output again (lib/feeAccount/create.ts).
+  // F, recorded before the first transaction it pays for. It is never
+  // created here: "Fund your Nido" (continueToSetup) waits for it to hold
+  // SETUP_FUNDING_MINIMUM first. An F derived from create()'s output has its
+  // key kept here too until a get() gives that output again
+  // (lib/feeAccount/create.ts).
   async function setupFeeKey(): Promise<Keypair> {
     if (!feeKey) {
       const prf = await resumeFeePrf();
       const keep = !feeKeyConfirmed && derivedFromCreate(prf, createPrf);
-      feeKey = (await createFeeAccount(contractId!, feePasskey(), { chain: rpcFeeChain(), prf, keep })).kp;
+      feeKey = (await createFeeAccount(contractId!, feePasskey(), { chain: rpcFeeChain(), prf, keep, fund: false })).kp;
     }
     return feeKey;
   }
@@ -1200,7 +1376,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   $pqWithout.addEventListener("click", () => {
     clearError();
     mainKeyPlan = { kind: "passkey-only", reason: "no-prf" };
-    proceedToDeploy();
+    void continueToSetup();
   });
 
   // Where this browser can't make the key, the first screen says so in place
@@ -1269,7 +1445,7 @@ import { NETWORK_LABEL } from "../../lib/network";
     // this address: an earlier submission may still land with it, and a new
     // passkey would then never match the account.
     if (passkeyPublicKey) {
-      proceedToDeploy();
+      void continueToSetup();
       return;
     }
 
@@ -1647,6 +1823,7 @@ import { NETWORK_LABEL } from "../../lib/network";
         await finishNewFeeAccount(contractId!, feePasskey(), {
           chain: rpcFeeChain(),
           prf: await resumeFeePrf(),
+          fund: false,
           onStep: (step) => (feeStep = step),
         });
       } else {

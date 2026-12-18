@@ -7,8 +7,10 @@
  *    from: the one the post-quantum plan already read, otherwise one more
  *    read (`create()`'s output where it gave one, `firstReadFrom`); `null`
  *    (a key kept in this browser) where the passkey has none.
- * 2. `createFeeAccount` (enroll.ts) records F, not yet enrolled, and has
- *    Friendbot create it. An F derived from `create()`'s output
+ * 2. `createFeeAccount` (enroll.ts) records F, not yet enrolled. The page
+ *    then asks the person to fund F ("Fund your Nido": a deposit to F's
+ *    address, or Friendbot on testnet) with at least
+ *    `SETUP_FUNDING_MINIMUM`, before anything else is sent. An F derived from `create()`'s output
  *    (`derivedFromCreate`) has its key kept in this browser too, until the
  *    account's first document confirms that output with a `get()`
  *    (`confirmFeeKey`); a different read there leaves it kept, and setup
@@ -88,6 +90,34 @@ export function startingBalance(feeBalance: bigint | null): bigint {
   return surplusAbove(feeBalance, FEE_ACCOUNT_KEEPS);
 }
 
+/** What setup itself costs F, in stroops (an estimate, 3 XLM): the
+ *  factory's `create_account`, a hybrid account's first document, the
+ *  starting-balance transfer, and the budget's `open` and `approve`, which
+ *  F pays for itself when it can. */
+export const SETUP_FEES = 30_000_000n;
+
+/** The least F must hold before setup starts ("Fund your Nido"): what it
+ *  keeps afterwards plus what setup costs. Anything above it becomes the
+ *  account's starting balance. */
+export const SETUP_FUNDING_MINIMUM = FEE_ACCOUNT_KEEPS + SETUP_FEES;
+
+/** Roughly what the new account starts with once setup is done, from F's
+ *  balance before setup: everything above `SETUP_FUNDING_MINIMUM`. An
+ *  estimate, since setup's real fees vary; `startingBalance` decides the
+ *  actual transfer. Shown on "Fund your Nido" so sending only the minimum
+ *  isn't a surprise (nido#470). */
+export function expectedStartingBalance(feeBalance: bigint | null): bigint {
+  const left = (feeBalance ?? 0n) - SETUP_FUNDING_MINIMUM;
+  return left > 0n ? left : 0n;
+}
+
+/** How much more F needs before setup can start: `0n` once its balance
+ *  (`null` while F does not exist) reaches `SETUP_FUNDING_MINIMUM`. */
+export function fundingShortfall(feeBalance: bigint | null): bigint {
+  const short = SETUP_FUNDING_MINIMUM - (feeBalance ?? 0n);
+  return short > 0n ? short : 0n;
+}
+
 /** After the account exists: F sends it its starting balance, then the
  *  account opens its entry and approves its allowance, paid by F. Returns
  *  the enrolled record. */
@@ -97,12 +127,14 @@ export async function finishNewFeeAccount(
   deps: {
     chain: NewAccountChain;
     prf: Uint8Array | null;
+    /** Passed to `createFeeAccount`: `false` where the person funded F. */
+    fund?: boolean;
     store?: Store;
     onStep?(step: EnrollStep): void;
   },
 ): Promise<feeAccount.FeeAccountRecord & { index: number }> {
   const { chain, prf, store } = deps;
-  const { kp } = await createFeeAccount(account, passkey, { chain, prf, store });
+  const { kp } = await createFeeAccount(account, passkey, { chain, prf, fund: deps.fund, store });
   const fee = kp.publicKey();
 
   const amount = startingBalance(await chain.balance(fee));
