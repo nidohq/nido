@@ -120,6 +120,7 @@ describe("describeOperation", () => {
       contract: TOKEN,
       fn: "mint",
       args: [`${DEST.slice(0, 4)}…${DEST.slice(-4)}`],
+      callXdr: expect.any(String),
     });
   });
 
@@ -154,6 +155,7 @@ describe("describeOperation", () => {
       contract: REGISTRY,
       fn: "register",
       args: [`${SMART.slice(0, 4)}…${SMART.slice(-4)}`, "42"],
+      callXdr: expect.any(String),
     });
   });
 

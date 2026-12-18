@@ -83,6 +83,18 @@ function flatten(node: AuthNode): AuthNode[] {
 }
 
 /**
+ * The transaction's operations minus the unrecognized calls `tree` already
+ * shows, so /sign/ lists each call once: the tree is what the passkey signs.
+ * A call matches only on its exact XDR, never on its shortened display text.
+ * Recognized operations (transfers, name registrations, rule changes) and
+ * classic ones always stay, since the tree shows them less fully or not at all.
+ */
+export function opsOutsideTree(ops: OpSummary[], tree: AuthNode): OpSummary[] {
+  const shown = new Set(flatten(tree).flatMap((n) => (n.call.kind === "invoke" ? [n.call.callXdr] : [])));
+  return ops.filter((op) => op.kind !== "invoke" || !shown.has(op.callXdr));
+}
+
+/**
  * The contract calls an authorized invocation hands the account's
  * `__check_auth`, one per context in the host's order: the root, then each
  * sub-invocation depth first. An AuthPayload names one rule per context in

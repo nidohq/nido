@@ -236,6 +236,8 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     authEntryExpiryProblem,
     authEntryConsequence,
     TX_AUTH_CONSEQUENCE,
+    opsOutsideTree,
+    type AuthNode,
   } from '../../lib/signing/authReview.js';
   import { reviewGrant } from '../../lib/policy/grantReview.js';
   import { ruleRecipient } from '../../lib/policy/reviewText.js';
@@ -310,6 +312,10 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     if (!reviewRefusal && !validate()) approve.disabled = false;
   }
   const $authTree = document.getElementById('auth-tree')!;
+  // The authorization tree once it renders, and the transaction summary's
+  // repaint: the summary then drops the calls the tree already shows.
+  let shownAuthTree: AuthNode | null = null;
+  let repaintTxDetail: (() => void) | null = null;
 
   // Reskin copy: detected platform passkey label drives the confirm voice.
   const passkey = detectPasskeyLabel();
@@ -724,6 +730,8 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       });
       $authTree.innerHTML = renderAuthTree(preview.tree, TX_AUTH_CONSEQUENCE);
       $authTree.classList.remove('hidden');
+      shownAuthTree = preview.tree;
+      repaintTxDetail?.();
       reviewedInvocationXdr = preview.invocationXdr;
       passReview();
     } catch (e) {
@@ -824,7 +832,11 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       // decimals/symbol for non-native tokens, filled in by an async probe.
       const meta = new Map<string, { decimals: number; symbol?: string }>();
       const paint = () => {
-        $detail.innerHTML = summary.ops
+        // Each call shows once: a call the authorization tree already lists
+        // leaves this summary, and a summary left with nothing hides.
+        const ops = shownAuthTree ? opsOutsideTree(summary.ops, shownAuthTree) : summary.ops;
+        $detail.classList.toggle('hidden', ops.length === 0);
+        $detail.innerHTML = ops
           .map((op) => {
             if (op.kind === 'transfer') {
               const native = op.token === NATIVE_SAC_ID;
@@ -852,7 +864,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       };
 
       paint();
-      $detail.classList.remove('hidden');
+      repaintTxDetail = paint;
 
       // Now that there's a friendly view, collapse the raw XDR behind a toggle.
       const $row = document.getElementById('payload-row')!;
