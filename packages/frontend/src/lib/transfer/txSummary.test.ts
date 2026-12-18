@@ -119,7 +119,8 @@ describe("describeOperation", () => {
       kind: "invoke",
       contract: TOKEN,
       fn: "mint",
-      argsCount: 1,
+      args: [`${DEST.slice(0, 4)}…${DEST.slice(-4)}`],
+      callXdr: expect.any(String),
     });
   });
 
@@ -153,7 +154,8 @@ describe("describeOperation", () => {
       kind: "invoke",
       contract: REGISTRY,
       fn: "register",
-      argsCount: 2,
+      args: [`${SMART.slice(0, 4)}…${SMART.slice(-4)}`, "42"],
+      callXdr: expect.any(String),
     });
   });
 

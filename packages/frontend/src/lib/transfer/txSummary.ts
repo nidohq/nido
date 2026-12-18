@@ -1,4 +1,5 @@
 import { Address, TransactionBuilder, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { scValDisplay } from "./scValDisplay.js";
 
 /**
  * A human-readable summary of a single operation. Recognizes token transfers
@@ -11,7 +12,11 @@ export type OpSummary =
   | { kind: "name-register"; contract: string; account: string; name: string }
   | { kind: "session-grant"; contract: string; name: string; target: string; validUntil: number | null }
   | { kind: "session-revoke"; contract: string; ruleId: number }
-  | { kind: "invoke"; contract: string; fn: string; argsCount: number }
+  /** A call Nido doesn't recognize: its arguments by position, each as
+   *  `scValDisplay` text. Values only; nothing here says what the call does.
+   *  `callXdr` is the call itself (base64 `InvokeContractArgs`), so the same
+   *  call can be recognized exactly, not by its shortened display text. */
+  | { kind: "invoke"; contract: string; fn: string; args: string[]; callXdr: string }
   | { kind: "other"; type: string };
 
 export interface TxSummary {
@@ -135,7 +140,7 @@ export function describeInvokeContract(
     /* fall through to the generic invoke summary */
   }
 
-  return { kind: "invoke", contract, fn, argsCount: args.length };
+  return { kind: "invoke", contract, fn, args: args.map(scValDisplay), callXdr: ic.toXDR("base64") };
 }
 
 /** Summarize a Soroban host function (the payload of an InvokeHostFunction op).

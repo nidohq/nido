@@ -1,0 +1,94 @@
+import { Address, scValToBigInt, xdr } from "@stellar/stellar-sdk";
+import { shortAddr } from "../address.js";
+
+/** Items a vec or map shows before the rest collapse into "… N more". */
+export const MAX_ITEMS = 4;
+/** Bytes shown in full; a longer value shows its first and last 4. */
+export const MAX_FULL_BYTES = 8;
+
+/**
+ * One contract-call argument as short plain text, for the signing review of
+ * a call Nido doesn't recognize. The output is a value, never a description:
+ * addresses shortened, strings and symbols quoted (so text inside one can't
+ * pass as the page's own words), integers in plain decimal, bytes as short
+ * hex, vecs and maps compact with an ellipsis past MAX_ITEMS, nested ones
+ * opened at every depth.
+ *
+ * Plain text, not HTML: callers escape it. Never throws: an argument it can't
+ * read shows as "(unreadable)", since the /sign/ page feeds this a dApp's XDR.
+ */
+export function scValDisplay(val: xdr.ScVal): string {
+  try {
+    return show(val);
+  } catch {
+    return "(unreadable)";
+  }
+}
+
+function show(val: xdr.ScVal): string {
+  switch (val.type) {
+    case "scvBool":
+      return String(val.b);
+    case "scvVoid":
+      return "void";
+    case "scvU32":
+      return String(val.u32);
+    case "scvI32":
+      return String(val.i32);
+    case "scvU64":
+    case "scvI64":
+    case "scvTimepoint":
+    case "scvDuration":
+    case "scvU128":
+    case "scvI128":
+    case "scvU256":
+    case "scvI256":
+      return scValToBigInt(val).toString();
+    case "scvBytes":
+      return hex(val.bytes.toBytes());
+    case "scvString":
+      return quote(val.str.toString());
+    case "scvSymbol":
+      return quote(val.sym.toString());
+    case "scvAddress":
+      return shortAddr(Address.fromScAddress(val.address).toString());
+    case "scvVec":
+      return `[${capped(val.vec ?? [], show)}]`;
+    case "scvMap":
+      return `{${capped(val.map ?? [], (e) => `${show(e.key)}: ${show(e.val)}`)}}`;
+    case "scvError":
+      return "(error value)";
+    default:
+      return "(contract data)";
+  }
+}
+
+/** The first MAX_ITEMS of a list, rendered and joined, and how many more
+ *  there are. Only the items shown are rendered. */
+function capped<T>(items: T[], render: (item: T) => string): string {
+  const shown = items.slice(0, MAX_ITEMS).map((item) => render(item));
+  const rest = items.length - shown.length;
+  if (rest > 0) shown.push(`… ${rest} more`);
+  return shown.join(", ");
+}
+
+/** Characters that display as nothing, reorder their neighbours, or pass for
+ *  a plain space, any of which could make a quoted string display as
+ *  something other than what it is. */
+const HIDDEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]|(?! )\p{Zs}/gu;
+
+/** JSON quoting escapes quotes, backslashes and control characters, so a
+ *  string can't break out of its quotes or start a new line; HIDDEN
+ *  characters show as \u escapes too. The whole string shows, never a cut. */
+function quote(s: string): string {
+  return JSON.stringify(s).replace(HIDDEN, (c) => {
+    const cp = c.codePointAt(0) ?? 0;
+    return cp > 0xffff ? `\\u{${cp.toString(16)}}` : `\\u${cp.toString(16).padStart(4, "0")}`;
+  });
+}
+
+function hex(bytes: Uint8Array): string {
+  const h = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  if (bytes.length <= MAX_FULL_BYTES) return `0x${h(bytes)}`;
+  return `0x${h(bytes.subarray(0, 4))}…${h(bytes.subarray(-4))} (${bytes.length} bytes)`;
+}
