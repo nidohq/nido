@@ -6,7 +6,7 @@ import {
 	signatureFrom,
 	signedEntry,
 	type PreparedAuthEntry,
-} from "./authEntryDemo"
+} from "./signingDemo"
 
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 1))
 const CONTRACT = StrKey.encodeContract(Buffer.alloc(32, 2))

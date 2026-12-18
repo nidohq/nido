@@ -128,6 +128,19 @@ export const wallet = {
 		xdr: string,
 		opts?: { networkPassphrase?: string; address?: string; path?: string },
 	) => withAccountSwitch(() => StellarWalletsKit.signTransaction(xdr, opts)),
+	/** Have the wallet sign, submit and pay. Nido's module also returns the
+	 *  transaction's hash, which the kit's type leaves out. */
+	signAndSubmitTransaction: async (
+		xdr: string,
+		opts?: { networkPassphrase?: string; address?: string },
+	) =>
+		withAccountSwitch(
+			() =>
+				StellarWalletsKit.signAndSubmitTransaction(xdr, opts) as Promise<{
+					status: "success" | "pending"
+					hash?: string
+				}>,
+		),
 	/** Sign one Soroban authorization entry's preimage (base64
 	 *  `HashIdPreimage`); the dApp builds and submits the transaction. */
 	signAuthEntry: async (

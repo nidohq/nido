@@ -1,8 +1,16 @@
 /**
- * authEntryDemo.ts — the `signAuthEntry` round-trip a dApp makes when it
- * builds and submits the transaction itself and needs only the account's
- * authorization (multi-party flows, a dApp-paid fee, generated contract
- * clients asking a non-source address to sign its entry).
+ * signingDemo.ts — the Wallets Kit signing calls a dApp makes, on an
+ * `update_message(message, author)` call with the connected account as
+ * author:
+ *
+ *  - `signTransaction`: the wallet signs the account's authorization and
+ *    returns the transaction unsubmitted (`buildUpdateMessage`, then
+ *    `checkSignedTransaction` re-simulates it in enforcing mode).
+ *  - `signAndSubmitTransaction`: the wallet signs, submits and pays.
+ *  - `signAuthEntry`, the round-trip a dApp makes when it builds and submits
+ *    the transaction itself and needs only the account's authorization
+ *    (multi-party flows, a dApp-paid fee, generated contract clients asking
+ *    a non-source address to sign its entry):
  *
  *  1. `prepareAuthEntry`: simulate `update_message(message, author)` with the
  *     account as author, take the account's auth entry, and build the
@@ -22,6 +30,7 @@ import {
 	Address,
 	Operation,
 	TransactionBuilder,
+	type Transaction,
 	hash,
 	nativeToScVal,
 	rpc,
@@ -89,9 +98,7 @@ async function transaction(
 }
 
 /** The address credentials of `entry`, classic or CAP-71's, with their kind. */
-function addressCredentials(
-	entry: xdr.SorobanAuthorizationEntry,
-): {
+function addressCredentials(entry: xdr.SorobanAuthorizationEntry): {
 	kind: PreparedAuthEntry["kind"]
 	creds: xdr.SorobanAddressCredentials
 } | null {
@@ -258,6 +265,41 @@ export async function checkSignedEntry(
 		signedEntry(p, signature),
 	])
 	const sim = await server.simulateTransaction(tx, undefined, "enforce", false)
+	if (rpc.Api.isSimulationError(sim))
+		return {
+			accepted: false,
+			error: sim.error.split("\n").slice(0, 4).join("\n"),
+		}
+	return { accepted: true }
+}
+
+/** The unsigned `update_message` transaction a dApp hands the wallet. Its
+ *  source stands in for a G account the dApp controls: the wallet keeps it,
+ *  and the account only authorizes the call. */
+export async function buildUpdateMessage(call: Call): Promise<string> {
+	const server = new rpc.Server(call.rpcUrl)
+	return (
+		await transaction(server, call.networkPassphrase, updateMessage(call))
+	).toXDR()
+}
+
+/** Re-simulate the wallet's signed transaction in enforcing mode: whether
+ *  the account accepts its authorization. Its source never signed it, so it
+ *  can't be submitted; nothing is. */
+export async function checkSignedTransaction(
+	signedTxXdr: string,
+	opts: { rpcUrl: string; networkPassphrase: string },
+): Promise<{ accepted: true } | { accepted: false; error: string }> {
+	const tx = TransactionBuilder.fromXDR(
+		signedTxXdr,
+		opts.networkPassphrase,
+	) as Transaction
+	const sim = await new rpc.Server(opts.rpcUrl).simulateTransaction(
+		tx,
+		undefined,
+		"enforce",
+		false,
+	)
 	if (rpc.Api.isSimulationError(sim))
 		return {
 			accepted: false,
