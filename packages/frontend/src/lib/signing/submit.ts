@@ -4,14 +4,18 @@
  * - relayerSubmitAndConfirm: ships {func, auth} to the Channels relayer and
  *   polls until confirmed. Skips enforce re-sim (Channels does it server-side).
  * - classicSubmitAndPoll: enforce re-sim + fee refit + sign + RPC send + poll,
- *   with an optional check of the refitted fee before signing.
+ *   with an optional check of the refitted fee before signing. Throws
+ *   `SubmitOutcomeUnknown` when the transaction was sent and neither a refusal
+ *   nor its result could be read.
  */
 import { rpc, TransactionBuilder, Keypair, xdr } from "@stellar/stellar-sdk";
 import type { Transaction } from "@stellar/stellar-sdk";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import {
   type RelayerStatus,
   RelayerError,
   extractFuncAndAuth,
+  relayerOutcomeBlocksRetry,
   submitSorobanTransaction,
   waitForConfirmation,
 } from "../relayerClient";
@@ -118,6 +122,31 @@ export async function relayerSubmitAndConfirm(
   }
 }
 
+/**
+ * The transaction (`details.hash`) was sent, the network did not refuse it,
+ * and its outcome could not be established: it may yet land, so signing the same action again could
+ * run it twice.
+ */
+export class SubmitOutcomeUnknown extends Error {
+  readonly details: { hash: string };
+  constructor(hash: string, message: string) {
+    super(message);
+    this.name = "SubmitOutcomeUnknown";
+    this.details = { hash };
+  }
+}
+
+/**
+ * Whether a failed submit leaves the action's outcome unknown, so that it
+ * must not be approved again: `SubmitOutcomeUnknown` always, a `RelayerError`
+ * as `relayerOutcomeBlocksRetry` decides.
+ */
+export function submitOutcomeBlocksRetry(err: unknown, hasTrustedReconcile = false): boolean {
+  const e = err as { name?: string; code?: string } | null;
+  if (e?.name === "SubmitOutcomeUnknown") return true;
+  return e?.name === "RelayerError" && relayerOutcomeBlocksRetry(e.code, hasTrustedReconcile);
+}
+
 export async function classicSubmitAndPoll(
   assembledTx: Transaction,
   submitter: Keypair,
@@ -152,7 +181,11 @@ export async function classicSubmitAndPoll(
   const refitted_tx = refittedBuilder.build();
   checkFee?.(BigInt(refitted_tx.fee));
   refitted_tx.sign(submitter);
-  const sendResult = await server.sendTransaction(refitted_tx);
+  const sendResult = await server.sendTransaction(refitted_tx).catch((err: unknown) => {
+    const sentHash = bytesToHex(refitted_tx.hash());
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new SubmitOutcomeUnknown(sentHash, `Tx ${sentHash} was sent, but the network's answer was lost: ${detail}`);
+  });
   if (sendResult.status === "ERROR") {
     const detail = sendResult.errorResult?.toXDR("base64") ?? "unknown";
     throw new Error(`Submit rejected: ${detail}`);
@@ -161,13 +194,20 @@ export async function classicSubmitAndPoll(
     throw new Error(`Submit ${sendResult.status}: ${sendResult.hash}`);
   }
   // PENDING — poll until we see SUCCESS or FAILED.
-  let getResult = await server.getTransaction(sendResult.hash);
-  for (let i = 0; getResult.status === "NOT_FOUND" && i < 30; i++) {
-    await new Promise((r) => setTimeout(r, 1500));
-    getResult = await server.getTransaction(sendResult.hash);
+  const { hash } = sendResult;
+  let status: string;
+  try {
+    let getResult = await server.getTransaction(hash);
+    for (let i = 0; getResult.status === "NOT_FOUND" && i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      getResult = await server.getTransaction(hash);
+    }
+    status = getResult.status;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new SubmitOutcomeUnknown(hash, `Tx ${hash} was sent, but reading its result failed: ${detail}`);
   }
-  if (getResult.status !== "SUCCESS") {
-    throw new Error(`Tx ${sendResult.hash} ${getResult.status}`);
-  }
+  if (status === "NOT_FOUND") throw new SubmitOutcomeUnknown(hash, `Tx ${hash} NOT_FOUND`);
+  if (status !== "SUCCESS") throw new Error(`Tx ${hash} ${status}`);
   return sendResult;
 }

@@ -54,7 +54,8 @@ Who pays, by path:
 | A new account on a testnet build with the fee account on | Its fee account, from creation on: Friendbot funds the fee account, which creates the Nido, sends it its starting balance and opens its budget |
 | An account that turned its fee account on (the Fees page) | Its fee account, refilled from the Nido within the budget |
 | An account that has not, or closed its budget, or any account on a build with the fee account off | Nido's relayer, as before |
-| A dApp's `/sign/` raw transaction, or a session call a dApp submits itself | Nido's relayer, for now |
+| A dApp's `/sign/` raw transaction | As the account's own actions: its fee account where it has one, otherwise Nido's relayer |
+| A session call a dApp submits itself | Nido's relayer, for now |
 | A recovery's own transactions | This browser's Friendbot-funded testnet key |
 | Mainnet | Nido's relayer. The fee account is testnet-only, and a mainnet build that turns it on fails |
 

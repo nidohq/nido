@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   Account,
+  Address,
   Contract,
   Keypair,
   Networks,
+  Operation,
   SorobanDataBuilder,
   StrKey,
   Transaction,
@@ -21,16 +23,23 @@ const h = vi.hoisted(() => ({
   refitExtra: 0n,
   /** What it adds to a refill's fee. */
   refillExtra: 0n,
+  /** Calls (by function name) the network accepts without a readable result. */
+  unknownOutcome: [] as string[],
 }));
 
-vi.mock("../signing/submit", () => ({
-  classicSubmitAndPoll: async (tx: Transaction, kp: Keypair, _server: unknown, checkFee?: (fee: bigint) => void) => {
-    const fn = fnOf(tx);
-    checkFee?.(BigInt(tx.fee) + (fn === "refill" ? h.refillExtra : h.refitExtra));
-    h.submitted.push({ fn, sequence: tx.sequence, signer: kp.publicKey() });
-    return { status: "PENDING", hash: "h" };
-  },
-}));
+vi.mock("../signing/submit", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("../signing/submit");
+  return {
+    SubmitOutcomeUnknown: real.SubmitOutcomeUnknown,
+    classicSubmitAndPoll: async (tx: Transaction, kp: Keypair, _server: unknown, checkFee?: (fee: bigint) => void) => {
+      const fn = fnOf(tx);
+      checkFee?.(BigInt(tx.fee) + (fn === "refill" ? h.refillExtra : h.refitExtra));
+      h.submitted.push({ fn, sequence: tx.sequence, signer: kp.publicKey() });
+      if (h.unknownOutcome.includes(fn)) throw new real.SubmitOutcomeUnknown("h", "Tx h NOT_FOUND");
+      return { status: "PENDING", hash: "h" };
+    },
+  };
+});
 vi.mock("../network", async (importOriginal) => ({
   ...((await importOriginal()) as object),
   NETWORK_NAME: "testnet",
@@ -38,7 +47,16 @@ vi.mock("../network", async (importOriginal) => ({
   latestLedgerSequence: async () => h.ledger,
 }));
 
-import { FeeAccountTooLow, FeeBudgetEnded, FeeRefillFailed, FeeTooHigh, feeAccountSubmitAndPoll, withSequence } from "./submit";
+import {
+  FeeAccountTooLow,
+  FeeBudgetEnded,
+  FeeRefillFailed,
+  FeeTooHigh,
+  feeAccountInvocation,
+  feeAccountSubmitAndPoll,
+  withSequence,
+} from "./submit";
+import { SubmitOutcomeUnknown } from "../signing/submit";
 import type { EnrolledFeeAccount } from "./account";
 import { REFILL_HEADROOM } from "./config";
 
@@ -119,12 +137,31 @@ beforeEach(() => {
   h.ledger = 1000;
   h.refitExtra = 0n;
   h.refillExtra = 0n;
+  h.unknownOutcome = [];
 });
 
 describe("feeAccountSubmitAndPoll", () => {
   it("submits straight from F when it is at or above low", async () => {
     await feeAccountSubmitAndPoll(signedTx(XLM / 10n), kp, fee, server({ balances: [3n * XLM] }));
     expect(h.submitted).toEqual([{ fn: "transfer", sequence: "501", signer: F }]);
+  });
+
+  it("a refill with an unknown outcome is a plain error: the action was not sent, so it can be approved again", async () => {
+    h.unknownOutcome = ["refill"];
+    const err = await feeAccountSubmitAndPoll(signedTx(XLM / 10n), kp, fee, server({ balances: [XLM + XLM / 2n, 5n * XLM] })).catch(
+      (e: unknown) => e,
+    );
+    expect(h.submitted.map((s) => s.fn)).toEqual(["refill"]);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(SubmitOutcomeUnknown);
+    expect((err as Error).name).not.toBe("SubmitOutcomeUnknown");
+  });
+
+  it("the action's own unknown outcome reaches the caller as SubmitOutcomeUnknown", async () => {
+    h.unknownOutcome = ["transfer"];
+    await expect(
+      feeAccountSubmitAndPoll(signedTx(XLM / 10n), kp, fee, server({ balances: [3n * XLM] })),
+    ).rejects.toBeInstanceOf(SubmitOutcomeUnknown);
   });
 
   it("refills F first when it is below low, then submits at F's next sequence", async () => {
@@ -313,5 +350,68 @@ describe("withSequence", () => {
     expect(moved.source).toBe(tx.source);
     expect(moved.operations[0]).toEqual(tx.operations[0]);
     expect(moved.signatures).toEqual([]);
+  });
+});
+
+describe("feeAccountInvocation", () => {
+  const DAPP = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 5)).publicKey();
+  const SWAP = StrKey.encodeContract(Buffer.alloc(32, 3));
+  const swap = new Contract(SWAP).call("swap");
+  const func = xdr.expectUnionVariant(swap.body, "invokeHostFunction").invokeHostFunctionOp.hostFunction;
+  const root = new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+      xdr.expectUnionVariant(func, "hostFunctionTypeInvokeContract").invokeContract,
+    ),
+    subInvocations: [],
+  });
+  const addressEntry = (address: string) =>
+    new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+        new xdr.SorobanAddressCredentials({
+          address: new Address(address).toScAddress(),
+          nonce: xdr.Int64.fromString("7"),
+          signatureExpirationLedger: 1200,
+          signature: xdr.ScVal.scvVoid(),
+        }),
+      ),
+      rootInvocation: root,
+    });
+  const sourceEntry = new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+    rootInvocation: root,
+  });
+  /** A dApp's transaction, built for its own source, as the account signed it. */
+  const dappTx = (auth: xdr.SorobanAuthorizationEntry[]) =>
+    new TransactionBuilder(new Account(DAPP, "90"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .addOperation(Operation.invokeHostFunction({ func, auth }))
+      .setTimeout(0)
+      .build();
+  const authOf = (tx: Transaction) =>
+    xdr.expectUnionVariant(
+      xdr.expectUnionVariant(tx.toEnvelope(), "envelopeTypeTx").v1.tx.operations[0]!.body,
+      "invokeHostFunction",
+    ).invokeHostFunctionOp.auth;
+
+  it("keeps the call and the account's signed entry, with F as the source", () => {
+    const entry = addressEntry(ACCOUNT);
+    const tx = feeAccountInvocation(dappTx([entry]), ACCOUNT, F);
+    expect(tx.source).toBe(F);
+    expect(fnOf(tx)).toBe("swap");
+    expect(authOf(tx).map((a) => a.toXdr("base64"))).toEqual([entry.toXdr("base64")]);
+  });
+
+  it("is what F submits, signed by F at its next sequence", async () => {
+    await feeAccountSubmitAndPoll(feeAccountInvocation(dappTx([addressEntry(ACCOUNT)]), ACCOUNT, F), kp, fee, server({ balances: [3n * XLM] }));
+    expect(h.submitted).toEqual([{ fn: "swap", sequence: "501", signer: F }]);
+  });
+
+  it("refuses an entry for the transaction's source, which would stand for F", () => {
+    expect(() => feeAccountInvocation(dappTx([addressEntry(ACCOUNT), sourceEntry]), ACCOUNT, F)).toThrow(/nothing was sent/);
+    expect(() => feeAccountInvocation(dappTx([sourceEntry]), ACCOUNT, F)).toThrow(/doesn't ask this account/);
+  });
+
+  it("refuses an entry that is not the account's", () => {
+    expect(() => feeAccountInvocation(dappTx([addressEntry(DAPP)]), ACCOUNT, F)).toThrow(/doesn't ask this account/);
+    expect(() => feeAccountInvocation(dappTx([]), ACCOUNT, F)).toThrow(/nothing was sent/);
   });
 });

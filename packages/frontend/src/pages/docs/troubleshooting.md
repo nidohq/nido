@@ -135,7 +135,7 @@ the network first, which loses the click. Call `submitCall` before any other
 ### A transaction hash came back from Nido's popup
 
 If you use Nido's wallet module directly: when Nido's popup signs a
-transaction, Nido submits it through its relayer and returns the hash. Don't
+transaction, Nido submits it and returns the hash. Don't
 broadcast it again.
 
 ### Revoking a session

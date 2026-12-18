@@ -184,8 +184,8 @@ To add Nido to the wallet picker of an app you already have, use the
 [Stellar Wallets Kit module](https://github.com/nidohq/nido/tree/main/packages/stellar-wallets-kit-module)
 and the [integration guide](https://github.com/nidohq/nido/blob/main/docs/ADD-NIDO-TO-DAPP.md).
 That gets you connect, and signing for calls on the account itself. When
-Nido's popup signs a transaction, Nido submits it through its relayer and
-returns the transaction hash, so your app must not broadcast it again.
+Nido's popup signs a transaction, Nido submits it and returns the
+transaction hash, so your app must not broadcast it again.
 
 For calls into your own contract you need the session flow, which today lives
 only in the template's `app-lib/session.ts`. A published Nido SDK for it is

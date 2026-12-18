@@ -163,8 +163,8 @@ and infrastructure bring.
     On builds without the fee account, an unavailable relayer blocks
     onboarding, which only it sponsors. On testnet builds with
     `PUBLIC_FEE_ACCOUNT=true`, the account's fee account pays for creation
-    and for the account's own actions, and the relayer is not used for
-    them. A passing health check does not show that onboarding works: the
+    and for the account's own actions, the dApp transactions it signs on
+    `/sign/` included, and the relayer is not used for them. A passing health check does not show that onboarding works: the
     hosted relayer has refused account setups while passing it, for a cause
     still open (RUNBOOKS §5, MAINNET_READINESS D7).
 11. **Storage expiry.** Durable recovery state (configuration, counters,

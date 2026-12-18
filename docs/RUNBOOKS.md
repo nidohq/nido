@@ -52,8 +52,9 @@ contracts' own authorization.
 
 On builds without the fee account, onboarding is sponsored by the hosted
 relayer. (On testnet builds with `PUBLIC_FEE_ACCOUNT=true`, the account's fee
-account pays for creation and for the account's own actions, and the relayer
-is not used for them.) When the relayer is unavailable, build
+account pays for creation and for the account's own actions, the dApp
+transactions it signs on `/sign/` included, and the relayer is not used for
+them.) When the relayer is unavailable, build
 without it and let the specs create accounts from Node
 (`tests/support/directDeploy.ts`: a Friendbot-funded payer calls the
 testnet factory's `create_account` (no manager, so only a fresh setup key
