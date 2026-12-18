@@ -7,16 +7,21 @@ import {
   budgetCallPayer,
   budgetState,
   enrollFeeAccount,
+  feeAccountMoveCount,
   closeReadsPrf,
   enrollPrf,
   enrollReadsPrf,
   ledgerDate,
+  markFeeAccountMove,
+  moveFeeAccount,
   closeFeeBudget,
   readFeeAccountView,
   renewFeeBudget,
+  replacedEntries,
   type EnrollStep,
 } from "./enroll";
 import { BUDGET_CALL_FEE, FEE_ACCOUNT_KEEPS, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT, FEE_BUDGET_TESTNET } from "./config";
+import { feeAccountToMove } from "./recovery";
 import { NATIVE_SAC_ID } from "../network";
 import { setBrowserTry } from "../pqKey/prf";
 import { invokeContractOf } from "../testXdr";
@@ -25,6 +30,8 @@ import { feeActions, formatXlm } from "./text";
 const XLM = 10_000_000n;
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 7));
 const PASSKEY = "ab".repeat(32);
+/** The testnet instance pinned before the repin. */
+const PREVIOUS_BUDGETS = "CAYP32PVC7JX6IAF3W7UEYQOCBQ2YVSTTPWHEU4E3YVPTVX7SHG4GZBL";
 const PRF = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 const F = feeAccount.deriveFeeKeypair(PRF).publicKey();
 
@@ -703,6 +710,7 @@ describe("the Fees page's view", () => {
       balance: XLM,
       entry: { index: 0, status: entryFor(F), state },
       ledger: 1000,
+      toMove: 0,
     });
     expect(feeActions(view("closed"))).toEqual(["renew", "close"]);
     expect(feeActions(view("expired"))).toEqual(["renew", "close"]);
@@ -719,5 +727,223 @@ describe("the Fees page's view", () => {
     expect(formatXlm(50n * XLM)).toBe("50");
     expect(formatXlm(1n)).toBe("0.0000001");
     expect(ledgerDate(1720, 1000, 0).getTime()).toBe(720 * 5_000);
+  });
+});
+
+describe("moving the fee account after a recovery", () => {
+  const OLD = Keypair.random().publicKey();
+  const OTHER = Keypair.random().publicKey();
+
+  it("counts every entry of another fee account that can still be refilled, used up or not", () => {
+    const entries = [
+      entryFor(OLD),
+      entryFor(OLD, { spent: 49n * XLM }),
+      entryFor(OLD, { closed: true }),
+      entryFor(OLD, { expires: 999 }),
+      entryFor(F),
+    ];
+    expect(replacedEntries(entries, F, 1000, 5)).toEqual([0, 1]);
+    // Before the new fee account is known, every live entry is the old one's.
+    expect(replacedEntries(entries, null, 1000, 5)).toEqual([0, 1, 4]);
+  });
+
+  it("leaves out an entry opened after the account had the marked number of entries", () => {
+    const entries = [entryFor(OLD), entryFor(OTHER)];
+    expect(replacedEntries(entries, F, 1000, 1)).toEqual([0]);
+    expect(replacedEntries(entries, F, 1000, 2)).toEqual([0, 1]);
+  });
+
+  it("counts and closes an entry opened before the recovery however late it expires", async () => {
+    const store = memStore();
+    const c = fakeChain({ entries: [entryFor(OLD, { expires: 1000 + 2 * 3_110_399 })] });
+    expect(await feeAccountToMove(ACCOUNT, c.chain, store)).toBe(true);
+    expect((await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store)).toMove).toBe(1);
+    await moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
+    expect(c.entries.map((e) => e.closed)).toEqual([true, false]);
+  });
+
+  it("has the new passkey's F send the account its surplus before closing the replaced entries", async () => {
+    const store = memStore();
+    const c = fakeChain({ entries: [entryFor(OLD)] });
+    expect(await feeAccountToMove(ACCOUNT, c.chain, store)).toBe(true);
+    await moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
+    expect(c.funded).toEqual([F]);
+    expect(c.transfers).toEqual([{ from: F, to: ACCOUNT, amount: 10_000n * XLM - FEE_ACCOUNT_KEEPS, after: 0 }]);
+    expect(c.calls.map((x) => x.fn)).toEqual(["close", "open", "approve"]);
+    expect(c.calls.every((x) => x.payer === F)).toBe(true);
+  });
+
+  it("marks the move with the account's entry count only when the recovered account has an entry to move", async () => {
+    const store = memStore();
+    const c = fakeChain({ ledger: 1234, entries: [entryFor(OLD, { closed: true }), entryFor(OLD, { expires: 999 })] });
+    expect(await feeAccountToMove(ACCOUNT, c.chain, store)).toBe(false);
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
+
+    c.entries.push(entryFor(OLD));
+    expect(await feeAccountToMove(ACCOUNT, c.chain, store)).toBe(true);
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBe(3);
+
+    c.entries[2]!.closed = true;
+    expect(await feeAccountToMove(ACCOUNT, c.chain, store)).toBe(false);
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
+  });
+
+  it("has the move pending while the read at completion has not returned", async () => {
+    const store = memStore();
+    const c = fakeChain({ entries: [entryFor(OLD)] });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const entries = c.chain.entries;
+    const slow: FeeChain = { ...c.chain, entries: async (a) => (await held, entries(a)) };
+    const reading = feeAccountToMove(ACCOUNT, slow, store);
+    // The page is left here: the Fees page still offers the move.
+    expect(feeActions(await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store))).toEqual(["move"]);
+    release();
+    expect(await reading).toBe(true);
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBe(1);
+  });
+
+  it("still offers the move on the Fees page when the read at completion fails", async () => {
+    const store = memStore();
+    const c = fakeChain({ entries: [entryFor(OLD)] });
+    const down: FeeChain = { ...c.chain, latestLedger: async () => Promise.reject(new Error("rpc down")) };
+    expect(await feeAccountToMove(ACCOUNT, down, store)).toBe(true);
+    expect(feeActions(await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store))).toEqual(["move"]);
+  });
+
+  it("neither counts nor closes an entry another passkey's fee account opened after the recovery", async () => {
+    const store = memStore();
+    const c = fakeChain({ entries: [entryFor(OLD)] });
+    await feeAccountToMove(ACCOUNT, c.chain, store);
+    // Later, another device's passkey without PRF turns on its own fee account.
+    const other = await enrollFeeAccount(ACCOUNT, "cd".repeat(32), { chain: c.chain, readPrf: async () => null, store: memStore() });
+    expect(other.index).toBe(1);
+    c.calls.length = 0;
+
+    expect((await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store)).toMove).toBe(1);
+    await moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
+    expect(c.calls.filter((x) => x.fn === "close")).toHaveLength(1);
+    expect(c.entries.map((e) => e.closed)).toEqual([true, false, false]);
+
+    // Once the old entry is closed, the other device's entry is never offered.
+    markFeeAccountMove(ACCOUNT, 1, store);
+    const view = await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store);
+    expect(view.toMove).toBe(0);
+    expect(feeActions(view)).toEqual(["close"]);
+  });
+
+  it("ends the pending move once turning on completes", async () => {
+    const store = memStore();
+    const c = fakeChain({ entries: [entryFor(OLD, { closed: true })] });
+    markFeeAccountMove(ACCOUNT, 1, store);
+    await enrollFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
+  });
+
+  it("refuses to move where no move is pending", async () => {
+    const c = fakeChain({ entries: [entryFor(OLD)] });
+    await expect(
+      moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store: memStore() }),
+    ).rejects.toThrow(/no move pending/);
+    expect(c.calls).toEqual([]);
+  });
+
+  it("keeps an enrolled passkey enrolled when a close of its move does not reach the chain", async () => {
+    const c = fakeChain({ entries: [entryFor(OLD), entryFor(F)], balances: { [F]: 10_000n * XLM } });
+    const execute = c.chain.execute;
+    c.chain.execute = async (account, call, payer) => (call.fn === "close" ? undefined : execute(account, call, payer));
+    const store = memStore();
+    feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(F, "prf-v1", 1), store);
+    markFeeAccountMove(ACCOUNT, 2, store);
+    await expect(
+      moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store }),
+    ).rejects.toThrow(/not closed/);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBe(1);
+  });
+
+  it("closes the replaced passkey's entries first, then opens and approves one for the new fee account", async () => {
+    const c = fakeChain({ entries: [entryFor(OLD, { spent: 3n * XLM }), entryFor(OLD, { closed: true }), entryFor(OTHER)] });
+    const store = memStore();
+    markFeeAccountMove(ACCOUNT, 3, store);
+    const steps: EnrollStep[] = [];
+    const record = await moveFeeAccount(ACCOUNT, PASSKEY, {
+      chain: c.chain,
+      readPrf: async () => PRF,
+      store,
+      onStep: (s) => steps.push(s),
+    });
+
+    expect(c.calls.map((x) => x.fn)).toEqual(["close", "close", "open", "approve"]);
+    expect(c.entries.map((e) => e.closed)).toEqual([true, true, true, false]);
+    expect(record).toMatchObject({ feeAccount: F, index: 3 });
+    // Only the new entry stays live, so the allowance covers its cap alone.
+    expect(c.allowance).toBe(50n * XLM);
+    expect(steps).toEqual(["key", "fund", "close", "close", "open", "approve", "done"]);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBe(3);
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
+  });
+
+  it("finishes a move that stopped after its open landed without opening another", async () => {
+    const c = fakeChain({ entries: [entryFor(OLD), entryFor(F)], balances: { [F]: 10_000n * XLM } });
+    const store = memStore();
+    markFeeAccountMove(ACCOUNT, 1, store);
+    const record = await moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
+    expect(c.calls.map((x) => x.fn)).toEqual(["close", "approve"]);
+    expect(c.calls.every((x) => x.payer === F)).toBe(true);
+    expect(record.index).toBe(1);
+  });
+
+  it("opens nothing and keeps the move pending when a close does not reach the chain", async () => {
+    const c = fakeChain({ entries: [entryFor(OLD)] });
+    const execute = c.chain.execute;
+    c.chain.execute = async (account, call, payer) => (call.fn === "close" ? undefined : execute(account, call, payer));
+    const store = memStore();
+    markFeeAccountMove(ACCOUNT, 1, store);
+    await expect(
+      moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store }),
+    ).rejects.toThrow(/not closed/);
+    expect(c.calls.map((x) => x.fn)).toEqual([]);
+    expect(c.entries).toHaveLength(1);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBeNull();
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBe(1);
+  });
+
+  it("offers the move on the Fees page only while a recovered account has entries to move", async () => {
+    const store = memStore();
+    const c = fakeChain({ entries: [entryFor(OLD)] });
+    expect((await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store)).toMove).toBe(0);
+    markFeeAccountMove(ACCOUNT, 1, store);
+    const pending = await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store);
+    expect(pending.toMove).toBe(1);
+    expect(feeActions(pending)).toEqual(["move"]);
+    c.entries[0]!.closed = true;
+    const moved = await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store);
+    expect(moved.toMove).toBe(0);
+    expect(feeActions(moved)).toEqual(["turn-on"]);
+    // A read that finds nothing left ends the move: a later entry is not offered.
+    expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
+    c.entries.push(entryFor(OTHER));
+    expect((await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store)).toMove).toBe(0);
+  });
+
+  it.each([
+    ["the previous instance", `fee-account-move:${PREVIOUS_BUDGETS}:${ACCOUNT}`],
+    ["the account alone", `fee-account-move:${ACCOUNT}`],
+  ])("leaves the pinned instance's entries alone when a move was marked under %s", async (_name, rest) => {
+    for (const mark of ["1", "Infinity"]) {
+      const store = memStore();
+      store.setItem(nidoKey(rest), mark);
+      const c = fakeChain({ entries: [entryFor(OTHER)] });
+
+      expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
+      const view = await readFeeAccountView(ACCOUNT, PASSKEY, c.chain, store);
+      expect(view.toMove).toBe(0);
+      expect(feeActions(view)).toEqual(["turn-on"]);
+      await expect(
+        moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store }),
+      ).rejects.toThrow(/no move pending/);
+      expect(c.calls).toEqual([]);
+      expect(c.entries.map((e) => e.closed)).toEqual([false]);
+    }
   });
 });

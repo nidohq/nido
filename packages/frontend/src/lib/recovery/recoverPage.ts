@@ -16,6 +16,12 @@
  *    anyone may submit the account's compiler-derived target through the
  *    zero-signer recovery rule.
  *
+ * 5. On a build with the fee account, the replaced passkey's fee account
+ *    may still have budget entries that can refill it: if so the page
+ *    marks a move pending and sends the owner to the Fees page, which
+ *    closes them and opens one for the new passkey
+ *    (`lib/feeAccount/enroll.ts`).
+ *
  * `compromise` (my passkey was stolen) is the same with the enrolled
  * baseline as the source; it needs the baseline published, which the
  * settings page does at enrollment.
@@ -51,6 +57,8 @@ import { deriveRecoveryKey, pqSlotFor, recoveryReplacements, recoverySlots } fro
 import { withPrfRequest } from '../newAccount/hybridSetup.js';
 import { DERIVATION_V1, mainKeyRecord, NoPrf, PrfMismatch, saveMainKeyRecord } from '../pqKey/derive.js';
 import { currentUserAgent, prfCreateGoesToSecurityKeys, prfEvalExtension, prfResult } from '../pqKey/prf.js';
+import { feeAccountEnabled } from '../feeAccount/config.js';
+import { feeAccountToMove } from '../feeAccount/recovery.js';
 
 /** What survives a reload while friends approve: the new passkey and the
  *  attempt it belongs to. The new kit's secret is only ever in the file the
@@ -323,7 +331,18 @@ async function progressCard(
       );
     }
     savePending(account, undefined);
-    body.append(el('a', { class: 'btn primary', href: '/account/' }, 'Open my Nido'));
+    const openNido = el('a', { class: 'btn primary', href: '/account/' }, 'Open my Nido');
+    body.append(openNido);
+    if (feeAccountEnabled()) {
+      void feeAccountToMove(account).then((found) => {
+        if (!found) return;
+        openNido.before(
+          el('p', { style: 'margin:0;font-size:13.5px;' },
+            'Your fee account belonged to the passkey you replaced. Move it to this passkey so the old one can no longer top itself up from your Nido.'),
+          el('a', { class: 'btn acc', href: '/fees/' }, 'Move my fee account'),
+        );
+      });
+    }
     return c;
   }
   if (state === 'Cancelled' || !(await client.attemptLive(account, attemptId))) {
