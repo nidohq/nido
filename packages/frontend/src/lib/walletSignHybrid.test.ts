@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
   cosigner: null as unknown,
   signing: null as unknown,
   required: 1,
+  /** The decoded preimage's kind: classic, or CAP-71's address-bound one. */
+  preimage: 'v1' as 'v1' | 'v2',
 }));
 const selectContextRules = vi.hoisted(() => vi.fn((..._args: unknown[]) => state.signing));
 const computeAuthDigest = vi.hoisted(() => vi.fn((..._args: unknown[]) => new Uint8Array(32).fill(9)));
@@ -32,7 +34,10 @@ vi.mock('@stellar/stellar-sdk', async (orig) => {
       ...sdk.xdr,
       HashIdPreimage: {
         fromXDR: () => ({ toXDR: () => new Uint8Array(4) }),
-        fromXdr: () => ({ type: 'envelopeTypeSorobanAuthorization', sorobanAuthorization: { invocation: 'INVOCATION' } }),
+        fromXdr: () =>
+          state.preimage === 'v2'
+            ? { type: 'envelopeTypeSorobanAuthorizationWithAddress', sorobanAuthorizationWithAddress: { invocation: 'INVOCATION' } }
+            : { type: 'envelopeTypeSorobanAuthorization', sorobanAuthorization: { invocation: 'INVOCATION' } },
       },
     },
   };
@@ -140,6 +145,15 @@ describe('signAuthEntry on a hybrid account', () => {
 describe('signAuthEntry rule selection', () => {
   beforeEach(() => {
     state.cosigner = null;
+    state.preimage = 'v1';
+  });
+
+  it("chooses the rules from a CAP-71 address-bound entry's contexts too", async () => {
+    state.preimage = 'v2';
+    await signAuthEntryXdr({ account: ACCOUNT, authEntryXdr: 'AAAA' });
+
+    expect(selectContextRules).toHaveBeenCalledWith(CONFIG, ACCOUNT, KEY, CONTEXTS, 90);
+    expect(computeAuthDigest.mock.calls.at(-1)![2]).toEqual([2]);
   });
 
   it("chooses the rules from the entry's contexts, and the digest binds them", async () => {

@@ -642,11 +642,16 @@ export async function signAuthEntryXdr(args: { account: string; authEntryXdr: st
   const expiry = authEntryExpiryProblem(checked.review.expirationLedger, ledger);
   if (expiry) throw new Error(expiry);
   const preimage = xdr.HashIdPreimage.fromXDR(args.authEntryXdr, 'base64');
-  // reviewAuthEntry refused every other preimage type above.
+  // The classic preimage or CAP-71's address-bound one (bound to this
+  // account); reviewAuthEntry refused every other preimage type above.
   const authorization = xdr.HashIdPreimage.fromXdr(args.authEntryXdr, 'base64');
-  if (authorization.type !== 'envelopeTypeSorobanAuthorization') {
-    throw new Error("This isn't a Soroban authorization entry, so Nido won't sign it.");
-  }
+  const invocation =
+    authorization.type === 'envelopeTypeSorobanAuthorization'
+      ? authorization.sorobanAuthorization.invocation
+      : authorization.type === 'envelopeTypeSorobanAuthorizationWithAddress'
+        ? authorization.sorobanAuthorizationWithAddress.invocation
+        : null;
+  if (!invocation) throw new Error("This isn't a Soroban authorization entry, so Nido won't sign it.");
 
   // The rule each context signs under, as signTransaction chooses them
   // (selectContextRules): one scoped to the context's contract, else an
@@ -658,7 +663,7 @@ export async function signAuthEntryXdr(args: { account: string; authEntryXdr: st
     await readAccountConfiguration(args.account),
     args.account,
     cred.publicKey,
-    authContexts(authorization.sorobanAuthorization.invocation),
+    authContexts(invocation),
     ledger,
   );
   if (!signing) {
