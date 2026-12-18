@@ -8,7 +8,7 @@
 // everything here pure (no RPC, no DOM) so it unit-tests like policyView.
 
 import type { PolicyDoc, Rule, SignerDecl } from '@nidohq/passkey-sdk';
-import { renameLegacyOwner } from './docDraft.js';
+import { isAdminRule, renameLegacyOwner } from './docDraft.js';
 import { truncate } from './policyView.js';
 import { ruleRecipient } from './reviewText.js';
 
@@ -47,7 +47,7 @@ export interface DocRuleView {
   name: string;
   /** "One contract" / "This account" heading. */
   scopeLabel: string;
-  /** Target contract address, or null for self-admin. */
+  /** Target contract address, or null for self-admin and any-contract. */
   contract: string | null;
   /** The doc's own signer ids for this rule, in doc order. */
   signerIds: string[];
@@ -65,7 +65,8 @@ export interface DocRuleView {
   /** The one address the rule's `transfer` may pay (an `address-eq` on
    *  argument 1), or null. */
   recipient: string | null;
-  /** True for the ADMIN shape: policy-free cap-free self-admin authority
+  /** True for the ADMIN shape (`docDraft.isAdminRule`): policy-free
+   *  cap-free self-admin or any-contract authority
    *  (bare `all` principals, no functions/args/cap/expiry). The inspector
    *  folds these into one "Admin keys" list — any admin may act. */
   isAdmin: boolean;
@@ -82,7 +83,8 @@ export type PermissionPart = string | { fn: string };
 
 export function describeDocRule(rule: Rule): DocRuleView {
   const contract = rule.scope.type === 'contract' ? rule.scope.address : null;
-  const scopeLabel = contract === null ? 'This account' : 'One contract';
+  const anyContract = rule.scope.type === 'any-contract';
+  const scopeLabel = anyContract ? 'Any contract' : contract === null ? 'This account' : 'One contract';
   const signerIds = rule.principals.type === 'self-authenticating' ? [] : rule.principals.signers;
   const quorumLabel =
     rule.principals.type === 'threshold'
@@ -97,14 +99,8 @@ export function describeDocRule(rule: Rule): DocRuleView {
       ? { limit: rule.cap.limit, periodLedgers: rule.cap['period-ledgers'] }
       : null;
 
-  const parts = docPermissionParts({ rule, contract, signerIds, functions });
-  const isAdmin =
-    rule.scope.type === 'self-admin' &&
-    rule.principals.type === 'all' &&
-    rule.functions === undefined &&
-    rule.args === undefined &&
-    rule.cap === undefined &&
-    rule['not-after-ledger'] === undefined;
+  const parts = docPermissionParts({ rule, contract, anyContract, signerIds, functions });
+  const isAdmin = isAdminRule(rule);
 
   return {
     name: rule.name,
@@ -136,6 +132,7 @@ function signerPhrase(rule: Rule, signerIds: string[]): string {
 function docPermissionParts(args: {
   rule: Rule;
   contract: string | null;
+  anyContract: boolean;
   signerIds: string[];
   functions: string[] | null;
 }): PermissionPart[] {
@@ -144,7 +141,11 @@ function docPermissionParts(args: {
     args.functions === null
       ? ['call any function']
       : ['call ', ...args.functions.flatMap((fn, i): PermissionPart[] => (i === 0 ? [{ fn }] : [', ', { fn }]))];
-  const where = args.contract === null ? 'on this account' : `on ${truncate(args.contract)}`;
+  const where = args.anyContract
+    ? 'on this account or any other contract'
+    : args.contract === null
+      ? 'on this account'
+      : `on ${truncate(args.contract)}`;
   return [`${who} can `, ...what, ` ${where}.`];
 }
 

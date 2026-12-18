@@ -368,7 +368,7 @@ import { NETWORK_LABEL } from "../../lib/network";
     perch,
     feeAccount as sdkFeeAccount,
   } from "@nidohq/passkey-sdk";
-  import { fetchFactoryAddress } from "../../lib/policyChainFetch.js";
+  import { fetchAdminScope, fetchFactoryAddress } from "../../lib/policyChainFetch.js";
   import { newAccountRefusal, setupAddressMismatch } from "../../lib/newAccount/deployGuard";
   import { onApex, removeOnApex, reserveOnApex } from "../../lib/registry/apexRegistry";
   import { accountDeployed, verifyNewNidoAccount } from "../../lib/newAccount/verifyNewAccount";
@@ -1713,6 +1713,9 @@ import { NETWORK_LABEL } from "../../lib/network";
           network: NETWORK_PASSPHRASE,
           webauthnVerifier: perchDeployment()!.webauthnVerifier,
           passkeyHex: buf2hex(passkeyPublicKey!),
+          // The constructor's admin rule shape (any-contract from Perch
+          // account interface 5 on), read off the account.
+          adminScope: await fetchAdminScope(contractId!),
           plan,
           landed: (record) =>
             verifyHybridSetup(contractId!, passkeyPublicKey!, record).then(

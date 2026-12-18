@@ -232,6 +232,22 @@ function validateRule(rule: Rule, declared: Set<string>, push: Push) {
       `rule "${r}": contract scope address "${rule.scope.address}" is not a C-address strkey`,
     );
   }
+  // An any-contract rule reaches the account itself, so it must be an admin
+  // rule: `all` principals and no other limit (rule-eval's `is_admin_rule`).
+  if (
+    rule.scope.type === 'any-contract' &&
+    (rule.principals.type !== 'all' ||
+      rule.functions !== undefined ||
+      rule.args !== undefined ||
+      rule['not-after-ledger'] !== undefined ||
+      rule.cap !== undefined ||
+      rule['auth-root'] !== undefined)
+  ) {
+    push(
+      'AnyContractNotAdmin',
+      `rule "${r}": an any-contract rule must be an admin rule (\`all\` principals, no functions, args, not-after-ledger, cap or auth-root)`,
+    );
+  }
 
   const p = rule.principals;
   if (p.type === 'all') {
@@ -343,7 +359,7 @@ function validateRule(rule: Rule, declared: Set<string>, push: Push) {
         );
       }
     } else {
-      push('CapWithoutToken', `rule "${r}": a cap needs a contract scope (no token to meter on self-admin)`);
+      push('CapWithoutToken', `rule "${r}": a cap needs a contract scope (no token to meter on ${rule.scope.type})`);
     }
   }
 }

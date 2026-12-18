@@ -136,6 +136,7 @@ import Icon from '../../../components/Icon.astro';
   import { canTransfer } from '../../../lib/policy/reviewText.js';
   import {
     adminBaseline,
+    liveAdminPasskey,
     upsertSessionRules,
     validateSessionDocDraft,
     type DocLimits,
@@ -146,7 +147,6 @@ import Icon from '../../../components/Icon.astro';
   import { renderDocDiffHtml, renderDocPreviewHtml } from '../../../components/PolicyInspector.js';
   import { fetchAppliedDocument, fetchDocLimits, fetchDocSurface } from '../../../lib/policy/docPolicyFetch.js';
   import { fetchDefaultRuleAuthInfo, fetchVerifierAddress } from '../../../lib/policyChainFetch.js';
-  import { bytesToHex } from '../../../lib/policy/policyView.js';
   import { PERIOD_LEDGERS, stroopsFromXlm, type LimitPeriod } from '../../../lib/spendingLimitParams.js';
   import { stroopsToXlm } from '../../../lib/money.js';
   import { stashSignRequest, httpOrigin, type SignRequest } from '../../../lib/signing/signRequest';
@@ -361,8 +361,8 @@ import Icon from '../../../components/Icon.astro';
 
   // The merge baseline and the diff's "before" side: the applied document,
   // or — on a first apply — the synthesized owner-admin baseline (apply_doc
-  // replaces EVERY rule and refuses docs without a policy-free self-admin
-  // rule, so the account's own passkey must ride along from the start).
+  // replaces EVERY rule and refuses docs without a policy-free admin rule,
+  // so the account's own passkey must ride along from the start).
   // Doc-only writes: an account without the apply_doc surface cannot take
   // this grant at all, so the flow refuses up front rather than at /sign/.
   let baselineDoc: PolicyDoc | null = null;
@@ -406,17 +406,13 @@ import Icon from '../../../components/Icon.astro';
             // First apply: anchor the anti-brick admin rule on the
             // account's live primary passkey (the constructor default rule).
             baselineRevision = (await fetchAppliedDocument(account)).revision;
-            const info = await fetchDefaultRuleAuthInfo(account);
-            const passkey = info.externalSigners[0];
-            if (passkey === undefined) {
+            const admin = liveAdminPasskey(account, await fetchDefaultRuleAuthInfo(account));
+            if (admin === undefined) {
               refuse(
                 "Could not read the account's primary passkey — a first document must carry it.",
               );
             } else {
-              baselineDoc = adminBaseline(
-                { verifier: passkey.verifier, publicKeyHex: bytesToHex(passkey.publicKey) },
-                NETWORK_PASSPHRASE,
-              );
+              baselineDoc = adminBaseline(admin, NETWORK_PASSPHRASE);
               isFirstApply = true;
             }
           }

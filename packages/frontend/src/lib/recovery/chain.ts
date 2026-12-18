@@ -18,7 +18,7 @@ import { loadCredential, parsePolicyDocJson, perch, type PolicyDoc } from '@nido
 import { NETWORK_PASSPHRASE, RPC_URL, latestLedgerSequence } from '../network.js';
 import { NO_DEVICE_PASSKEY } from '../devicePasskey.js';
 import { adminBaseline } from '../policy/docDraft.js';
-import { fetchVerifierAddress } from '../policyChainFetch.js';
+import { fetchAdminScope, fetchVerifierAddress } from '../policyChainFetch.js';
 import { applyDocWithPasskey, signAndSubmit } from '../primaryPasskeySigner.js';
 import { submitGuardianOp, submitPermissionlessOp } from '../recoverySubmit.js';
 import { requireDeployment } from './deployment.js';
@@ -79,7 +79,8 @@ export async function currentOrFirstDoc(account: string): Promise<{ doc: PolicyD
   if (canonical) return { doc: parsePolicyDocJson(canonical), revision };
   const cred = loadCredential(account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
-  const doc = adminBaseline({ verifier: await fetchVerifierAddress(account), publicKeyHex: cred.publicKey }, NETWORK_PASSPHRASE);
+  const [verifier, scope] = await Promise.all([fetchVerifierAddress(account), fetchAdminScope(account)]);
+  const doc = adminBaseline({ verifier, publicKeyHex: cred.publicKey, scope }, NETWORK_PASSPHRASE);
   return { doc, revision };
 }
 

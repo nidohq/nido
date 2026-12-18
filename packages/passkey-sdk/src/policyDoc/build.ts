@@ -11,11 +11,12 @@
  * helpers don't cover.
  */
 
-import { requestToPolicyDoc } from '@stellar-registry/perch';
+import { delegated, external, named, policy, requestToPolicyDoc } from '@stellar-registry/perch';
 import type {
   Permission,
   PolicyDoc,
   SignerDecl,
+  SignerSpec,
 } from '@stellar-registry/perch';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import type { LoweredCap } from './types.js';
@@ -66,6 +67,59 @@ export function buildPolicyDoc(req: {
     signers: req.signers.map(toSignerDecl),
     permissions: req.permissions,
   });
+}
+
+/**
+ * The two shapes of an account's admin rule (Perch `docs/account-interface.md`,
+ * "Constructor"): `self-admin`, scoped to the account itself, which every
+ * account built before Perch account interface 5 installs; and
+ * `any-contract`, every contract but the account's recovery contracts (the
+ * account included), which the constructor installs from interface 5 on.
+ * Both are full owner authority. An account keeps the shape it has: Nido
+ * never migrates one to the other.
+ */
+export type AdminScope = 'self-admin' | 'any-contract';
+
+/**
+ * The admin-rule shape of an installed rule scoped to `contract` (null for
+ * OZ's `Default`, a rule scoped to no one contract) on `account`:
+ * `any-contract` for a `Default` rule, `self-admin` for one scoped to the
+ * account itself, and undefined for a rule scoped to another contract,
+ * which is no admin rule.
+ */
+export function installedAdminScope(contract: string | null, account: string): AdminScope | undefined {
+  if (contract === null) return 'any-contract';
+  return contract === account ? 'self-admin' : undefined;
+}
+
+function toSignerSpec(s: NidoSigner): SignerSpec {
+  if (s.kind === 'delegated') return delegated(s.address);
+  const decl = toSignerDecl(s) as { verifier: string; 'verifier-name'?: string; key: string };
+  return decl['verifier-name'] === undefined
+    ? external(decl.verifier, decl.key)
+    : named(decl['verifier-name'], decl.verifier, decl.key);
+}
+
+/**
+ * An account document holding one admin rule `name` (default `admin`), its
+ * one signer `signer`, in the admin shape `scope`. Built with perch's
+ * builder, since perch's request surface (`requestToPolicyDoc`, behind
+ * {@link buildPolicyDoc}) has no any-contract permission. Throws on any
+ * schema violation, fail-closed.
+ */
+export function adminDoc(opts: {
+  network?: string;
+  signer: NidoSigner;
+  scope: AdminScope;
+  name?: string;
+}): PolicyDoc {
+  const b = policy();
+  if (opts.network !== undefined) b.network(opts.network);
+  b.signer(opts.signer.id, toSignerSpec(opts.signer));
+  b.rule(opts.name ?? 'admin', (r) =>
+    (opts.scope === 'any-contract' ? r.anyContract() : r.selfAdmin()).signedBy(opts.signer.id),
+  );
+  return b.build();
 }
 
 /**

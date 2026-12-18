@@ -13,7 +13,7 @@ const APP_ADDRESS = 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ';
 
 const XLM = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';
 
-const baseline = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY }, Networks.TESTNET);
+const baseline = adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' }, Networks.TESTNET);
 
 function grant(current: PolicyDoc, name: string, signer: 'passkey' | 'address' = 'passkey'): PolicyDoc {
   return upsertSessionRule(

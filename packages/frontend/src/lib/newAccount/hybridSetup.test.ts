@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
-import { docHash, perch } from '@nidohq/passkey-sdk';
+import { docHash, perch, type AdminScope } from '@nidohq/passkey-sdk';
 import { adminBaseline } from '../policy/docDraft';
 import { DERIVATION_V1, deriveMainKey, loadMainKeyRecord, NoPrf, PrfMismatch } from '../pqKey/derive';
 import { withMainPqKey } from '../pqKey/hybrid';
@@ -218,6 +218,7 @@ describe('planMainKey', () => {
         network: NETWORK,
         webauthnVerifier: perch.TESTNET.webauthnVerifier,
         passkeyHex: PASSKEY,
+        adminScope: 'any-contract',
         plan,
         landed: async () => false,
         apply,
@@ -280,6 +281,7 @@ describe('enrolMainKey: the first document, approved by the second read', () => 
     network: NETWORK,
     webauthnVerifier: perch.TESTNET.webauthnVerifier,
     passkeyHex: PASSKEY,
+    adminScope: 'any-contract' as AdminScope,
     plan,
     landed,
     apply,
@@ -308,7 +310,7 @@ describe('enrolMainKey: the first document, approved by the second read', () => 
     const { apply, submitted } = applyWith(Uint8Array.from(prf));
     await enrolMainKey(args(apply, store));
     const expected = withMainPqKey(
-      adminBaseline({ verifier: perch.TESTNET.webauthnVerifier, publicKeyHex: PASSKEY }, NETWORK),
+      adminBaseline({ verifier: perch.TESTNET.webauthnVerifier, publicKeyHex: PASSKEY, scope: 'any-contract' }, NETWORK),
       'admin',
       VERIFIER,
       plan.key.commitment,
@@ -317,6 +319,18 @@ describe('enrolMainKey: the first document, approved by the second read', () => 
     const record = loadMainKeyRecord(ACCOUNT, store)!;
     expect(record.commitment).toBe(bytesToHex(plan.key.commitment));
     expect(record.info).toBe('nido/mldsa/main/v1');
+  });
+
+  it('keeps a self-admin baseline on an account built before the any-contract admin rule', async () => {
+    const { apply, submitted } = applyWith(Uint8Array.from(prf));
+    await enrolMainKey({ ...args(apply), adminScope: 'self-admin' });
+    const expected = withMainPqKey(
+      adminBaseline({ verifier: perch.TESTNET.webauthnVerifier, publicKeyHex: PASSKEY, scope: 'self-admin' }, NETWORK),
+      'admin',
+      VERIFIER,
+      plan.key.commitment,
+    );
+    expect(submitted).toEqual([docHash(expected)]);
   });
 
   it('refuses a different second read: nothing submitted, nothing kept', async () => {
@@ -396,19 +410,33 @@ describe('enrolMainKey: the first document, approved by the second read', () => 
 describe('checkHybridSetup: resuming after the first document landed', () => {
   const key = deriveMainKey(prf, DERIVATION_V1);
   const record = { commitment: bytesToHex(key.commitment), ...VERIFIER };
-  const doc = hybridFirstDoc({
-    network: NETWORK,
-    webauthnVerifier: perch.TESTNET.webauthnVerifier,
-    passkeyHex: PASSKEY,
-    verifier: VERIFIER,
-    commitment: key.commitment,
-  });
+  const firstDoc = (adminScope: AdminScope) =>
+    hybridFirstDoc({
+      network: NETWORK,
+      webauthnVerifier: perch.TESTNET.webauthnVerifier,
+      passkeyHex: PASSKEY,
+      adminScope,
+      verifier: VERIFIER,
+      commitment: key.commitment,
+    });
+  const doc = firstDoc('any-contract');
   const expect_ = { account: ACCOUNT, adminKey: hexToBytes(PASSKEY), network: NETWORK, deployment: perch.TESTNET, record };
   const code = { wasmHash: perch.TESTNET.accountWasmHash };
+  // The account's `admin` rule as `configuration()` reports it: scoped to
+  // no one contract (the any-contract rule kept at id 0) unless given.
+  const adminRule = (contract: string | null) => ({
+    id: 0,
+    recovery: false,
+    name: 'admin',
+    contract,
+    validUntil: null,
+    signers: [],
+    policies: [],
+  });
   const config = (over: Partial<perch.AccountConfiguration> = {}): perch.AccountConfiguration => ({
     revision: 1n,
     docHash: hexToBytes(docHash(doc)),
-    rules: [],
+    rules: [adminRule(null)],
     recoveryController: null,
     recoveryRule: null,
     gate: null,
@@ -423,6 +451,17 @@ describe('checkHybridSetup: resuming after the first document landed', () => {
 
   it("accepts exactly this device's first document", () => {
     expect(checkHybridSetup(expect_, code, config())).toBeNull();
+  });
+
+  it('reads the first document’s admin shape off the account’s admin rule', () => {
+    // An account built before the any-contract admin rule: its first
+    // document kept a self-admin `admin`.
+    const selfAdmin = config({ docHash: hexToBytes(docHash(firstDoc('self-admin'))), rules: [adminRule(ACCOUNT)] });
+    expect(checkHybridSetup(expect_, code, selfAdmin)).toBeNull();
+    // A hash of the other shape's document is not this device's.
+    expect(checkHybridSetup(expect_, code, config({ rules: [adminRule(ACCOUNT)] }))).toBe('configured');
+    // No admin rule at all.
+    expect(checkHybridSetup(expect_, code, config({ rules: [adminRule('COTHER')] }))).toBe('rules');
   });
 
   it('refuses any other state of the account', () => {

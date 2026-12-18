@@ -137,7 +137,7 @@ describe('upsertSessionRule', () => {
 
   it('first apply: upserts into the owner-admin baseline (anti-brick rule rides along)', () => {
     const baseline = adminBaseline(
-      { verifier: VERIFIER, publicKeyHex: OWNER_KEY },
+      { verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' },
       Networks.TESTNET,
     );
     const { doc, signerId } = upsertSessionRule(baseline, draft, Networks.TESTNET);
@@ -194,7 +194,7 @@ describe('upsertSessionRule', () => {
 
   it('refuses a cross-network update', () => {
     const bound = adminBaseline(
-      { verifier: VERIFIER, publicKeyHex: OWNER_KEY },
+      { verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope: 'self-admin' },
       Networks.TESTNET,
     );
     expect(() => upsertSessionRule(bound, draft, 'Other Net')).toThrow(/bound to/);
@@ -274,5 +274,14 @@ describe('diffRuleFields — transfer recipient', () => {
         permissions: [{ name: 'pay', on: { contract: TARGET }, by: ['admin'], functions: ['approve'], ...(args ? { args } : {}) }],
       }).rules[0]!;
     expect(diffRuleFields(approve(), approve(only(TARGET2)))).toEqual(['argument conditions changed']);
+  });
+});
+
+describe('diffRuleFields — admin rule shape', () => {
+  it('shows a change between the self-admin and any-contract shapes', () => {
+    const rule = (scope: 'self-admin' | 'any-contract') =>
+      adminBaseline({ verifier: VERIFIER, publicKeyHex: OWNER_KEY, scope }, Networks.TESTNET).rules[0]!;
+    expect(diffRuleFields(rule('self-admin'), rule('any-contract'))).toEqual(['scope: this account → any contract']);
+    expect(diffRuleFields(rule('any-contract'), rule('any-contract'))).toEqual([]);
   });
 });

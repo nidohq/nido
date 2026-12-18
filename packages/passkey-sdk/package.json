@@ -39,7 +39,7 @@
     "@nidohq/spending-limit-policy": "^0.1.0",
     "@noble/curves": "^2.2.0",
     "@noble/hashes": "^2.2.0",
-    "@stellar-registry/perch": "0.5.0",
+    "@stellar-registry/perch": "0.6.0",
     "@stellar-registry/perch-interpreter": "^0.2.0",
     "@stellar-registry/perch-zk": "0.2.0"
   },

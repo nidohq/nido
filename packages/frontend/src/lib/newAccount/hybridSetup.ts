@@ -33,7 +33,7 @@
  */
 
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { docHash, perch, type PolicyDoc } from '@nidohq/passkey-sdk';
+import { docHash, installedAdminScope, perch, type AdminScope, type PolicyDoc } from '@nidohq/passkey-sdk';
 import { adminBaseline } from '../policy/docDraft';
 import {
   confirmSecondRead,
@@ -257,18 +257,24 @@ export function expectsHybrid(args: {
   );
 }
 
-/** The account's first document: the factory's passkey admin, with the
- *  derived key beside it, `all[admin, pq]`. Deterministic, so a resumed setup
- *  recognises it by hash. */
+/** The account's first document: the factory's passkey admin, in the shape
+ *  the account's constructor installed (`adminScope`: any-contract from
+ *  Perch account interface 5 on), with the derived key beside it,
+ *  `all[admin, pq]`. Deterministic, so a resumed setup recognises it by
+ *  hash. */
 export function hybridFirstDoc(args: {
   network: string;
   webauthnVerifier: string;
   passkeyHex: string;
+  adminScope: AdminScope;
   verifier: PublishedVerifier;
   commitment: Uint8Array;
 }): PolicyDoc {
   return withMainPqKey(
-    adminBaseline({ verifier: args.webauthnVerifier, publicKeyHex: args.passkeyHex }, args.network),
+    adminBaseline(
+      { verifier: args.webauthnVerifier, publicKeyHex: args.passkeyHex, scope: args.adminScope },
+      args.network,
+    ),
     PASSKEY_ID,
     args.verifier,
     args.commitment,
@@ -304,6 +310,8 @@ export async function enrolMainKey(args: {
   network: string;
   webauthnVerifier: string;
   passkeyHex: string;
+  /** The shape of the account's live admin rule (`fetchAdminScope`). */
+  adminScope: AdminScope;
   plan: Extract<MainKeyPlan, { kind: 'hybrid' }>;
   /** Whether the account holds exactly the first document `record`
    *  describes (`verifyHybridSetup`). */
@@ -318,6 +326,7 @@ export async function enrolMainKey(args: {
     network: args.network,
     webauthnVerifier: args.webauthnVerifier,
     passkeyHex: args.passkeyHex,
+    adminScope: args.adminScope,
     verifier: args.plan.verifier,
     commitment: args.plan.key.commitment,
   });
@@ -345,7 +354,9 @@ export async function enrolMainKey(args: {
  * Pure: whether `configuration` is exactly the account `enrolMainKey` leaves
  * for `record`: the deployment's account code and infra, revision 1, the
  * first document's hash, and no recovery or freeze. `null` when it is, else
- * the first way it differs (as `perch.checkNewAccount` names them).
+ * the first way it differs (as `perch.checkNewAccount` names them). The
+ * first document's admin shape is read off the account's `admin` rule
+ * (`installedAdminScope`); the hash check then binds the whole document.
  */
 export function checkHybridSetup(
   expect: {
@@ -368,10 +379,14 @@ export function checkHybridSetup(
   ) {
     return 'infra';
   }
+  const admin = c.rules.find((r) => !r.recovery && r.name === 'admin');
+  const adminScope = admin && installedAdminScope(admin.contract, expect.account);
+  if (!adminScope) return 'rules';
   const doc = hybridFirstDoc({
     network: expect.network,
     webauthnVerifier: deployment.webauthnVerifier,
     passkeyHex: bytesToHex(expect.adminKey),
+    adminScope,
     verifier: { verifier: expect.record.verifier, verifierName: expect.record.verifierName },
     commitment: hexToBytes32(expect.record.commitment),
   });

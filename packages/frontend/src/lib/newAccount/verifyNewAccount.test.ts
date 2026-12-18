@@ -38,6 +38,7 @@ function hybrid(commitment = key.commitment, over: Partial<perch.AccountConfigur
     network: T.network,
     webauthnVerifier: T.webauthnVerifier,
     passkeyHex: PASSKEY,
+    adminScope: 'self-admin',
     verifier: VERIFIER,
     commitment,
   });

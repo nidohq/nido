@@ -51,22 +51,22 @@ soroban-sdk-tools = "0.1.5"
 # tracked files (the smart account's build-time pins are committed in Perch),
 # so cargo needs no submodule. All Perch crates come from the one rev so their
 # types unify.
-perch-account = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-smart-account = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-recovery = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-recovery-interface = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-doc-compiler = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-interpreter = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-spending-limit = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-zk-pool = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-zk-adapter = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-zk-prover = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-zk-primitives = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-ir = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
-perch-registry-resolve = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
+perch-account = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
+perch-smart-account = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
+perch-recovery = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
+perch-recovery-interface = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
+perch-doc-compiler = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
+perch-interpreter = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
+perch-spending-limit = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
+perch-zk-pool = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
+perch-zk-adapter = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
+perch-zk-prover = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
+perch-zk-primitives = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
+perch-ir = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
+perch-registry-resolve = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
 # Test-only: deploys stub verifiers where perch/verifiers would, which the
 # account constructor requires of an admin passkey's verifier.
-perch-testkit = { git = "https://github.com/stellar-registry/perch", rev = "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c" }
+perch-testkit = { git = "https://github.com/stellar-registry/perch", rev = "ac7b9e20ebb0f0da3641c220018d1577f8a0e899" }
 
 [profile.release]
 overflow-checks = true

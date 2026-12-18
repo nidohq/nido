@@ -330,7 +330,10 @@ async function guardianRuleOf(account: string, controller: string): Promise<stri
 /** `doc` with a rule letting its admin signers act at `controller`, beside
  *  any guardian rules it holds for other controllers. */
 function withGuardianRule(doc: PolicyDoc, controller: string): { doc: PolicyDoc; name: string } {
-  const admin = doc.rules.find((r) => r.scope.type === 'self-admin' && r.principals.type === 'all');
+  // The admin rule in either shape. An any-contract admin never authorizes
+  // the guardian approvals (`submit_guardian`, `approve_change`), so the
+  // guardian rule is needed either way.
+  const admin = doc.rules.find((r) => r.scope.type !== 'contract' && r.principals.type === 'all');
   if (!admin || admin.principals.type !== 'all') throw new Error('No admin rule to copy signers from.');
   const name = newGuardianRuleName(doc.rules.map((r) => r.name), controller);
   return {

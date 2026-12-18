@@ -10,7 +10,8 @@
 //   account's applied document.
 // - **Admin keys** — enroll another ADMIN key (a brand-new passkey created
 //   via the WebAuthn ceremony, or a pasted external/delegated key) as a
-//   policy-free self-admin rule — the same shape the contract's anti-brick
+//   policy-free admin rule (self-admin or any-contract, as the account's
+//   admin rules already are) — the same shape the contract's anti-brick
 //   check requires — or remove one (never the last: the account must keep
 //   an admin authority, and the contract would refuse such a document).
 //
@@ -42,6 +43,7 @@ import {
   adminRules,
   nextAdminRuleName,
   adminBaseline,
+  liveAdminPasskey,
   HYBRID_ADMIN_NOTE,
   hybridEditProblem,
   recoveryEditProblem,
@@ -72,7 +74,7 @@ export function mountPolicyBuilder(container: HTMLElement, opts: BuilderOptions)
   // The merge baseline for every submit and the diff's "before" side:
   // the applied document, or — on a first apply — the synthesized
   // admin baseline (apply_doc replaces EVERY rule and refuses docs
-  // without a policy-free self-admin rule, so the account's own passkey
+  // without a policy-free admin rule, so the account's own passkey
   // must ride along from the start).
   let baselineDoc: PolicyDoc | null = null;
   /** The configuration revision `baselineDoc` was read at: every submit
@@ -115,16 +117,12 @@ export function mountPolicyBuilder(container: HTMLElement, opts: BuilderOptions)
         // First apply: anchor the anti-brick admin rule on the account's
         // live primary passkey (the constructor default rule).
         baselineRevision = (await fetchAppliedDocument(opts.account)).revision;
-        const info = await fetchDefaultRuleAuthInfo(opts.account);
-        const passkey = info.externalSigners[0];
-        if (passkey === undefined) {
+        const admin = liveAdminPasskey(opts.account, await fetchDefaultRuleAuthInfo(opts.account));
+        if (admin === undefined) {
           baselineBlocked =
             "Could not read the account's primary passkey — a first document must carry it (anti-brick).";
         } else {
-          baselineDoc = adminBaseline(
-            { verifier: passkey.verifier, publicKeyHex: bytesToHex(passkey.publicKey) },
-            NETWORK_PASSPHRASE,
-          );
+          baselineDoc = adminBaseline(admin, NETWORK_PASSPHRASE);
           isFirstApply = true;
         }
       }
@@ -418,7 +416,7 @@ export function mountPolicyBuilder(container: HTMLElement, opts: BuilderOptions)
         <p class="mut" style="font-size:12.5px;margin:0 0 4px;line-height:1.55;">
           <strong>Any</strong> of the keys below can act for this account on
           its own — each holds independent full authority (one policy-free
-          self-admin rule per key in the document). Add a backup passkey or
+          admin rule per key in the document). Add a backup passkey or
           another device's key; remove one when it should no longer control
           the account.
         </p>

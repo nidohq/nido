@@ -24,7 +24,7 @@ import {
   type PolicyDoc,
   nidoKey,
 } from '@nidohq/passkey-sdk';
-import { resolveSignerRule } from './policyChainFetch.js';
+import { resolveSignerRule, signerRuleRef } from './policyChainFetch.js';
 import { NO_DEVICE_PASSKEY } from './devicePasskey.js';
 import { mainKeyCosigner, otherDeviceHint } from './pqKey/cosign';
 import { prfEvalExtension, prfResult } from './pqKey/prf';
@@ -517,7 +517,7 @@ export async function applyDocWithPasskey(args: {
       },
     },
     {
-      rule: { name: signer.ruleName, scope: { type: 'self-admin' } },
+      rule: signerRuleRef(signer, args.account),
       approvalValidUntil: args.approvalValidUntil ?? 0,
     },
   );

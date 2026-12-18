@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
+import { Buffer } from "buffer";
+import { StrKey } from "@stellar/stellar-sdk";
+import { decodeConfiguration, selectRules, type Snapshot } from "@stellar-registry/perch";
 import {
   chainRuleOf,
+  isOwnAdminRule,
   NoRuleForContract,
   parseRule,
   RulesNeedDifferentApprovals,
@@ -8,6 +12,7 @@ import {
   SelfCallRefused,
   selectRemovableSigner,
   selectSignerRule,
+  signerRuleRef,
 } from "./policyChainFetch.js";
 import type { ChainSigner } from "@nidohq/passkey-sdk";
 
@@ -154,6 +159,7 @@ describe("signer-rule selection over configuration()", () => {
     expect(selectSignerRule(config, account, hex(key(1)))).toEqual({
       ruleId: 14,
       ruleName: "admin",
+      contract: account,
       verifier: "CVERIFIER",
       signers: [{ kind: "external", verifier: "CVERIFIER", key: key(1) }],
       revision: 7n,
@@ -319,5 +325,80 @@ describe("per-context rule selection for a dApp's authorization entry", () => {
 
   it("views an any-contract rule as a default-context rule", () => {
     expect(chainRuleOf(rule(5, "admin-any", null, [key(1)])).contextType).toEqual({ kind: "default" });
+  });
+});
+
+// A new account (Perch account interface 5): its constructor installs rule 0,
+// `admin`, as the any-contract admin rule, which `configuration()` reports
+// with context type `Default`. Read here through the pinned perch-js decoder,
+// as `readAccountConfiguration` reads it.
+describe("a new account's any-contract admin rule", () => {
+  const account = StrKey.encodeContract(Buffer.alloc(32, 0x41));
+  const verifier = StrKey.encodeContract(Buffer.alloc(32, 0x42));
+  const game = StrKey.encodeContract(Buffer.alloc(32, 0x43));
+  const passkey = Buffer.alloc(65, 4);
+  const owner = passkey.toString("hex");
+  const config = decodeConfiguration({
+    revision: 0n,
+    doc_hash: undefined,
+    rules: [
+      {
+        id: 0,
+        recovery: false,
+        name: "admin",
+        context_type: { tag: "Default", values: undefined },
+        valid_until: undefined,
+        auth_root: undefined,
+        signers: [{ tag: "External", values: [verifier, passkey] }],
+        policies: [],
+      },
+    ],
+    recovery_controller: undefined,
+    recovery_rule: undefined,
+    gate: [],
+    recovery_generation: 0n,
+    infra: { doc_compiler: verifier, interpreter: verifier, spending_limit: verifier },
+  });
+
+  it("is the account's own admin rule", () => {
+    expect(config.rules[0]!.contract).toBeNull();
+    expect(isOwnAdminRule(config.rules[0]!, account)).toBe(true);
+    expect(isOwnAdminRule({ ...config.rules[0]!, contract: game }, account)).toBe(false);
+  });
+
+  it("still refuses a dApp's call on the account itself, before choosing a rule", () => {
+    for (const contexts of [
+      [{ contract: account, function: "apply_doc" }],
+      [{ contract: game, function: "play" }, { contract: account, function: "execute" }],
+    ]) {
+      expect(() => selectContextRules(config, account, owner, contexts, 100)).toThrow(SelfCallRefused);
+    }
+  });
+
+  it("signs a dApp's call on another contract under the admin rule", () => {
+    expect(selectContextRules(config, account, owner, [{ contract: game, function: "play" }], 100)).toEqual({
+      ruleIds: [0],
+      rules: [config.rules[0]],
+      verifier,
+      revision: 0n,
+    });
+  });
+
+  it("signs the wallet's own apply_doc under rule 0, which perch-js selects by its any-contract scope", () => {
+    const signer = selectSignerRule(config, account, owner)!;
+    expect(signer).toMatchObject({ ruleId: 0, ruleName: "admin", contract: null, verifier });
+    const ref = signerRuleRef(signer, account);
+    expect(ref).toEqual({ name: "admin", scope: { type: "any-contract" } });
+    const snapshot = { account, configuration: config } as unknown as Snapshot;
+    expect(selectRules(snapshot, ref).ruleIds).toEqual([0]);
+    // The self-admin reference an older account's rule takes finds nothing.
+    expect(() => selectRules(snapshot, { name: "admin", scope: { type: "self-admin" } })).toThrow();
+  });
+
+  it("names an older account's self-admin rule by its own scope", () => {
+    const older = { ...config, rules: [{ ...config.rules[0]!, contract: account }] };
+    const signer = selectSignerRule(older, account, owner)!;
+    expect(signerRuleRef(signer, account)).toEqual({ name: "admin", scope: { type: "self-admin" } });
+    expect(selectRules({ account, configuration: older } as unknown as Snapshot, signerRuleRef(signer, account)).ruleIds).toEqual([0]);
   });
 });

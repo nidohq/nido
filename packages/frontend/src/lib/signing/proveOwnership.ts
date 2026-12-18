@@ -138,8 +138,9 @@ export async function signPreparedProof(
 /**
  * The passkeys a proof may name, from the account's `configuration()`: the
  * External signers under `webauthnVerifier` of each rule scoped to the
- * account itself that is not the recovery rule, has no exact root, and has
- * not expired at `latestLedger`, each with its rule's id. The view does not
+ * account itself or to no one contract (the any-contract admin rule, OZ
+ * `Default`) that is not the recovery rule, has no exact root, and has not
+ * expired at `latestLedger`, each with its rule's id. The view does not
  * show a rule's functions, conditions or cap; the apex checks those against
  * the account's stored rule set (`registry/proofVerifier.ts`).
  */
@@ -161,7 +162,7 @@ export function adminRuleSigners(
     .filter(
       (r) =>
         !r.recovery &&
-        r.contract === account &&
+        (r.contract === account || r.contract === null) &&
         r.authRoot == null &&
         (r.validUntil === null || r.validUntil >= latestLedger),
     )

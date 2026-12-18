@@ -1,4 +1,5 @@
 mod account;
+mod any_contract_admin;
 mod app_grant_doc;
 mod auth_digest_dialects;
 mod config_hash_vectors;

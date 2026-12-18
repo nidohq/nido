@@ -8,7 +8,7 @@ import { derivePerchContractId, perchTestnetAddresses, PERCH_STATELESS_REGISTRY_
 // deployment (and DEPLOYED.md) in the same change.
 const PINNED = {
   interpreter: 'CC6HX5JUB326BHVXKUQYHBCLIOUD6XL7DMVWTL5GVP6QCYLH3JZ42GYC',
-  docCompiler: 'CB66WZHQ5XH6BERTN45BYRGTM2GXOQ2ZZMFTJ7IYB4E4K2PLMOAEEXE4',
+  docCompiler: 'CDWSA2AGDRG7BSOO7SYKTRC4D7D5TMY346GQ3FDT44NZBZ45OFY6PAD5',
 };
 
 describe('perch canonical deployment', () => {

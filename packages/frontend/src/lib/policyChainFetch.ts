@@ -9,7 +9,12 @@ import {
   xdr,
 } from '@stellar/stellar-sdk';
 import type { ChainRule, ChainSigner, PolicyState } from '@nidohq/passkey-sdk';
-import { fetchRegistryAddress as sdkFetchRegistryAddress, perch } from '@nidohq/passkey-sdk';
+import {
+  fetchRegistryAddress as sdkFetchRegistryAddress,
+  installedAdminScope,
+  perch,
+  type AdminScope,
+} from '@nidohq/passkey-sdk';
 import { Client as SpendingLimitPolicyClient } from '@nidohq/spending-limit-policy';
 import { perchDeployment } from './recovery/deployment.js';
 import { RPC_URL, NETWORK_PASSPHRASE } from './network.js';
@@ -87,6 +92,24 @@ export function chainRuleOf(r: perch.ConfiguredRule): ChainRule {
     policies: r.policies.map((x) => x.policy),
     validUntil: r.validUntil,
   };
+}
+
+/** Whether `r` is `account`'s own `admin` rule, in either shape: scoped to
+ *  the account itself (self-admin, every account built before Perch account
+ *  interface 5) or to no one contract (any-contract, OZ `Default`, which the
+ *  constructor installs from interface 5 on). Selected by name, as perch-js
+ *  does; never the recovery rule. */
+export function isOwnAdminRule(r: perch.ConfiguredRule, account: string): boolean {
+  return !r.recovery && r.name === 'admin' && installedAdminScope(r.contract, account) !== undefined;
+}
+
+/** The shape of `account`'s live `admin` rule ({@link isOwnAdminRule}), from
+ *  one `configuration()` read. A first document keeps it (`adminBaseline`). */
+export async function fetchAdminScope(account: string): Promise<AdminScope> {
+  const admin = (await readAccountConfiguration(account)).rules.find((r) => isOwnAdminRule(r, account));
+  const scope = admin && installedAdminScope(admin.contract, account);
+  if (!scope) throw new Error(`no admin rule on ${account}`);
+  return scope;
 }
 
 /** Every rule installed on a smart account, the recovery rule included, from
@@ -229,6 +252,9 @@ const toHex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).pad
 export interface SignerRule {
   ruleId: number;
   ruleName: string;
+  /** The rule's contract, or null for a rule scoped to no one contract (the
+   *  any-contract admin rule). */
+  contract: string | null;
   verifier: string;
   signers: perch.SignerKey[];
   revision: bigint;
@@ -244,8 +270,10 @@ export async function resolveSignerRule(
 
 /** Pure selection over one configuration: with `ruleName`, only that rule;
  *  without, a rule scoped to the account itself (the admin authority
- *  `execute` and `apply_doc` need) before any other. The recovery rule never
- *  matches. Exported for unit testing. */
+ *  `execute` and `apply_doc` need) before any other, then one scoped to no
+ *  one contract (the any-contract admin rule, which covers the account too),
+ *  then any other. The recovery rule never matches. Exported for unit
+ *  testing. */
 export function selectSignerRule(
   config: perch.Configuration,
   account: string,
@@ -260,16 +288,33 @@ export function selectSignerRule(
         .filter((sg) => sg.kind === 'external' && toHex(sg.key) === wanted)
         .map((sg) => ({ rule: r, verifier: (sg as { verifier: string }).verifier })),
     );
-  const pick = holders.find((h) => h.rule.contract === account) ?? holders[0];
+  const pick =
+    holders.find((h) => h.rule.contract === account) ??
+    holders.find((h) => h.rule.contract === null) ??
+    holders[0];
   return pick
     ? {
         ruleId: pick.rule.id,
         ruleName: pick.rule.name,
+        contract: pick.rule.contract,
         verifier: pick.verifier,
         signers: pick.rule.signers,
         revision: config.revision,
       }
     : null;
+}
+
+/** The perch-js reference naming `rule` on `account` (perch-js selects a
+ *  rule by name and scope): `any-contract` for one scoped to no one contract,
+ *  `self-admin` for one scoped to the account itself, else its contract. */
+export function signerRuleRef(rule: Pick<SignerRule, 'ruleName' | 'contract'>, account: string): perch.RuleRef {
+  const scope: perch.RuleRef['scope'] =
+    rule.contract === null
+      ? { type: 'any-contract' }
+      : rule.contract === account
+        ? { type: 'self-admin' }
+        : { type: 'contract', address: rule.contract };
+  return { name: rule.ruleName, scope };
 }
 
 /** The rules a passkey signs one authorization entry under: `ruleIds` holds
@@ -391,13 +436,11 @@ export function selectContextRules(
 }
 
 /** The verifier the account's admin passkey is registered against: the
- *  first External signer of its `admin` rule (selected by name, as perch-js
- *  does), falling back to the deployment's verifier, then the registry's. */
+ *  first External signer of its `admin` rule ({@link isOwnAdminRule}),
+ *  falling back to the deployment's verifier, then the registry's. */
 export async function fetchVerifierAddress(account: string): Promise<string> {
   try {
-    const admin = (await readAccountConfiguration(account)).rules.find(
-      (r) => !r.recovery && r.name === 'admin' && r.contract === account,
-    );
+    const admin = (await readAccountConfiguration(account)).rules.find((r) => isOwnAdminRule(r, account));
     const external = admin?.signers.find((sg) => sg.kind === 'external');
     if (external?.kind === 'external') return external.verifier;
   } catch {
@@ -410,6 +453,10 @@ export async function fetchVerifierAddress(account: string): Promise<string> {
  *  (the account's `admin` rule unless another is named) before running
  *  WebAuthn (issue #87). */
 export interface DefaultRuleAuthInfo {
+  /** The rule's contract, or null for a rule scoped to no one contract (the
+   *  any-contract admin rule): with the account, the rule's admin shape
+   *  (`installedAdminScope`, `docDraft.liveAdminPasskey`). */
+  contract: string | null;
   /** External (passkey) signers on the rule. */
   externalSigners: { verifier: string; publicKey: Uint8Array }[];
   /** Delegated (account-address) signers on the rule. */
@@ -434,7 +481,7 @@ export async function fetchDefaultRuleAuthInfo(
   const rules = (await readAccountConfiguration(account)).rules;
   const installed =
     ruleId === undefined
-      ? rules.find((r) => !r.recovery && r.name === 'admin' && r.contract === account)
+      ? rules.find((r) => isOwnAdminRule(r, account))
       : rules.find((r) => r.id === ruleId);
   if (!installed) throw new Error(`no ${ruleId === undefined ? 'admin' : `#${ruleId}`} rule on ${account}`);
   return ruleAuthInfo(account, installed);
@@ -470,6 +517,7 @@ export async function ruleAuthInfo(
   }
 
   return {
+    contract: installed.contract,
     externalSigners,
     delegatedCount,
     policyCount: rule.policies.length,

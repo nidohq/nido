@@ -13,9 +13,11 @@
  * So the wallet reads the account back from RPC and accepts it only in the
  * exact state the user's own `create_account` leaves it in: the deployment's
  * account wasm; configuration revision 0, with no document, no recovery, and
- * no freeze; the deployment's infra pins; and one rule, "admin", scoped to the
- * account, with no expiry and no policies, whose only signer is the user's
- * passkey under the deployment's WebAuthn verifier. Revision 0 matters as much
+ * no freeze; the deployment's infra pins; and one rule, "admin", an admin rule
+ * (any-contract, OZ `Default`, from Perch account interface 5; scoped to the
+ * account before it; the account wasm decides which), with no expiry and no
+ * policies, whose only signer is the user's passkey under the deployment's
+ * WebAuthn verifier. Revision 0 matters as much
  * as the key: a claimant can apply a document that names the user's key as
  * admin while keeping authority of its own elsewhere, and only an untouched
  * account rules that out.
@@ -30,6 +32,7 @@ import { Address, rpc, xdr } from '@stellar/stellar-sdk';
 import type { AccountArgs } from './account.js';
 import { accountClient } from './accountClient.js';
 import type { PerchDeployment } from './deployment.js';
+import { installedAdminScope } from '../policyDoc/build.js';
 
 /** What the user's own `create_account` would have produced. */
 export interface NewAccountExpectation {
@@ -144,7 +147,7 @@ export function checkNewAccount(
   if (
     admin.recovery ||
     admin.name !== 'admin' ||
-    admin.contract !== expect.account ||
+    installedAdminScope(admin.contract, expect.account) === undefined ||
     admin.validUntil !== null ||
     admin.policies.length !== 0 ||
     admin.signers.length !== 1

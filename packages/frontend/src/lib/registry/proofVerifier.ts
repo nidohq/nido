@@ -8,12 +8,15 @@
 //
 // - the account's rule set, as a Perch 0.6.0 account stores it (`RuleSet`:
 //   its signer table and its rule records, `perch-smart-account`
-//   `rules.rs`). The rule the proof names must be a self-admin rule chosen
-//   from that record, never by a fixed id: scoped to the account itself, any
-//   of its functions, no conditions, cap, grant or exact root, not expired,
-//   and naming the proof's signer, a passkey under this build's WebAuthn
-//   verifier. An account that stores no rule set (an older account version)
-//   is refused;
+//   `rules.rs`). The rule the proof names must be an admin rule chosen from
+//   that record, never by a fixed id: one that manages the account (Perch
+//   rule-eval's `manages_account`) in either shape, self-admin (scoped to
+//   the account itself, any of its functions) or any-contract (snapshot 4:
+//   every contract but a list the account is not in, every function but
+//   ones the account does not expose); no conditions, cap, grant or exact
+//   root, not expired, and naming the proof's signer, a passkey under this
+//   build's WebAuthn verifier. An account that stores no rule set (an older
+//   account version) is refused;
 // - the assertion: its challenge is SHA-256(PROOF_SIGNING_DOMAIN ‖ the
 //   challenge's authorization payload), its origin and rpId are the
 //   account's own subdomain, not cross-origin, with the User Present and User
@@ -31,7 +34,8 @@
 // thresholds and the account's other rules are not consulted. A dApp
 // transaction is still checked by the account on chain.
 
-import { Address, xdr } from "@stellar/stellar-sdk";
+import { Address, StrKey, xdr } from "@stellar/stellar-sdk";
+import { Buffer } from "buffer";
 import { sha256 } from "@noble/hashes/sha2.js";
 import type { LedgerSnapshot } from "@nidohq/registry/types";
 import { buf2base64url } from "@nidohq/passkey-sdk";
@@ -138,6 +142,48 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
+/** The contract a snapshot-4 any-contract rule stores as its contract: the
+ *  one whose id is all zeros (`perch_rule_eval::NO_CONTRACT`), naming none. */
+const NO_CONTRACT = StrKey.encodeContract(Buffer.alloc(32));
+
+/** The functions an any-contract rule leaves out (rule-eval's
+ *  `any_contract_excluded_functions`): the guardian approvals and the token
+ *  admin functions. The account exposes none of them, so a rule leaving out
+ *  only these still manages it. */
+const ANY_CONTRACT_EXCLUDED_FUNCTIONS = new Set([
+  "submit_guardian",
+  "approve_change",
+  "mint",
+  "clawback",
+  "set_admin",
+  "set_authorized",
+]);
+
+const symbolOf = (val: xdr.ScVal | undefined) => (val?.type === "scvSymbol" ? val.sym.toString() : undefined);
+
+/** Whether a stored rule's `(contract, functions)` reach every function of
+ *  `account`: `AnyExcept([])` on the account itself (self-admin), or
+ *  `AnyContract(contracts, functions)` on `NO_CONTRACT` whose contracts
+ *  leave the account in and whose functions are only ones it does not
+ *  expose (any-contract). */
+function reachesAccount(contract: xdr.ScVal, functions: xdr.ScVal, account: string): boolean {
+  const [scope, ...lists] = vec(functions);
+  const target = Address.fromScVal(contract).toString();
+  switch (symbolOf(scope)) {
+    case "AnyExcept":
+      return target === account && lists.length === 1 && vec(lists[0]!).length === 0;
+    case "AnyContract":
+      return (
+        target === NO_CONTRACT &&
+        lists.length === 2 &&
+        vec(lists[0]!).every((c) => Address.fromScVal(c).toString() !== account) &&
+        vec(lists[1]!).every((f) => ANY_CONTRACT_EXCLUDED_FUNCTIONS.has(symbolOf(f) ?? ""))
+      );
+    default:
+      return false;
+  }
+}
+
 /** One rule record of a 0.6.0 rule set, as far as the proof reads it. */
 export interface AdminRule {
   id: number;
@@ -145,27 +191,27 @@ export interface AdminRule {
 }
 
 /**
- * The self-admin rules in a 0.6.0 `RuleSet` value at ledger `sequence`: the
- * records whose stored rule is scoped to `account` itself, allows any of its
- * functions (`AnyExcept([])`), with no conditions, no cap, no grant
- * generation and no exact root, and has not expired; each with the External
- * signers its positions name in the signer table. Throws on a value that is
- * not a rule set.
+ * The admin rules in a 0.6.0 `RuleSet` value at ledger `sequence`: the
+ * records whose stored rule reaches every function of `account`
+ * (`reachesAccount`: self-admin, or snapshot 4's any-contract), with no
+ * conditions, no cap, no grant generation and no exact root, and has not
+ * expired; each with the External signers its positions name in the signer
+ * table. Throws on a value that is not a rule set.
  *
  * `RuleSet(signers, records)`; `RuleRecord(id, name, policies, rule)`;
  * `StoredRule(contract, functions, conditions, signer positions, threshold,
- * caps, last ledger, grant generation, exact root)`.
+ * caps, last ledger, grant generation, exact root)`; `StoredFunctions` is
+ * `AnyExcept(fns)`, `Only(fns)`, or (snapshot 4) `AnyContract(contracts,
+ * fns)`.
  */
-export function selfAdminRules(ruleSet: xdr.ScVal, account: string, sequence: number): AdminRule[] {
+export function accountAdminRules(ruleSet: xdr.ScVal, account: string, sequence: number): AdminRule[] {
   const [table, records] = vec(ruleSet);
   const signers = vec(table!).map(external);
   const out: AdminRule[] = [];
   for (const record of vec(records!)) {
     const [id, , , rule] = vec(record);
     const [contract, functions, conditions, positions, , caps, validUntil, generation, root] = vec(rule!);
-    if (Address.fromScVal(contract!).toString() !== account) continue;
-    const [scope, names] = vec(functions!);
-    if (scope?.type !== "scvSymbol" || scope.sym.toString() !== "AnyExcept" || vec(names!).length !== 0) continue;
+    if (!reachesAccount(contract!, functions!, account)) continue;
     if (vec(conditions!).length !== 0 || vec(caps!).length !== 0) continue;
     if (!isVoid(generation!) || !isVoid(root!)) continue;
     if (!isVoid(validUntil!) && u32Of(validUntil!) < sequence) continue;
@@ -309,14 +355,14 @@ export class ProofVerifier {
     const proof = payload.signers[0]!;
     if (proof.verifier !== verifier) return refuse("the proof's passkey is not checked by this wallet's verifier");
 
-    // The account's rule set, and in it the self-admin rule the proof names.
+    // The account's rule set, and in it the admin rule the proof names.
     const key = ruleSetLedgerKey(account);
     const ruleSet = lookup(snapshot, key);
     if (ruleSet === "unknown") return { tag: "needs-state", val: [new Uint8Array(key.toXDR())] };
     if (ruleSet === "absent") return refuse("the account stores no rule set; its version can't be checked here");
     let admins: AdminRule[];
     try {
-      admins = selfAdminRules(ruleSet, account, snapshot.sequence);
+      admins = accountAdminRules(ruleSet, account, snapshot.sequence);
     } catch {
       return refuse("the account's rule set is not readable");
     }

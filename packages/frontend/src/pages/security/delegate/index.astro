@@ -148,6 +148,7 @@ import Icon from '../../../components/Icon.astro';
   } from '../../../lib/policy/docRequest.js';
   import {
     adminBaseline,
+    liveAdminPasskey,
     upsertSessionRule,
     validateSessionDocDraft,
     type DocLimits,
@@ -157,7 +158,6 @@ import Icon from '../../../components/Icon.astro';
   import { summarizeDoc } from '../../../lib/policy/docView.js';
   import { renderDocDiffHtml, renderDocPreviewHtml } from '../../../components/PolicyInspector.js';
   import { fetchAppliedDocument, fetchDocLimits, fetchDocSurface } from '../../../lib/policy/docPolicyFetch.js';
-  import { bytesToHex } from '../../../lib/policy/policyView.js';
   import {
     PERIOD_LEDGERS,
     stroopsFromXlm,
@@ -303,17 +303,13 @@ import Icon from '../../../components/Icon.astro';
               }
             } else {
               baselineRevision = (await fetchAppliedDocument(account)).revision;
-              const info = await fetchDefaultRuleAuthInfo(account);
-              const passkey = info.externalSigners[0];
-              if (passkey === undefined) {
+              const admin = liveAdminPasskey(account, await fetchDefaultRuleAuthInfo(account));
+              if (admin === undefined) {
                 refuse(
                   "Could not read the account's primary passkey — a first document must carry it.",
                 );
               } else {
-                baselineDoc = adminBaseline(
-                  { verifier: passkey.verifier, publicKeyHex: bytesToHex(passkey.publicKey) },
-                  NETWORK_PASSPHRASE,
-                );
+                baselineDoc = adminBaseline(admin, NETWORK_PASSPHRASE);
                 isFirstApply = true;
               }
             }

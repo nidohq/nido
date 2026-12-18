@@ -62,6 +62,15 @@ describe('checkNewAccount', () => {
     expect(checkNewAccount(expectation, code, fresh())).toBeNull();
   });
 
+  it('accepts the any-contract admin rule a Perch interface-5 constructor installs', () => {
+    // Rule 0 scoped to no one contract (OZ `Default`), as `configuration()`
+    // reports the constructor's rule from Perch account interface 5 on.
+    expect(checkNewAccount(expectation, code, withAdmin({ contract: null }))).toBeNull();
+    // The rest of the check still holds for it.
+    expect(checkNewAccount(expectation, code, withAdmin({ contract: null, name: 'owner' }))).toBe('rules');
+    expect(checkNewAccount(expectation, code, withAdmin({ contract: null, validUntil: 2_000 }))).toBe('rules');
+  });
+
   it('refuses other code', () => {
     expect(checkNewAccount(expectation, { wasmHash: '00'.repeat(32) }, fresh())).toBe('code');
     expect(checkNewAccount(expectation, { wasmHash: null }, fresh())).toBe('code');

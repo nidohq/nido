@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { StrKey } from '@stellar/stellar-sdk';
 import type { ChainRule } from '../policyBlocks/types.js';
 import {
+  adminDoc,
   buildPolicyDoc,
   decompileRules,
   lowerDoc,
@@ -46,7 +47,7 @@ function toChain(lowered: LoweredDoc, rule: LoweredRule, ruleId: number): {
   return {
     chainRule: {
       ruleId,
-      contextType: { kind: 'call-contract', contract: rule.contract },
+      contextType: rule.contract === null ? { kind: 'default' } : { kind: 'call-contract', contract: rule.contract },
       name: rule.name,
       signers: rule.signers,
       policies,
@@ -125,6 +126,37 @@ describe('decompileRules: bare and self-admin rules', () => {
   });
 });
 
+describe('decompileRules: the any-contract admin rule', () => {
+  const passkey = new Uint8Array(65).fill(7);
+  const doc = adminDoc({
+    signer: { id: 'admin', kind: 'passkey', verifier: INTERPRETER, publicKey: passkey },
+    scope: 'any-contract',
+  });
+  const lowered = lowerDoc(doc, { account: ACCOUNT });
+
+  it('lowers policy-free onto a rule scoped to no one contract', () => {
+    expect(lowered.rules[0]).toMatchObject({ name: 'admin', contract: null });
+    expect(lowered.rules[0]!.program).toBeUndefined();
+    expect(lowered.rules[0]!.cap).toBeUndefined();
+  });
+
+  it('maps a policy-free Default rule back to any-contract', () => {
+    const { chainRule } = toChain(lowered, lowered.rules[0]!, 0);
+    expect(chainRule.contextType).toEqual({ kind: 'default' });
+    const result = decompileRules([chainRule], CTX);
+    const entry = result.rules[0]!;
+    expect(entry.kind).toBe('doc');
+    if (entry.kind !== 'doc') return;
+    expect(entry.rule).toEqual({
+      name: 'admin',
+      scope: { type: 'any-contract' },
+      principals: { type: 'all', signers: ['key-1'] },
+    });
+    // The assembled view is a valid document, so the page can show it.
+    expect(result.doc?.rules.map((r) => r.scope)).toEqual([{ type: 'any-contract' }]);
+  });
+});
+
 describe('decompileRules: raw fallbacks', () => {
   const passkey = new Uint8Array(65).fill(7);
   const bare = (over: Partial<ChainRule>): ChainRule => ({
@@ -143,8 +175,17 @@ describe('decompileRules: raw fallbacks', () => {
     return entry.kind === 'raw' ? entry.reason : '';
   };
 
-  it('default-context rules fall back to raw', () => {
-    expect(reasonOf(bare({ contextType: { kind: 'default' } }))).toMatch(/no doc equivalent/);
+  it('default-context rules with a policy or an expiry fall back to raw', () => {
+    // A Default rule is Perch's any-contract admin rule only when it asks
+    // its signers nothing else.
+    expect(reasonOf(bare({ contextType: { kind: 'default' }, policies: [INTERPRETER] }))).toMatch(/no doc equivalent/);
+    expect(reasonOf(bare({ contextType: { kind: 'default' }, validUntil: 2_000 }))).toMatch(/no doc equivalent/);
+  });
+
+  it('create-contract rules fall back to raw', () => {
+    expect(reasonOf(bare({ contextType: { kind: 'create-contract', wasm: new Uint8Array(32) } }))).toMatch(
+      /no doc equivalent/,
+    );
   });
 
   it('zero-signer rules fall back to raw', () => {

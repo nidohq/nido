@@ -81,3 +81,39 @@ describe('lowerDoc: refuses what the on-chain compiler refuses', () => {
     expect(lowerDoc(capped, { account: ACCOUNT }).rules[0]!.cap?.limitStroops).toBe(5n);
   });
 });
+
+// perch-ir's `AnyContractNotAdmin` (perch `crates/perch-ir/src/validate.rs`):
+// an any-contract rule reaches the account itself, so it must be an admin
+// rule. The cases are Perch's own (perch-js `test/any-contract.test.ts`). The
+// schema refuses them too, so they are built without it.
+describe('validateDoc: the any-contract scope', () => {
+  const admin = {
+    name: 'admin',
+    scope: { type: 'any-contract' },
+    principals: { type: 'all', signers: ['o'] },
+  };
+  const doc = (rule: Record<string, unknown>) =>
+    ({ version: 1, signers: [{ id: 'o', address: SESSION_G }], rules: [rule] }) as unknown as PolicyDoc;
+
+  it('accepts the admin rule', () => {
+    expect(validateDoc(doc(admin))).toEqual([]);
+    expect(validateDoc(parsePolicyDoc(doc(admin)))).toEqual([]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['names functions', { functions: ['transfer'] }],
+    ['expires', { 'not-after-ledger': 100 }],
+    ['is a threshold rule', { principals: { type: 'threshold', signers: ['o'], m: 1 } }],
+    ['requires an entry root', { 'auth-root': { contract: TARGET, function: 'guess' } }],
+    ['constrains arguments', { args: [{ index: 0, pred: { type: 'is-self' } }] }],
+  ])('refuses one that %s, as the schema does', (_, extra) => {
+    const rule = { ...admin, ...extra };
+    expect(validateDoc(doc(rule)).map((e) => e.kind)).toContain('AnyContractNotAdmin');
+    expect(() => parsePolicyDoc(doc(rule))).toThrow();
+  });
+
+  it('refuses a cap on it, which has no token to meter', () => {
+    const kinds = validateDoc(doc({ ...admin, cap: { limit: '100', 'period-ledgers': 10 } })).map((e) => e.kind);
+    expect(kinds.sort()).toEqual(['AnyContractNotAdmin', 'CapWithoutToken']);
+  });
+});
