@@ -659,8 +659,11 @@ mod test {
         assert_eq!(reads.get_context_rules_count(), 1);
         let rule = reads.get_context_rule(&0);
         assert_eq!(rule.name, String::from_str(&env, "admin"));
-        // Perch's constructor installs the any-contract admin rule (OZ
-        // `Default`): every contract but the account's recovery contracts.
+        // Perch reports its any-contract admin rule through OZ's context-rule
+        // view as `ContextRuleType::Default`: OZ's catch-all rule type, not a
+        // contract. Its exclusions (the account's recovery contracts and six
+        // excluded functions) are enforced by Perch's rule-eval and don't
+        // appear in this view.
         assert_eq!(
             rule.context_type,
             stellar_accounts::smart_account::ContextRuleType::Default
