@@ -14,4 +14,8 @@ export interface CodeStore {
    *  Server's `/pending-print/next` poll — FIFO, so a backlog prints in the
    *  order visitors actually finished. `undefined` when nothing's waiting. */
   nextPendingPrint(): Promise<CodeRecord | undefined>;
+  /** Atomically reserve `code`'s funded invitation for `feeAccount`: true
+   *  only if no fee account was reserved yet. Unlike get-then-put, two
+   *  concurrent requests can't both win. */
+  reserveFunding(code: string, feeAccount: string, now: number): Promise<boolean>;
 }

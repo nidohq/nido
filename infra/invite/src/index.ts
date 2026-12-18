@@ -1,18 +1,33 @@
 import { createStore } from "./storeFactory.js";
 import { startPolling } from "./poller.js";
 import { checkKeyConfig } from "./auth.js";
-import { createApp } from "./app.js";
+import { createApp, type Funding } from "./app.js";
+import { chainFunder, checkFunderConfig } from "./funder.js";
+import { RPC_URL } from "./chain.js";
 
 const PORT = Number(process.env.PORT ?? 8080);
 const CODE_TTL_MS = Number(process.env.CODE_TTL_MS ?? 7 * 24 * 60 * 60 * 1000); // 1 week
 const POLL_INTERVAL_MS = Number(process.env.POLL_INTERVAL_MS ?? 5000);
+// Funded invitations (nidohq/nido#453). FUNDER_SECRET is a secret (`fly
+// secrets set`); without it the fund route answers `funding_disabled`.
+// The default matches the frontend's "Fund your Nido" minimum
+// (`SETUP_FUNDING_MINIMUM` in packages/frontend/src/lib/feeAccount/create.ts:
+// F's reserve, the fee budget's target, one budget call and setup's fees);
+// change both together.
+const FUND_AMOUNT_XLM = process.env.FUND_AMOUNT_XLM ?? "12";
 
 async function main() {
-  const keyErrors = checkKeyConfig();
+  const keyErrors = [...checkKeyConfig(), ...checkFunderConfig()];
   if (keyErrors.length > 0) throw new Error(`refusing to start: ${keyErrors.join("; ")}`);
 
   const store = await createStore();
-  const app = createApp(store, CODE_TTL_MS);
+  const funding: Funding | undefined = process.env.FUNDER_SECRET
+    ? {
+        funder: chainFunder(process.env.FUNDER_SECRET, RPC_URL, process.env.NETWORK_PASSPHRASE),
+        amountXlm: FUND_AMOUNT_XLM,
+      }
+    : undefined;
+  const app = createApp(store, CODE_TTL_MS, funding);
 
   startPolling(store, POLL_INTERVAL_MS);
 

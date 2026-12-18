@@ -28,4 +28,11 @@ export class MemoryStore implements CodeStore {
       .sort((a, b) => (a.usedAt ?? 0) - (b.usedAt ?? 0));
     return waiting[0];
   }
+
+  async reserveFunding(code: string, feeAccount: string, now: number): Promise<boolean> {
+    const record = this.codes.get(code);
+    if (!record || record.fundedFeeAccount) return false;
+    this.codes.set(code, { ...record, fundedFeeAccount: feeAccount, fundStartedAt: now });
+    return true;
+  }
 }

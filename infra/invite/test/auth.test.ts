@@ -55,6 +55,7 @@ const ADMIN_ROUTES: [string, string][] = [
 const PUBLIC_ROUTES: [string, string][] = [
   ["POST", "/codes/C/check"],
   ["GET", "/codes/C"],
+  ["POST", "/codes/C/fund"],
 ];
 
 describe("with both keys set", () => {
