@@ -98,7 +98,10 @@ Two behaviors specific to Nido:
 
 `signTransaction` opens `<account>.<base>/sign/`, runs the passkey ceremony
 there (the WebAuthn `rpId` must match the account subdomain), and posts the
-signed XDR back. **Your dApp submits it** as usual:
+signed XDR back. **Your dApp submits it** as usual. The account is a contract
+(C-address), so it signs only its authorization entry, never the envelope:
+build the transaction with a G account your dApp controls as its source, then
+sign it with that account and submit:
 
 ```ts
 const { signedTxXdr } = await StellarWalletsKit.signTransaction(tx.toXDR(), {
@@ -106,8 +109,23 @@ const { signedTxXdr } = await StellarWalletsKit.signTransaction(tx.toXDR(), {
   networkPassphrase: TESTNET_PASSPHRASE,
 });
 
-// Submit signedTxXdr with your Stellar RPC client.
+// Sign signedTxXdr with your source account, then submit it with your RPC client.
 ```
+
+**Or let Nido submit it.** `signAndSubmitTransaction` (the kit's optional
+method) has Nido sign, submit and pay the fee, so your dApp needs no funded
+account. It resolves once the transaction has landed:
+
+```ts
+const { status, hash } = await StellarWalletsKit.signAndSubmitTransaction(tx.toXDR(), {
+  address,
+  networkPassphrase: TESTNET_PASSPHRASE,
+});
+```
+
+An older Nido deployment ignores the sign-only request and submits anyway:
+`signTransaction` then resolves with `submitted: true` and the transaction's
+hash in `signedTxXdr`. Don't re-broadcast it.
 
 `signMessage` and `signAuthEntry` work the same way (popup + passkey).
 
