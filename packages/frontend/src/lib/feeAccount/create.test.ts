@@ -126,7 +126,7 @@ describe("feeAccountPrf", () => {
 
 describe("startingBalance", () => {
   it("hands the account everything above F's reserve, target and one call's fee", () => {
-    expect(FEE_ACCOUNT_KEEPS).toBe(FEE_ACCOUNT_RESERVE + 5n * XLM + BUDGET_CALL_FEE);
+    expect(FEE_ACCOUNT_KEEPS).toBe(FEE_ACCOUNT_RESERVE + 7n * XLM + BUDGET_CALL_FEE);
     expect(startingBalance(10_000n * XLM)).toBe(10_000n * XLM - FEE_ACCOUNT_KEEPS);
   });
 

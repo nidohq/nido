@@ -41,7 +41,7 @@ where the passkey has none). The fee account is the source and fee payer of
 the Nido's transactions and has no authority over the Nido itself. It tops
 itself up from the Nido through a **fee budget** the owner approves:
 Perch's fee-budget contract lets it draw at most the budget's cap (50 XLM),
-only while it holds less than 2 XLM, back up to 5 XLM, and only until the
+only while it holds less than 2 XLM, back up to 7 XLM, and only until the
 budget expires (about six months). Friendbot creates a fee account with far
 more than it needs, so when the fee account is turned on, and when it moves
 after a recovery, it sends the Nido everything above the few XLM it keeps

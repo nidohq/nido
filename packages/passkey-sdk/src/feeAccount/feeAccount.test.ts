@@ -117,7 +117,7 @@ describe('budget config', () => {
       maxEntryTtl: 3_110_400,
       defaults: TESTNET_BUDGET_DEFAULTS,
     });
-    expect(c).toEqual(config({ expires: 10 + 3_110_399 }));
+    expect(c).toEqual(config({ target: 7n * XLM, expires: 10 + 3_110_399 }));
   });
 
   it("refuses what the contract's open refuses", () => {
