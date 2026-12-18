@@ -36,6 +36,8 @@ describe("scValDisplay", () => {
     expect(scValDisplay(str("a\u{e0041}b"))).toBe(`"a\\u{e0041}b"`);
     // U+00A0 no-break space looks like a space; a real space stays as typed.
     expect(scValDisplay(str("pay\u00a0alice"))).toBe(`"pay\\u00a0alice"`);
+    // U+2800 braille pattern blank: a symbol with no dots, so it looks like a space.
+    expect(scValDisplay(str("pay\u2800alice"))).toBe(`"pay\\u2800alice"`);
     expect(scValDisplay(str("pay  alice"))).toBe(`"pay  alice"`);
   });
 
@@ -80,9 +82,16 @@ describe("scValDisplay", () => {
     expect(scValDisplay(many)).toBe(`{"k0": 0, "k1": 1, "k2": 2, "k3": 3, … 1 more}`);
   });
 
-  it("stops opening nested containers past a fixed depth", () => {
-    const deep = xdr.ScVal.scvVec([xdr.ScVal.scvVec([xdr.ScVal.scvVec([xdr.ScVal.scvVec([u32(1)])])])]);
-    expect(scValDisplay(deep)).toBe("[[[[…]]]]");
+  it("opens nested containers at every depth", () => {
+    const entry = (k: string, v: xdr.ScVal) => new xdr.ScMapEntry({ key: sym(k), val: v });
+    const payment = xdr.ScVal.scvMap([
+      entry("amount", nativeToScVal(2500n, { type: "i128" })),
+      entry("to", new Address(G).toScVal()),
+    ]);
+    const batches = xdr.ScVal.scvVec([xdr.ScVal.scvMap([entry("items", xdr.ScVal.scvVec([payment]))])]);
+    expect(scValDisplay(batches)).toBe(`[{"items": [{"amount": 2500, "to": ${short(G)}}]}]`);
+    const deep = xdr.ScVal.scvVec([xdr.ScVal.scvVec([xdr.ScVal.scvVec([xdr.ScVal.scvVec([xdr.ScVal.scvVec([u32(1)])])])])]);
+    expect(scValDisplay(deep)).toBe("[[[[[1]]]]]");
   });
 
   it("names values it doesn't spell out instead of throwing", () => {

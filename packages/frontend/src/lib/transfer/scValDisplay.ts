@@ -5,28 +5,27 @@ import { shortAddr } from "../address.js";
 export const MAX_ITEMS = 4;
 /** Bytes shown in full; a longer value shows its first and last 4. */
 export const MAX_FULL_BYTES = 8;
-/** How deep vecs and maps open before an inner one reads "[…]" / "{…}". */
-export const MAX_DEPTH = 3;
 
 /**
  * One contract-call argument as short plain text, for the signing review of
  * a call Nido doesn't recognize. The output is a value, never a description:
  * addresses shortened, strings and symbols quoted (so text inside one can't
  * pass as the page's own words), integers in plain decimal, bytes as short
- * hex, vecs and maps compact with an ellipsis past MAX_ITEMS.
+ * hex, vecs and maps compact with an ellipsis past MAX_ITEMS, nested ones
+ * opened at every depth.
  *
  * Plain text, not HTML: callers escape it. Never throws: an argument it can't
  * read shows as "(unreadable)", since the /sign/ page feeds this a dApp's XDR.
  */
 export function scValDisplay(val: xdr.ScVal): string {
   try {
-    return show(val, 0);
+    return show(val);
   } catch {
     return "(unreadable)";
   }
 }
 
-function show(val: xdr.ScVal, depth: number): string {
+function show(val: xdr.ScVal): string {
   switch (val.type) {
     case "scvBool":
       return String(val.b);
@@ -53,16 +52,10 @@ function show(val: xdr.ScVal, depth: number): string {
       return quote(val.sym.toString());
     case "scvAddress":
       return shortAddr(Address.fromScAddress(val.address).toString());
-    case "scvVec": {
-      const items = val.vec ?? [];
-      if (depth >= MAX_DEPTH) return items.length ? "[…]" : "[]";
-      return `[${capped(items.map((v) => () => show(v, depth + 1)))}]`;
-    }
-    case "scvMap": {
-      const entries = val.map ?? [];
-      if (depth >= MAX_DEPTH) return entries.length ? "{…}" : "{}";
-      return `{${capped(entries.map((e) => () => `${show(e.key, depth + 1)}: ${show(e.val, depth + 1)}`))}}`;
-    }
+    case "scvVec":
+      return `[${capped(val.vec ?? [], show)}]`;
+    case "scvMap":
+      return `{${capped(val.map ?? [], (e) => `${show(e.key)}: ${show(e.val)}`)}}`;
     case "scvError":
       return "(error value)";
     default:
@@ -70,10 +63,10 @@ function show(val: xdr.ScVal, depth: number): string {
   }
 }
 
-/** The first MAX_ITEMS of a list, joined, and how many more there are. Each
- *  item renders lazily so a huge vec costs only what it shows. */
-function capped(items: (() => string)[]): string {
-  const shown = items.slice(0, MAX_ITEMS).map((f) => f());
+/** The first MAX_ITEMS of a list, rendered and joined, and how many more
+ *  there are. Only the items shown are rendered. */
+function capped<T>(items: T[], render: (item: T) => string): string {
+  const shown = items.slice(0, MAX_ITEMS).map((item) => render(item));
   const rest = items.length - shown.length;
   if (rest > 0) shown.push(`… ${rest} more`);
   return shown.join(", ");
@@ -82,7 +75,7 @@ function capped(items: (() => string)[]): string {
 /** Characters that display as nothing, reorder their neighbours, or pass for
  *  a plain space, any of which could make a quoted string display as
  *  something other than what it is. */
-const HIDDEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]|(?! )\p{Zs}/gu;
+const HIDDEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]|(?! )\p{Zs}/gu;
 
 /** JSON quoting escapes quotes, backslashes and control characters, so a
  *  string can't break out of its quotes or start a new line; HIDDEN
