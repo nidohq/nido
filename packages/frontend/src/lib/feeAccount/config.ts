@@ -43,7 +43,7 @@ export const FEE_ACCOUNT_INCLUSION_FEE = 100_000;
  *  about 0.0016 XLM plus F's 0.01 XLM inclusion bid. */
 export const REFILL_HEADROOM = 500_000n;
 
-/** The entry the wallet opens: 2 XLM `low`, 5 XLM `target`, a 50 XLM cap,
+/** The entry the wallet opens: 2 XLM `low`, 7 XLM `target`, a 50 XLM cap,
  *  lasting as long as an allowance can. */
 export const BUDGET_DEFAULTS: feeAccount.BudgetDefaults = feeAccount.TESTNET_BUDGET_DEFAULTS;
 

@@ -45,8 +45,10 @@ export interface BudgetDefaults {
 const XLM = 10_000_000n;
 
 /**
- * Testnet defaults: refill below 2 XLM, up to 5 XLM, 50 XLM over the entry's
- * life, for about six months.
+ * Testnet defaults: refill below 2 XLM, up to 7 XLM, 50 XLM over the entry's
+ * life, for about six months. A 7 XLM target lets F pay a recovery setup
+ * (about 5.4 XLM on testnet for a passkey-only account) after a refill
+ * (nido#473).
  *
  * The native asset contract's `balance` of a G account is its whole balance,
  * the base reserve included (checked on testnet), and F cannot spend that
@@ -55,7 +57,7 @@ const XLM = 10_000_000n;
  */
 export const TESTNET_BUDGET_DEFAULTS: BudgetDefaults = Object.freeze({
   low: 2n * XLM,
-  target: 5n * XLM,
+  target: 7n * XLM,
   cap: 50n * XLM,
   expiresAfterLedgers: 3_110_399,
 });
