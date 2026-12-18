@@ -5,7 +5,8 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
-    "dev": "tsx watch src/index.ts",
+    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "invites": "tsx --env-file-if-exists=.env scripts/create-invites.ts",
     "test": "vitest run",
     "test:printer": "tsx scripts/test-printer.ts"
   },
