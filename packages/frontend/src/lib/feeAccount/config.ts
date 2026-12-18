@@ -33,6 +33,16 @@ export function feeAccountEnabled(): boolean {
  *  base reserve, which the native token's `balance` includes. */
 export const FEE_ACCOUNT_RESERVE = 10_000_000n;
 
+/** What F lets the account move out of it (nido#469): more than F will
+ *  ever hold, so the account can always take back all of it. The grant's
+ *  only other limit is its expiration. */
+export const FEE_GRANT_AMOUNT = 2n ** 62n;
+
+/** The least a replaced F must hold above its reserve before a move takes
+ *  it back (0.1 XLM): below it the extra passkey prompt and fee are not
+ *  worth it. */
+export const RECLAIM_MINIMUM = 1_000_000n;
+
 /** The inclusion fee a fee-account transaction bids, in stroops (0.01 XLM).
  *  F holds a few XLM, so it cannot bid the 1 XLM the classic path's
  *  submitter does. */

@@ -17,10 +17,20 @@ import {
   closeFeeBudget,
   readFeeAccountView,
   renewFeeBudget,
+  reclaimable,
   replacedEntries,
+  replacedFeeAccounts,
   type EnrollStep,
 } from "./enroll";
-import { BUDGET_CALL_FEE, FEE_ACCOUNT_KEEPS, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT, FEE_BUDGET_TESTNET } from "./config";
+import {
+  BUDGET_CALL_FEE,
+  FEE_ACCOUNT_KEEPS,
+  FEE_ACCOUNT_RESERVE,
+  FEE_BUDGET_CONTRACT,
+  FEE_BUDGET_TESTNET,
+  FEE_GRANT_AMOUNT,
+  RECLAIM_MINIMUM,
+} from "./config";
 import { feeAccountToMove } from "./recovery";
 import { NATIVE_SAC_ID } from "../network";
 import { setBrowserTry } from "../pqKey/prf";
@@ -75,6 +85,12 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     /** This browser cannot produce F's key, so the account's fee-account
      *  submit path fails, as `feeKeypairFor` does. */
     noFeeKey: false,
+    /** F's grants to the account (nido#469), by F. */
+    grants: new Map<string, { amount: bigint; expires: number }>(),
+    /** Drop F's `approve`, to test its read-back. */
+    dropGrant: false,
+    /** The account's `transfer_from` calls: what it took back, from which F. */
+    reclaimed: [] as { from: string; to: string; amount: bigint }[],
   };
   const payerName = (p: Payer) => (p instanceof Keypair ? p.publicKey() : p);
   const chain: FeeChain = {
@@ -86,6 +102,11 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     },
     entries: async (a) => (a === ACCOUNT ? state.entries.map((s) => ({ ...s })) : []),
     allowance: async () => ({ amount: state.allowance, expirationLedger: state.allowanceExpires }),
+    feeGrant: async (fee, account) => {
+      expect(account).toBe(ACCOUNT);
+      const g = state.grants.get(fee);
+      return g ? { amount: g.amount, expirationLedger: g.expires } : { amount: 0n, expirationLedger: 0 };
+    },
     execute: async (account, call, payer): Promise<xdr.ScVal | undefined> => {
       expect(account).toBe(ACCOUNT);
       if (payer === "fee-account" && state.noFeeKey) throw new Error("no key for the fee account here");
@@ -110,6 +131,19 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
         }
         return undefined;
       }
+      if (call.fn === "transfer_from") {
+        expect(call.target).toBe(NATIVE_SAC_ID);
+        const [spender, from, to, amount] = call.fnArgs.map((a) => scValToNative(a)) as [string, string, string, bigint];
+        expect(spender).toBe(ACCOUNT);
+        const g = state.grants.get(from);
+        if (!g || g.expires < state.ledger || g.amount < amount) throw new Error("allowance exceeded");
+        if (state.balances.get(from)! - amount < 10_000_000n) throw new Error("below reserve");
+        g.amount -= amount;
+        state.reclaimed.push({ from, to, amount });
+        state.balances.set(from, state.balances.get(from)! - amount);
+        state.balances.set(to, (state.balances.get(to) ?? 0n) + amount);
+        return undefined;
+      }
       if (call.fn === "close") {
         state.entries[Number(scValToNative(call.fnArgs[1]!))]!.closed = true;
         return undefined;
@@ -119,6 +153,13 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     invokeAs: async (fee, operation) => {
       const invoke = invokeContractOf(operation);
       expect(Address.fromScAddress(invoke.contractAddress).toString()).toBe(NATIVE_SAC_ID);
+      if (invoke.functionName.toString() === "approve") {
+        const [from, spender, amount, expires] = invoke.args.map((a) => scValToNative(a)) as [string, string, bigint, number];
+        expect(from).toBe(fee.publicKey());
+        expect(spender).toBe(ACCOUNT);
+        if (!state.dropGrant) state.grants.set(from, { amount: BigInt(amount), expires: Number(expires) });
+        return "hash";
+      }
       expect(invoke.functionName.toString()).toBe("transfer");
       const [from, to, amount] = invoke.args.map((a) => scValToNative(a)) as [string, string, bigint];
       expect(from).toBe(fee.publicKey());
@@ -174,7 +215,7 @@ describe("enrollFeeAccount", () => {
     expect(opened).toMatchObject({ treasury: ACCOUNT, fee: F, executor: F, token: NATIVE_SAC_ID, cap: 50n * XLM });
     expect(opened.expires).toBe(1000 + 3_110_399);
     expect(t.approved).toEqual({ amount: 50n * XLM, expiration: opened.expires });
-    expect(steps).toEqual(["key", "fund", "open", "approve", "done"]);
+    expect(steps).toEqual(["key", "fund", "open", "approve", "grant", "done"]);
   });
 
   it("sends the account everything Friendbot gave F above what F keeps, before opening the entry", async () => {
@@ -878,7 +919,7 @@ describe("moving the fee account after a recovery", () => {
     expect(record).toMatchObject({ feeAccount: F, index: 3 });
     // Only the new entry stays live, so the allowance covers its cap alone.
     expect(c.allowance).toBe(50n * XLM);
-    expect(steps).toEqual(["key", "fund", "close", "close", "open", "approve", "done"]);
+    expect(steps).toEqual(["key", "fund", "close", "close", "open", "approve", "grant", "done"]);
     expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBe(3);
     expect(feeAccountMoveCount(ACCOUNT, store)).toBeNull();
   });
@@ -945,5 +986,95 @@ describe("moving the fee account after a recovery", () => {
       expect(c.calls).toEqual([]);
       expect(c.entries.map((e) => e.closed)).toEqual([false]);
     }
+  });
+});
+
+describe("the fee account's grant to the account (nido#469)", () => {
+  const OLD = Keypair.random().publicKey();
+  const OLD2 = Keypair.random().publicKey();
+  const enroll = (c: ReturnType<typeof fakeChain>, store = memStore()) =>
+    enrollFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store });
+  const move = (c: ReturnType<typeof fakeChain>, count: number, steps: EnrollStep[] = []) => {
+    const store = memStore();
+    markFeeAccountMove(ACCOUNT, count, store);
+    return moveFeeAccount(ACCOUNT, PASSKEY, { chain: c.chain, readPrf: async () => PRF, store, onStep: (s) => steps.push(s) });
+  };
+
+  it("has F grant the account all of its XLM for as long as the network allows, once the entry is approved", async () => {
+    const c = fakeChain();
+    await enroll(c);
+    expect(c.grants.get(F)).toEqual({ amount: FEE_GRANT_AMOUNT, expires: 1000 + 3_110_399 });
+  });
+
+  it("grants nothing again where F's grant already lasts as long as its entry", async () => {
+    const c = fakeChain({ entries: [entryFor(F)], balances: { [F]: 10_000n * XLM } });
+    c.grants.set(F, { amount: FEE_GRANT_AMOUNT, expires: 50_000 });
+    c.allowance = 50n * XLM;
+    c.allowanceExpires = 50_000;
+    await enroll(c);
+    expect(c.grants.get(F)).toEqual({ amount: FEE_GRANT_AMOUNT, expires: 50_000 });
+  });
+
+  it("does not mark the account enrolled when F's grant does not reach the chain", async () => {
+    const c = fakeChain();
+    c.dropGrant = true;
+    const store = memStore();
+    await expect(enroll(c, store)).rejects.toThrow(/grant to your Nido did not reach the chain/);
+    expect(feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, store)?.index).toBeNull();
+  });
+
+  it("takes back a replaced F's XLM above its reserve into the new F, which sends the account what it does not keep", async () => {
+    const c = fakeChain({ entries: [entryFor(OLD)], balances: { [OLD]: 6n * XLM } });
+    c.grants.set(OLD, { amount: FEE_GRANT_AMOUNT, expires: 50_000 });
+    const steps: EnrollStep[] = [];
+    await move(c, 1, steps);
+    expect(c.reclaimed).toEqual([{ from: OLD, to: F, amount: 6n * XLM - FEE_ACCOUNT_RESERVE }]);
+    expect(c.balances.get(OLD)).toBe(FEE_ACCOUNT_RESERVE);
+    expect(c.calls.map((x) => x.fn)).toEqual(["close", "transfer_from", "open", "approve"]);
+    expect(steps).toEqual(["key", "fund", "close", "reclaim", "open", "approve", "grant", "done"]);
+    // What was taken back goes on to the account; the new F keeps what it always does.
+    expect(c.transfers.at(-1)).toMatchObject({ from: F, to: ACCOUNT, amount: 5n * XLM });
+    expect(c.balances.get(F)).toBe(FEE_ACCOUNT_KEEPS);
+    // The new F grants the account its own.
+    expect(c.grants.get(F)?.amount).toBe(FEE_GRANT_AMOUNT);
+  });
+
+  it("takes back every replaced F's XLM, an F whose entry an earlier attempt already closed among them", async () => {
+    const c = fakeChain({
+      entries: [entryFor(OLD, { closed: true }), entryFor(OLD2)],
+      balances: { [OLD]: 3n * XLM, [OLD2]: 4n * XLM },
+    });
+    c.grants.set(OLD, { amount: FEE_GRANT_AMOUNT, expires: 50_000 });
+    c.grants.set(OLD2, { amount: FEE_GRANT_AMOUNT, expires: 50_000 });
+    await move(c, 2);
+    expect(c.reclaimed.map((r) => [r.from, r.amount])).toEqual([
+      [OLD, 2n * XLM],
+      [OLD2, 3n * XLM],
+    ]);
+  });
+
+  it("leaves a replaced F that never granted the account anything, or whose grant ended, as it is", async () => {
+    const c = fakeChain({ entries: [entryFor(OLD), entryFor(OLD2)], balances: { [OLD]: 6n * XLM, [OLD2]: 6n * XLM } });
+    c.grants.set(OLD2, { amount: FEE_GRANT_AMOUNT, expires: 999 });
+    const steps: EnrollStep[] = [];
+    await move(c, 2, steps);
+    expect(c.reclaimed).toEqual([]);
+    expect(steps).not.toContain("reclaim");
+    expect(c.balances.get(OLD)).toBe(6n * XLM);
+  });
+
+  it("reclaims nothing below RECLAIM_MINIMUM, from an F that does not exist, or past what the grant still allows", async () => {
+    const c = fakeChain({ balances: { [OLD]: FEE_ACCOUNT_RESERVE + RECLAIM_MINIMUM - 1n, [OLD2]: 9n * XLM } });
+    c.grants.set(OLD, { amount: FEE_GRANT_AMOUNT, expires: 50_000 });
+    c.grants.set(OLD2, { amount: 2n * XLM, expires: 50_000 });
+    expect(await reclaimable(ACCOUNT, OLD, c.chain)).toBe(0n);
+    expect(await reclaimable(ACCOUNT, Keypair.random().publicKey(), c.chain)).toBe(0n);
+    expect(await reclaimable(ACCOUNT, OLD2, c.chain)).toBe(2n * XLM);
+  });
+
+  it("names each replaced F once, among the entries open when the recovery completed, never the new F", () => {
+    const entries = [entryFor(OLD), entryFor(OLD, { closed: true }), entryFor(F), entryFor(OLD2)];
+    expect(replacedFeeAccounts(entries, F, 4)).toEqual([OLD, OLD2]);
+    expect(replacedFeeAccounts(entries, F, 3)).toEqual([OLD]);
   });
 });

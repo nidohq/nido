@@ -16,13 +16,18 @@
  * the same F (the passkey's other device, or an attempt that stopped after
  * its open landed) is adopted instead of opening another, on a renewal too.
  * The allowance is approved unless the one on chain already covers every
- * live entry, in amount and for as long as the last of them lasts.
+ * live entry, in amount and for as long as the last of them lasts. F then
+ * grants the account an allowance of its own (`approve(F, C, ...)`, signed
+ * and paid by F, no passkey prompt), so that after a recovery the account
+ * can take back what F holds (nido#469).
  *
  * After a recovery the account has a new passkey, so a new F: moving the
  * fee account creates the new F and sends the account its surplus as above,
  * closes every entry of another F that was opened before the recovery
- * completed and could still refill it, then opens and approves the new F's
- * entry. The recovery page marks the move pending here
+ * completed and could still refill it, takes back each replaced F's XLM
+ * through its grant (`transfer_from`, one passkey prompt per F) into the new
+ * F, which sends the account what it does not keep, then opens and approves
+ * the new F's entry. The recovery page marks the move pending here
  * with how many entries the account had when it completed, and the Fees
  * page offers the move until a read finds no such entry left or the fee
  * account is turned on.
@@ -41,14 +46,16 @@ import { feeAccount, nidoKey } from '@nidohq/passkey-sdk';
 import { NATIVE_SAC_ID } from '../network';
 import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
 import { FeeKeyUnavailable } from './account';
-import { transferOperation, type FeeChain, type Payer } from './chain';
+import { approveOperation, transferFromCall, transferOperation, type FeeChain, type Payer } from './chain';
 import {
   BUDGET_CALL_FEE,
   BUDGET_DEFAULTS,
   FEE_ACCOUNT_KEEPS,
   FEE_ACCOUNT_RESERVE,
   FEE_BUDGET_CONTRACT,
+  FEE_GRANT_AMOUNT,
   MAX_ENTRY_TTL,
+  RECLAIM_MINIMUM,
   REFILL_HEADROOM,
 } from './config';
 
@@ -122,7 +129,7 @@ export async function readFeeAccountView(
   };
 }
 
-export type EnrollStep = 'key' | 'fund' | 'close' | 'open' | 'approve' | 'done';
+export type EnrollStep = 'key' | 'fund' | 'close' | 'reclaim' | 'open' | 'approve' | 'grant' | 'done';
 
 /** Open an entry for `fee` and read it back: its index, once the contract
  *  reports exactly the config the wallet asked for. */
@@ -184,6 +191,49 @@ async function approveAllowance(account: string, fee: string, payer: () => Promi
   if (!(await covers())) {
     throw new Error("The fee budget's allowance did not reach the chain.");
   }
+}
+
+/** F grants the account an allowance over F's XLM (nido#469), signed and
+ *  paid by F, and reads it back, unless the grant on chain already lasts
+ *  as long as a new one would. It lasts as long as the network allows
+ *  (`MAX_ENTRY_TTL`), so it ends with the entry opened alongside it. */
+async function grantToAccount(account: string, kp: Keypair, chain: FeeChain): Promise<void> {
+  const fee = kp.publicKey();
+  const ledger = await chain.latestLedger();
+  const expirationLedger = ledger + MAX_ENTRY_TTL - 1;
+  const entryEnds = Math.max(
+    ...(await chain.entries(account)).filter((s) => s.config.fee === fee && !s.closed).map((s) => s.config.expires),
+    ledger,
+  );
+  const covers = async () => {
+    const has = await chain.feeGrant(fee, account);
+    return has.amount >= FEE_GRANT_AMOUNT / 2n && has.expirationLedger >= entryEnds;
+  };
+  if (await covers()) return;
+  await chain.invokeAs(kp, approveOperation(fee, account, FEE_GRANT_AMOUNT, expirationLedger));
+  if (!(await covers())) throw new Error("The fee account's grant to your Nido did not reach the chain.");
+}
+
+/** What the account can take back from a replaced F `old` through its
+ *  grant: F's balance above its reserve, within what the grant still
+ *  allows; `0n` when F does not exist, its grant has ended (or it never
+ *  made one, as an F enrolled before nido#469), or the rest is below
+ *  `RECLAIM_MINIMUM`. */
+export async function reclaimable(account: string, old: string, chain: FeeChain): Promise<bigint> {
+  const balance = await chain.balance(old);
+  if (balance === null) return 0n;
+  const grant = await chain.feeGrant(old, account);
+  if (grant.expirationLedger < (await chain.latestLedger())) return 0n;
+  const spendable = balance - FEE_ACCOUNT_RESERVE;
+  const amount = spendable < grant.amount ? spendable : grant.amount;
+  return amount >= RECLAIM_MINIMUM ? amount : 0n;
+}
+
+/** The fee accounts a recovery replaced: every F other than `fee` among
+ *  the first `count` entries, closed or not, so a move that stopped after
+ *  its closes still takes their XLM back. */
+export function replacedFeeAccounts(entries: readonly feeAccount.BudgetStatus[], fee: string, count: number): string[] {
+  return [...new Set(entries.slice(0, count).map((s) => s.config.fee))].filter((f) => f !== fee);
 }
 
 /** F does not exist on chain yet, and this caller does not fund it: the
@@ -283,7 +333,8 @@ export async function enrollFeeAccount(
 }
 
 /** Enroll `kp`: adopt its live entry or open one, approve the allowance,
- *  then record the entry and end any pending move. */
+ *  have F grant the account its own, then record the entry and end any
+ *  pending move. */
 async function openAndApprove(
   account: string,
   passkey: string,
@@ -301,6 +352,8 @@ async function openAndApprove(
   }
   deps.onStep?.('approve');
   await approveAllowance(account, fee, payer, chain);
+  deps.onStep?.('grant');
+  await grantToAccount(account, kp, chain);
 
   const record = { ...feeAccount.feeAccountRecord(fee, source, index), index };
   feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, record, store);
@@ -366,7 +419,9 @@ export function replacedEntries(
  * (`passkey`, hex): create the new passkey's F and send the account its
  * surplus (F keeps enough to pay the calls that follow), close each entry
  * {@link replacedEntries} names for the count the move was marked with,
- * reading every close back before anything is opened, then open and approve
+ * reading every close back before anything is opened, take back each
+ * replaced F's XLM into the new F through its grant ({@link reclaimable})
+ * and send the account what the new F does not keep, then open and approve
  * the new F's entry, adopting its live entry if an earlier attempt opened
  * one.
  */
@@ -396,6 +451,13 @@ export async function moveFeeAccount(
       throw new Error("The replaced passkey's fee budget was not closed, so no new one was opened.");
     }
   }
+  for (const old of replacedFeeAccounts(await chain.entries(account), kp.publicKey(), marked)) {
+    const amount = await reclaimable(account, old, chain);
+    if (amount === 0n) continue;
+    deps.onStep?.('reclaim');
+    await chain.execute(account, transferFromCall(account, old, kp.publicKey(), amount), await payer());
+  }
+  await sendSurplus(account, kp, chain);
   return openAndApprove(account, passkey, kp, source, deps);
 }
 
