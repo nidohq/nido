@@ -2,21 +2,21 @@
   "schema": 1,
   "network": "testnet",
   "network_passphrase": "Test SDF Network ; September 2015",
-  "factory": "CCBKEFAW7MB7G7IRKZD4MM3HTRLXLFJO547VP76RCFCYX6BYJCSYJ3SZ",
-  "wasm_hash": "fd1f8ed4aea604fba34d33250e5bc866dc0a7825b8d3d39475c6d9ec084e3333",
-  "account_wasm_hash": "b7cbceb23296d8fb4ee06f1aa4fbf05ca2b92479019e498c2f610ecf2581215c",
+  "factory": "CCSQ6JH36KIIZ7IS6X5DK5OSPE6INPEUC7RI35FNNZ4JKVAGXQSG7REQ",
+  "wasm_hash": "387ab5af4992fa731b8b1f38d003e6f55376e99499b336d7f83c4507a8d46409",
+  "account_wasm_hash": "284d940a78f3affbd364c573b6ce8eb63ce074037c93326ff9ee398a1ed6efb6",
   "pinned_verifier": "CB5OHHMFCANLWLHXROFNUA2EBOBR6VCBIIT7YNQD6DM4TFVGBGEFFHTS",
   "manager": null,
   "admin": "GAMPJROHOAW662FINQ4XQOY2ULX5IEGYXCI4SMZYE75EHQBR6PSTJG3M",
   "source": {
-    "commit": "0bdce420d1ae87e8d3b3a3e595727f6c72918b31",
+    "commit": "a5c45c3d14a62ff03e00937018961c33de7a702b",
     "dirty": false,
-    "perch_commit": "8672ecc58e8bc170f25aa0c2d4687107e0572f2a"
+    "perch_commit": "ac7b9e20ebb0f0da3641c220018d1577f8a0e899"
   },
   "toolchain": {
     "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
     "stellar": "stellar 27.1.0 (8e402ea28202950b272fbabc34caad4d2f64fe87)",
     "scaffold": "stellar-scaffold 0.0.27 (6f1f06c3e8d2cf82573ec214b20d1550e9ce326b)"
   },
-  "deployed_at": "2026-12-07T21:01:36Z"
+  "deployed_at": "2026-12-18T20:12:55Z"
 }
