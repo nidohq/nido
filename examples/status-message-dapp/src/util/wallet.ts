@@ -127,22 +127,31 @@ export const wallet = {
 	signTransaction: async (
 		xdr: string,
 		opts?: { networkPassphrase?: string; address?: string; path?: string },
-	) => {
-		try {
-			return await StellarWalletsKit.signTransaction(xdr, opts)
-		} catch (e) {
-			// The Nido sign popup's "Use a different account" button rejects with
-			// this typed error: the wallet has already dropped its cached account,
-			// so drop our session too — the next Connect reopens the picker.
-			if (e instanceof Error && e.name === "ACCOUNT_SWITCH_REQUESTED") {
-				await disconnectWallet()
-				throw new Error(
-					"You chose to use a different account. Connect again, pick the account you want, then retry.",
-				)
-			}
-			throw e
+	) => withAccountSwitch(() => StellarWalletsKit.signTransaction(xdr, opts)),
+	/** Sign one Soroban authorization entry's preimage (base64
+	 *  `HashIdPreimage`); the dApp builds and submits the transaction. */
+	signAuthEntry: async (
+		authEntry: string,
+		opts?: { networkPassphrase?: string; address?: string; path?: string },
+	) =>
+		withAccountSwitch(() => StellarWalletsKit.signAuthEntry(authEntry, opts)),
+}
+
+/** Run a sign call. The Nido sign popup's "Use a different account" button
+ *  rejects with this typed error: the wallet has already dropped its cached
+ *  account, so drop our session too — the next Connect reopens the picker. */
+async function withAccountSwitch<T>(sign: () => Promise<T>): Promise<T> {
+	try {
+		return await sign()
+	} catch (e) {
+		if (e instanceof Error && e.name === "ACCOUNT_SWITCH_REQUESTED") {
+			await disconnectWallet()
+			throw new Error(
+				"You chose to use a different account. Connect again, pick the account you want, then retry.",
+			)
 		}
-	},
+		throw e
+	}
 }
 
 function getHorizonHost(mode: string) {
@@ -168,7 +177,9 @@ const formatter = new Intl.NumberFormat()
 
 export type MappedBalances = Record<string, Horizon.HorizonApi.BalanceLine>
 
-export const fetchBalances = async (address: string): Promise<MappedBalances> => {
+export const fetchBalances = async (
+	address: string,
+): Promise<MappedBalances> => {
 	// A Soroban smart account (C-address) is NOT a classic Horizon account, so
 	// `/accounts/<C…>` just 404s. Read its native XLM as a Stellar Asset Contract
 	// balance over RPC instead. Classic G-addresses still go through Horizon.
