@@ -17,12 +17,18 @@ export const FEE_ACCOUNT_FLAG: boolean = import.meta.env.PUBLIC_FEE_ACCOUNT === 
  *  content address in Perch's testnet registry
  *  (CDZGU4AIND6QRCGAN72I7DCS2EKRZ76JSKYY7KKJR4CG5IR2AMFIBZTM). Perch's
  *  `deployments/testnet.json` at Nido's Perch pin does not record it yet;
- *  once it does, the address comes from there. No other network has one in
- *  this build. */
+ *  once it does, the address comes from there. */
 export const FEE_BUDGET_TESTNET = 'CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH';
 
+/** Perch's shared fee-budget contract on mainnet. TODO(#452): the deployed
+ *  address, once confirmed on chain to run `perch-fee-budget` 0.2.0 (wasm
+ *  sha256 da45a8cf…, as on testnet). Until it is set, the fee account stays
+ *  off on mainnet even with `PUBLIC_FEE_ACCOUNT=true`. */
+export const FEE_BUDGET_MAINNET = '';
+
 /** This build's fee-budget contract, or `''` where there is none. */
-export const FEE_BUDGET_CONTRACT: string = NETWORK_NAME === 'testnet' ? FEE_BUDGET_TESTNET : '';
+export const FEE_BUDGET_CONTRACT: string =
+  NETWORK_NAME === 'testnet' ? FEE_BUDGET_TESTNET : NETWORK_NAME === 'mainnet' ? FEE_BUDGET_MAINNET : '';
 
 /** Whether an account may pay fees from its fee account in this build. */
 export function feeAccountEnabled(): boolean {
