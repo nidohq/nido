@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 import { useIdentity } from './fixtures';
+import { passFundStep } from './fundStep.mts';
 
 /** 32 random bytes as lowercase hex — the setup secret (an Ed25519 seed,
  *  still carried as `salt`) the current reservation flow expects
@@ -50,6 +51,8 @@ export async function createAndDeployAs(
   PORT: number,
   identityLabel: string,
 ): Promise<{ cAddress: string; host: string }> {
+  // Pages from a spec's own context (perch-recovery) miss the fixture's.
+  await passFundStep(page);
   // Seed the primary-passkey identity for whenever the shim's create() fires
   // next (autopass on the subdomain, or a manual #register-btn click below).
   await page.context().addInitScript((label) => {

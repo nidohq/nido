@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
+import { passFundStep } from '../../support/fundStep.mts';
 import { Account, Address, Asset, Contract, Networks, TransactionBuilder, rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
 import { accountUrl, perch } from '@nidohq/passkey-sdk';
 
@@ -70,6 +71,8 @@ async function passkeyWithoutPrf(page: Page): Promise<void> {
 
 const prompts = (page: Page) => page.evaluate(() => (window as unknown as { __gets: number }).__gets);
 const away = (page: Page, v: boolean) => page.evaluate((x) => void ((window as unknown as { __away: boolean }).__away = x), v);
+
+test.beforeEach(async ({ page }) => passFundStep(page));
 
 test.describe('@testnet fee account: Finalizing after a refused passkey prompt', () => {
   test.describe.configure({ timeout: 900_000 });
