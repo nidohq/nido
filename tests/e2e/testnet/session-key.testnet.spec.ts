@@ -17,7 +17,7 @@ const DAPP = `http://dapp.localhost:${PORT}`;
 const RPC_URL = 'https://soroban-testnet.stellar.org';
 const DUMMY_SOURCE = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
 // Scope target for the session key: the deployed status-message contract on
-// testnet (mirrors STATUS_FALLBACK in dapp-sign-tx.testnet.spec.ts). It's a
+// testnet (mirrors STATUS_FALLBACK in dapp-sign-tx.testnet.spec.mts). It's a
 // real C-address that satisfies the delegate page's target regex.
 const TARGET = 'CD5FK6CQ7QIZ5ONARG36Y53ERI5PIBGELSJUTD7OXYLK6EQAS4N3TFBV';
 
@@ -27,8 +27,7 @@ const enc = encodeURIComponent;
  * Node-side mirror of `findRuleForPubkey` (packages/frontend/src/lib/
  * policyChainFetch.ts). Inlined here using ONLY `@stellar/stellar-sdk` — we do
  * NOT import the `@nidohq/passkey-sdk` barrel (its untranspiled `export * as`
- * namespace trips Playwright's TS transform in the Node test process; see the
- * Phase-3a dapp-sign-tx spec).
+ * namespace trips Playwright's TS transform in the Node test process).
  *
  * Simulates `get_context_rules_count` then `get_context_rule(i)` on the account,
  * decodes each rule RAW via `scValToNative`, and scans every signer for an

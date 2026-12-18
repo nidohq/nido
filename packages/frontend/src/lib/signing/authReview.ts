@@ -80,6 +80,26 @@ function flatten(node: AuthNode): AuthNode[] {
   return [node, ...node.children.flatMap(flatten)];
 }
 
+/**
+ * The contract calls an authorized invocation hands the account's
+ * `__check_auth`, one per context in the host's order: the root, then each
+ * sub-invocation depth first. An AuthPayload names one rule per context in
+ * this order. Throws on a deployment, which the review refuses first.
+ */
+export function authContexts(inv: xdr.SorobanAuthorizedInvocation): { contract: string; function: string }[] {
+  const fn = inv.function;
+  if (fn.type !== "sorobanAuthorizedFunctionTypeContractFn") {
+    throw new Error("A contract deployment has no rule to sign it under.");
+  }
+  return [
+    {
+      contract: Address.fromScAddress(fn.contractFn.contractAddress).toString(),
+      function: fn.contractFn.functionName.toString(),
+    },
+    ...inv.subInvocations.flatMap(authContexts),
+  ];
+}
+
 function callName(node: AuthNode): string {
   const c = node.call;
   if (c.kind === "invoke") return c.fn;

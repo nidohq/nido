@@ -45,7 +45,9 @@ import {
 } from '@nidohq/passkey-sdk';
 import {
   resolveSignerRule,
-  fetchDefaultRuleAuthInfo,
+  readAccountConfiguration,
+  ruleAuthInfo,
+  selectContextRules,
   type DefaultRuleAuthInfo,
 } from './policyChainFetch.js';
 import { signatureExpirationOffset } from './relayerClient';
@@ -57,6 +59,7 @@ import { deriveMessageChallenge } from './messageSigning.js';
 import { RPC_URL, NETWORK_PASSPHRASE, latestLedgerSequence } from './network.js';
 import {
   accountAuthEntry,
+  authContexts,
   authEntryExpiryProblem,
   authTreeProblem,
   describeAuthTree,
@@ -211,49 +214,6 @@ export async function signTransactionXdr(args: {
   const tx = parseSorobanTx(args.txXdr, networkPassphrase);
 
   const server = new rpc.Server(RPC_URL);
-  // Resolve which rule this passkey signs under + that rule's verifier in one
-  // scan (see resolveSignerRule). A ZK-recovered account's passkey lives in a
-  // later rule, not rule 0 — signing rule 0 fails Error(Auth, InvalidAction),
-  // the same bug fixed in primaryPasskeySigner. Everything below (digest,
-  // preflight, AuthPayload) must reference this resolved rule, not 0.
-  const resolved = await resolveSignerRule(args.account, cred.publicKey);
-  if (!resolved) {
-    throw new Error(
-      'This passkey is not registered on any authorization rule of the account. ' +
-        'If you just recovered, wait for the completion transaction to confirm and retry.',
-    );
-  }
-  const verifierAddress = resolved.verifier;
-  // A hybrid rule's other signer is this passkey's derived ML-DSA key: one
-  // prompt signs for both (pqKey/cosign.ts), so it needs no other passkey.
-  const cosigner = await mainKeyCosigner(args.account, resolved.signers, cred.publicKey);
-
-  // Preflight (issue #87): read the resolved rule BEFORE the WebAuthn ceremony.
-  // A policy-less multi-signer rule is N-of-N under OZ semantics — one passkey
-  // signature would sail through the ceremony only to fail the enforce
-  // simulation with a raw `Error(Contract, #3002) UnvalidatedContext`. When
-  // the rule needs multiple signatures, either collect them all (multi-
-  // passkey ceremony below) or explain in human terms why signing can't work.
-  let ruleInfo: DefaultRuleAuthInfo | null = null;
-  try {
-    if (!cosigner) ruleInfo = await fetchDefaultRuleAuthInfo(args.account, resolved.ruleId);
-  } catch {
-    // Rule unreadable — fall back to the single-signature ceremony rather
-    // than blocking signing on a transient read failure.
-  }
-  const requiredSignatures = ruleInfo ? requiredSignatureCount(ruleInfo) : 1;
-  if (ruleInfo && requiredSignatures > 1) {
-    const total = ruleInfo.externalSigners.length + ruleInfo.delegatedCount;
-    if (ruleInfo.policyCount === 0 && ruleInfo.delegatedCount > 0) {
-      // A policy-less rule requires ALL signers — including Delegated
-      // (account-address) ones, which this wallet ceremony cannot satisfy.
-      throw new Error(nOfNHelp(requiredSignatures, total));
-    }
-    if (requiredSignatures > ruleInfo.externalSigners.length) {
-      throw new Error(nOfNHelp(requiredSignatures, total));
-    }
-  }
-
   const { simTx, sim: successSim, authEntry } = await simulateAccountAuth(
     server,
     tx,
@@ -272,6 +232,58 @@ export async function signTransactionXdr(args: {
         'reviewed it. Nothing was signed; reload to review it again.',
     );
   }
+
+  // The rule each context signs under (see selectContextRules): one scoped to
+  // the context's contract, else a Default rule (the merged admin rule, or
+  // the older any-contract rule). Every context is on another contract: the
+  // review refuses the account's own, and the selection refuses it again
+  // because a merged admin rule would cover it. A ZK-recovered account's
+  // passkey lives in a later rule, so nothing here assumes rule 0.
+  // Everything below (digest, preflight, AuthPayload) names these rules.
+  const signing = selectContextRules(
+    await readAccountConfiguration(args.account),
+    args.account,
+    cred.publicKey,
+    authContexts(invocation),
+    successSim.latestLedger,
+  );
+  if (!signing) {
+    throw new Error(
+      'This passkey is not registered on any authorization rule of the account. ' +
+        'If you just recovered, wait for the completion transaction to confirm and retry.',
+    );
+  }
+  const verifierAddress = signing.verifier;
+  const contextRuleIds = signing.ruleIds;
+  // A hybrid rule's other signer is this passkey's derived ML-DSA key: one
+  // prompt signs for both (pqKey/cosign.ts), so it needs no other passkey.
+  const cosigner = await mainKeyCosigner(args.account, signing.rules[0]!.signers, cred.publicKey);
+
+  // Preflight (issue #87): read the chosen rules BEFORE the WebAuthn ceremony.
+  // A policy-less multi-signer rule is N-of-N under OZ semantics — one passkey
+  // signature would sail through the ceremony only to fail the enforce
+  // simulation with a raw `Error(Contract, #3002) UnvalidatedContext`. When
+  // a rule needs multiple signatures, either collect them all (multi-
+  // passkey ceremony below) or explain in human terms why signing can't work.
+  // The strictest chosen rule sets the ceremony.
+  let ruleInfo: DefaultRuleAuthInfo | null = null;
+  for (const rule of cosigner ? [] : signing.rules) {
+    const info = await ruleAuthInfo(args.account, rule);
+    if (!ruleInfo || requiredSignatureCount(info) > requiredSignatureCount(ruleInfo)) ruleInfo = info;
+  }
+  const requiredSignatures = ruleInfo ? requiredSignatureCount(ruleInfo) : 1;
+  if (ruleInfo && requiredSignatures > 1) {
+    const total = ruleInfo.externalSigners.length + ruleInfo.delegatedCount;
+    if (ruleInfo.policyCount === 0 && ruleInfo.delegatedCount > 0) {
+      // A policy-less rule requires ALL signers — including Delegated
+      // (account-address) ones, which this wallet ceremony cannot satisfy.
+      throw new Error(nOfNHelp(requiredSignatures, total));
+    }
+    if (requiredSignatures > ruleInfo.externalSigners.length) {
+      throw new Error(nOfNHelp(requiredSignatures, total));
+    }
+  }
+
   const lastLedger = successSim.latestLedger;
   // SECURITY (F6): on the relayer path runSign ships the signed auth entry to
   // the external Channels relayer, so bound its validity to the same tight
@@ -283,7 +295,6 @@ export async function signTransactionXdr(args: {
   // signature.
   const expirationOffset = signatureExpirationOffset(args.path);
   const signaturePayload = buildAuthHash(authEntry, networkPassphrase, lastLedger, expirationOffset);
-  const contextRuleIds = [resolved.ruleId];
   // Sign in the account's own digest dialect (addr_oz_v1 for a redeployed
   // account, oz_rule_ids for one minted before the redeploy).
   const scheme = await perch.authDigestScheme({ account: args.account, rpcUrl: RPC_URL, networkPassphrase });
@@ -309,7 +320,7 @@ export async function signTransactionXdr(args: {
     feePrfOutput = prfOutput;
     assembledTx = injectAuthPayloadXdr(
       assembledTx,
-      perch.buildAuthPayload({ account: args.account, revision: resolved.revision, ruleIds: contextRuleIds }, [
+      perch.buildAuthPayload({ account: args.account, revision: signing.revision, ruleIds: contextRuleIds }, [
         {
           signer: { kind: 'external', verifier: verifierAddress, key: hex2buf(cred.publicKey) },
           signature: webAuthnSigDataBytes(parsedSig),
