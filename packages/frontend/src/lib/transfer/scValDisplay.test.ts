@@ -55,6 +55,12 @@ describe("scValDisplay", () => {
     expect(scValDisplay(nativeToScVal(10n ** 40n, { type: "u256" }))).toBe("10000000000000000000000000000000000000000");
   });
 
+  it("shows a timepoint and a duration as plain decimal seconds", () => {
+    expect(scValDisplay(xdr.ScVal.scvTimepoint(1797552000n))).toBe("1797552000");
+    expect(scValDisplay(xdr.ScVal.scvDuration(86400n))).toBe("86400");
+    expect(scValDisplay(xdr.ScVal.scvVec([xdr.ScVal.scvTimepoint(2n ** 63n)]))).toBe("[9223372036854775808]");
+  });
+
   it("shows bools and void", () => {
     expect(scValDisplay(xdr.ScVal.scvBool(true))).toBe("true");
     expect(scValDisplay(xdr.ScVal.scvVoid())).toBe("void");
