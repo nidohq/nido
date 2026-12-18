@@ -416,6 +416,8 @@ import { NETWORK_LABEL } from "../../lib/network";
   import type { EnrollStep } from "../../lib/feeAccount/enroll";
   import { finalizeContinueText, formatXlm } from "../../lib/feeAccount/text";
   import { createFeeAccount, FeeAccountNotFunded } from "../../lib/feeAccount/enroll";
+  import { fundFromInvitation, invitationFundProblem, invitationStorageKey } from "../../lib/demo/inviteFund";
+  import { INVITE_SERVICE_API_KEY, INVITE_SERVICE_URL } from "../../lib/demo/config";
   import { perchDeployment } from "../../lib/recovery/deployment";
 
   // --- State ---
@@ -441,10 +443,20 @@ import { NETWORK_LABEL } from "../../lib/network";
   if (!saltHex && params.get("key")) {
     saltHex = buf2hex(hash(Buffer.from(params.get("key")!)));
   }
-  if (saltHex && (params.has("salt") || params.has("key") || hashParams.has("salt"))) {
+  // A claimed invitation code from `/demo/start` (#453), carried in the hash
+  // like the salt: the Fund step asks the invite service to fund the fee
+  // account with it. Kept for this account's session so a refresh still has it.
+  let invitationCode = hashParams.get("invite") || null;
+  if (invitationCode && contractId) sessionStorage.setItem(invitationStorageKey(contractId), invitationCode);
+  if (!invitationCode && contractId) invitationCode = sessionStorage.getItem(invitationStorageKey(contractId));
+  if (
+    (saltHex && (params.has("salt") || params.has("key") || hashParams.has("salt"))) ||
+    hashParams.has("invite")
+  ) {
     params.delete("salt");
     params.delete("key");
     hashParams.delete("salt");
+    hashParams.delete("invite");
     const q = params.toString();
     const h = hashParams.toString();
     history.replaceState(
@@ -828,7 +840,9 @@ import { NETWORK_LABEL } from "../../lib/network";
             accountUrl(
               window.location.host,
               cAddress,
-              `/new-account/?autopass=1${thenQuery}#salt=${encodeURIComponent(saltHex!)}`,
+              `/new-account/?autopass=1${thenQuery}#salt=${encodeURIComponent(saltHex!)}${
+                invitationCode ? `&invite=${encodeURIComponent(invitationCode)}` : ""
+              }`,
             ),
           );
         },
@@ -1130,6 +1144,29 @@ import { NETWORK_LABEL } from "../../lib/network";
     $fundFriendbot.classList.toggle("hidden", NETWORK_NAME !== "testnet");
     void refreshFunding(fee);
     fundingPoll ??= setInterval(() => void refreshFunding(fee), 5000);
+    void fundWithInvitation(fee);
+  }
+
+  // A funded invitation (#453): the invite service sends F its starting XLM,
+  // once per code. The balance poll above picks it up and enables Continue.
+  // Asked once per page; on a failure the person funds F as usual.
+  let invitationFundAsked = false;
+  let invitationFunding = false;
+  // Set when the invitation didn't fund F: shown above the balance status.
+  let invitationNote = "";
+
+  async function fundWithInvitation(fee: string): Promise<void> {
+    if (!invitationCode || invitationFundAsked) return;
+    invitationFundAsked = true;
+    invitationFunding = true;
+    $fundStatusText.textContent = "Funding your Nido from your invitation…";
+    const result = await fundFromInvitation(INVITE_SERVICE_URL, INVITE_SERVICE_API_KEY, invitationCode, fee);
+    invitationFunding = false;
+    if (!result.ok) {
+      console.warn("[nido] invitation funding failed:", result.reason);
+      invitationNote = invitationFundProblem(result.reason);
+    }
+    await refreshFunding(fee);
   }
 
   async function refreshFunding(fee: string): Promise<void> {
@@ -1141,14 +1178,17 @@ import { NETWORK_LABEL } from "../../lib/network";
     }
     const short = fundingShortfall(balance);
     $fundContinue.disabled = short > 0n;
+    // While the invitation's request is out, its message stays up.
+    if (invitationFunding && short > 0n) return;
     $fundStatusText.textContent =
-      short === 0n
+      (short > 0n && invitationNote ? `${invitationNote}\n\n` : "") +
+      (short === 0n
         ? expectedStartingBalance(balance) === 0n
           ? `Received ${formatXlm(balance ?? 0n)} XLM.\n\nYou can continue, but your Nido will start empty: it all goes to your fee account. Send more to start with a balance.`
           : `Received ${formatXlm(balance ?? 0n)} XLM.\nYou're ready to continue: about ${formatXlm(expectedStartingBalance(balance))} XLM will go into your Nido.`
         : balance === null
           ? "Waiting for XLM…"
-          : `Received ${formatXlm(balance)} XLM.\nSend ${formatXlm(short)} XLM more to continue.`;
+          : `Received ${formatXlm(balance)} XLM.\nSend ${formatXlm(short)} XLM more to continue.`);
   }
 
   $fundCopy.addEventListener("click", async () => {

@@ -97,7 +97,11 @@ import Nest from "../../../components/Nest.astro";
     }
 
     $status.textContent = "Taking you there…";
-    window.location.replace(`//${window.location.host}/new-account/?setup=1#salt=${saltHex}`);
+    // The code rides along in the hash, like the salt, so the Fund step can
+    // ask the invite service to fund the fee account (`/fund`, #453).
+    window.location.replace(
+      `//${window.location.host}/new-account/?setup=1#salt=${saltHex}&invite=${encodeURIComponent(invitationCode)}`,
+    );
   }
 
   void main();
