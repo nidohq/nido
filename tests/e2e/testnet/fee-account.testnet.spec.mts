@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
+import { passFundStep } from '../../support/fundStep.mts';
 import { Account, Address, Contract, Keypair, Networks, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
 import { accountUrl, perch } from '@nidohq/passkey-sdk';
 
@@ -120,6 +121,8 @@ async function virtualAuthenticator(page: Page, prf = true): Promise<void> {
     },
   });
 }
+
+test.beforeEach(async ({ page }) => passFundStep(page));
 
 test.describe('@testnet fee account: a new Nido never calls the relayer', () => {
   test.describe.configure({ timeout: 900_000 });
