@@ -57,7 +57,7 @@ Who pays, by path:
 | A dApp's `/sign/` raw transaction | As the account's own actions: its fee account where it has one, otherwise Nido's relayer |
 | A session call a dApp submits itself | Nido's relayer, for now |
 | A recovery's own transactions | This browser's Friendbot-funded testnet key |
-| Mainnet | Nido's relayer. The fee account is testnet-only, and a mainnet build that turns it on fails |
+| Mainnet | Nido's relayer, until the mainnet fee-budget contract is configured; then the account's fee account, as on testnet |
 
 On a build with the fee account on, the Fees page (`/fees/` on your Nido) shows the fee account's balance, how
 much of the budget it has spent and when the budget ends. From there you can
