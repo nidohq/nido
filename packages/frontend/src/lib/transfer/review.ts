@@ -134,7 +134,7 @@ export function renderInvokeCall(op: Extract<OpSummary, { kind: "invoke" }>): st
   const rows = op.args
     .map(
       (a, i) =>
-        `<span class="mut" style="white-space:nowrap;">arg ${i + 1}</span><code class="mono" style="word-break:break-all;">${esc(a)}</code>`,
+        `<span class="mut" style="white-space:nowrap;">arg ${i + 1}</span><code class="mono" style="white-space:pre-wrap;word-break:break-all;">${esc(a)}</code>`,
     )
     .join("");
   return `${head} with ${n} argument${n === 1 ? "" : "s"}:<span style="display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;margin-top:6px;font-weight:500;text-align:left;">${rows}</span>`;

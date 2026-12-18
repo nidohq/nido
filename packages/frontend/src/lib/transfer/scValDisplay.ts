@@ -3,8 +3,6 @@ import { shortAddr } from "../address.js";
 
 /** Items a vec or map shows before the rest collapse into "… N more". */
 export const MAX_ITEMS = 4;
-/** Characters a string or symbol shows before it is cut with "…". */
-export const MAX_STRING_CHARS = 48;
 /** Bytes shown in full; a longer value shows its first and last 4. */
 export const MAX_FULL_BYTES = 8;
 /** How deep vecs and maps open before an inner one reads "[…]" / "{…}". */
@@ -81,17 +79,19 @@ function capped(items: (() => string)[]): string {
   return shown.join(", ");
 }
 
-/** Bidirectional controls and invisible characters, which could make a
- *  quoted string display as something other than what it is. */
-const HIDDEN = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+/** Characters that display as nothing, reorder their neighbours, or pass for
+ *  a plain space, any of which could make a quoted string display as
+ *  something other than what it is. */
+const HIDDEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]|(?! )\p{Zs}/gu;
 
 /** JSON quoting escapes quotes, backslashes and control characters, so a
  *  string can't break out of its quotes or start a new line; HIDDEN
- *  characters show as \u escapes too. */
+ *  characters show as \u escapes too. The whole string shows, never a cut. */
 function quote(s: string): string {
-  const chars = Array.from(s);
-  const cut = chars.length > MAX_STRING_CHARS ? `${chars.slice(0, MAX_STRING_CHARS).join("")}…` : s;
-  return JSON.stringify(cut).replace(HIDDEN, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return JSON.stringify(s).replace(HIDDEN, (c) => {
+    const cp = c.codePointAt(0) ?? 0;
+    return cp > 0xffff ? `\\u{${cp.toString(16)}}` : `\\u${cp.toString(16).padStart(4, "0")}`;
+  });
 }
 
 function hex(bytes: Uint8Array): string {

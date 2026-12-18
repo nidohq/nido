@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Address, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { MAX_ITEMS, MAX_STRING_CHARS, scValDisplay } from "./scValDisplay";
+import { MAX_ITEMS, scValDisplay } from "./scValDisplay";
 
 const C = StrKey.encodeContract(Buffer.alloc(32, 0xab));
 const G = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 0x11));
@@ -26,9 +26,23 @@ describe("scValDisplay", () => {
     expect(scValDisplay(str("abc‮def"))).toBe(`"abc\\u202edef"`);
   });
 
-  it("cuts a long string with an ellipsis inside the quotes", () => {
-    const out = scValDisplay(str("x".repeat(MAX_STRING_CHARS + 20)));
-    expect(out).toBe(`"${"x".repeat(MAX_STRING_CHARS)}…"`);
+  it("escapes characters that display as nothing or pass for a plain space", () => {
+    // U+00AD soft hyphen: unescaped, this string would read as "admin".
+    expect(scValDisplay(str("ad\u00admin"))).toBe(`"ad\\u00admin"`);
+    // U+2028 line separator, which JSON quoting leaves as it is.
+    expect(scValDisplay(str("a\u2028b"))).toBe(`"a\\u2028b"`);
+    // U+FE0F variation selector and U+E0041 tag character (outside the BMP).
+    expect(scValDisplay(str("a\ufe0fb"))).toBe(`"a\\ufe0fb"`);
+    expect(scValDisplay(str("a\u{e0041}b"))).toBe(`"a\\u{e0041}b"`);
+    // U+00A0 no-break space looks like a space; a real space stays as typed.
+    expect(scValDisplay(str("pay\u00a0alice"))).toBe(`"pay\\u00a0alice"`);
+    expect(scValDisplay(str("pay  alice"))).toBe(`"pay  alice"`);
+  });
+
+  it("shows a long string in full", () => {
+    const message = "The quick brown fox jumps over the lazy dog, twice over, and then once more.";
+    expect(message.length).toBeGreaterThan(48);
+    expect(scValDisplay(str(message))).toBe(`"${message}"`);
   });
 
   it("shows every integer width in plain decimal", () => {

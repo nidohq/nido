@@ -103,6 +103,13 @@ describe("renderGenericOp", () => {
     expect(renderGenericOp(op)).not.toContain("arg 1");
   });
 
+  it("keeps runs of spaces in an argument value instead of collapsing them", () => {
+    const op: OpSummary = { kind: "invoke", contract: TOKEN, fn: "pay", args: [`"pay  alice"`] };
+    expect(renderGenericOp(op)).toMatch(
+      /arg 1<\/span><code[^>]*style="[^"]*white-space:pre-wrap[^"]*">&quot;pay  alice&quot;<\/code>/,
+    );
+  });
+
   it("escapes argument values, which come from a dApp's XDR", () => {
     const op: OpSummary = { kind: "invoke", contract: TOKEN, fn: "f", args: [`"<img src=x>"`] };
     const html = renderGenericOp(op);
