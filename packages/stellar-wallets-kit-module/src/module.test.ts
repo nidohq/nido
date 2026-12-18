@@ -106,3 +106,41 @@ describe('NidoModule sign methods on switch-account', () => {
     expect(loadCachedAddress()).toBeNull();
   });
 });
+
+describe('NidoModule.signTransaction', () => {
+  it('asks the wallet to sign only, and returns the signed transaction for the dApp to submit', async () => {
+    saveCachedAddress(C);
+    popup.mockResolvedValueOnce({ search: '?nido_signed=SIGNEDXDR&kind=tx' });
+
+    const out = await makeModule().signTransaction('AAAA');
+
+    expect(new URL(popup.mock.calls[0]![0]).searchParams.get('submit')).toBe('false');
+    expect(out).toEqual({ signedTxXdr: 'SIGNEDXDR', signerAddress: C });
+  });
+
+  it('passes on an older wallet that submitted anyway as `submitted`, with the hash', async () => {
+    saveCachedAddress(C);
+    popup.mockResolvedValueOnce({ search: '?nido_submitted=abc123&kind=tx' });
+
+    expect(await makeModule().signTransaction('AAAA')).toEqual({ signedTxXdr: 'abc123', signerAddress: C, submitted: true });
+  });
+});
+
+describe('NidoModule.signAndSubmitTransaction', () => {
+  it('has the wallet submit, and resolves with success and the hash', async () => {
+    saveCachedAddress(C);
+    popup.mockResolvedValueOnce({ search: '?nido_submitted=abc123&kind=tx' });
+
+    const out = await makeModule().signAndSubmitTransaction('AAAA');
+
+    expect(new URL(popup.mock.calls[0]![0]).searchParams.get('submit')).toBeNull();
+    expect(out).toEqual({ status: 'success', hash: 'abc123' });
+  });
+
+  it('rejects when the wallet returns a transaction it did not submit', async () => {
+    saveCachedAddress(C);
+    popup.mockResolvedValueOnce({ search: '?nido_signed=SIGNEDXDR&kind=tx' });
+
+    await expect(makeModule().signAndSubmitTransaction('AAAA')).rejects.toThrow(/did not submit/);
+  });
+});

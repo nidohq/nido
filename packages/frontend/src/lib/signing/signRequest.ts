@@ -45,7 +45,11 @@ export type OperationDescriptor =
 export type SignKind =
   | "name-claim" | "transfer" | "session-grant" | "session-revoke" | "dapp-tx" | "generic";
 
-export type SubmitMode = "relayer" | "return-to-dapp";
+/** Who submits: `relayer` (own actions), `return-to-dapp` (a dApp
+ *  transaction Nido submits, returning the hash), or `sign-only` (a dApp
+ *  transaction returned signed and unsubmitted, `submit=false`: the dApp's
+ *  own source account signs, pays and submits it). */
+export type SubmitMode = "relayer" | "return-to-dapp" | "sign-only";
 
 export type EditableControl = {
   field: "spending-limit";
@@ -275,7 +279,7 @@ export function signRequestFromParams(params: URLSearchParams, account: string |
     // sign a <subtitle>." — so the subtitle must be the bare NOUN, not a full
     // sentence, or the copy doubles ("…sign a <dapp> wants this account to…").
     subtitle: "transaction",
-    submitMode: "return-to-dapp",
+    submitMode: params.get("submit") === "false" ? "sign-only" : "return-to-dapp",
     returnTarget: { type: "dapp", origin, returnUrl: ret },
     networkPassphrase: network,
   };

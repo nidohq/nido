@@ -79,6 +79,13 @@ describe('connectUrl', () => {
 });
 
 describe('signTransactionUrl', () => {
+  it('asks for sign-only with submit=false, and leaves the default (submit) without it', () => {
+    const p = { base: BASE, account: C, xdr: 'AAAA', dappOrigin: DAPP, returnUrl: `${DAPP}/cb` };
+    expect(new URL(signTransactionUrl({ ...p, submit: false })).searchParams.get('submit')).toBe('false');
+    expect(new URL(signTransactionUrl(p)).searchParams.get('submit')).toBeNull();
+    expect(new URL(signTransactionUrl({ ...p, submit: true })).searchParams.get('submit')).toBeNull();
+  });
+
   it('targets /sign/ at the account subdomain, carrying xdr + scope', () => {
     const u = new URL(
       signTransactionUrl({

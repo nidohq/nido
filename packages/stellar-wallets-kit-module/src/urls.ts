@@ -109,6 +109,10 @@ export interface SignTxUrlParams {
   networkPassphrase?: string;
   dappOrigin: string;
   returnUrl: string;
+  /** `false`: the wallet signs the account's authorization and returns the
+   *  transaction for the dApp to submit (`submit=false`). Omitted or `true`:
+   *  the wallet also submits it and returns the hash. */
+  submit?: boolean;
 }
 
 /** The per-account transaction-signing ceremony URL. */
@@ -119,6 +123,7 @@ export function signTransactionUrl(p: SignTxUrlParams): string {
   if (p.networkPassphrase) u.searchParams.set('network', p.networkPassphrase);
   u.searchParams.set('dapp', p.dappOrigin);
   u.searchParams.set('return', p.returnUrl);
+  if (p.submit === false) u.searchParams.set('submit', 'false');
   return u.toString();
 }
 

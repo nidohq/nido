@@ -9,7 +9,10 @@
  *   - `getAddress`  → apex `/connect/` account picker, returns the C-address.
  *   - `signTransaction` / `signMessage` / `signAuthEntry`
  *                   → `<c-address>.<base>/sign/`, runs the primary-passkey
- *                     ceremony and returns the signed artifact.
+ *                     ceremony and returns the signed artifact (a
+ *                     transaction is returned unsubmitted).
+ *   - `signAndSubmitTransaction` → the same page, which also submits the
+ *                     transaction and returns its hash.
  * The round-trip uses a popup that posts the result back (`redirect.ts`); the
  * URL building and result parsing are pure (`urls.ts` / `handover.ts`).
  *
@@ -166,34 +169,43 @@ export class NidoModule implements ModuleInterface {
   }
 
   /**
-   * Sign (or submit) a transaction via the Nido sign page.
+   * Sign a transaction via the Nido sign page, without submitting it, as the
+   * kit's `signTransaction` contract asks: `signedTxXdr` is the transaction
+   * with the smart account's authorization signed. The account is a
+   * contract, so it never signs the envelope: the transaction's source must
+   * be a G account the dApp controls, which signs, pays and submits it as
+   * usual.
    *
-   * Returns a SEP-43-compatible `{ signedTxXdr; signerAddress? }` object.
-   * For classic wallets (G-address paths) `signedTxXdr` is the signed XDR and
-   * the dApp should submit it normally.
-   *
-   * For smart-account paths the Nido relayer may submit the transaction
-   * on-chain and return `submitted: true` with the transaction hash in
-   * `signedTxXdr`. When `submitted` is `true` the dApp MUST NOT re-broadcast —
-   * use `signedTxXdr` as the transaction hash to track or display the result.
+   * A wallet deployment older than sign-only mode ignores the request and
+   * submits through its relayer; then `submitted` is `true` and
+   * `signedTxXdr` is the transaction hash, which the dApp must not
+   * re-broadcast.
    */
   async signTransaction(
     xdr: string,
     opts?: { networkPassphrase?: string; address?: string; path?: string },
   ): Promise<{ signedTxXdr: string; signerAddress?: string; submitted?: true }> {
     const account = await this.resolveAccount(opts?.address);
-    const url = signTransactionUrl({
-      base: this.base,
-      account,
-      xdr,
-      networkPassphrase: opts?.networkPassphrase ?? this.networkPassphrase,
-      dappOrigin: this.dappOrigin(),
-      returnUrl: this.returnUrl(),
-    });
-    const { result, submitted } = await this.runSign(url, account);
+    const { result, submitted } = await this.runSign(this.txUrl(xdr, account, opts, false), account);
     return submitted
       ? { signedTxXdr: result, signerAddress: account, submitted: true }
       : { signedTxXdr: result, signerAddress: account };
+  }
+
+  /**
+   * Sign a transaction and have Nido submit it (the kit's optional
+   * `signAndSubmitTransaction`, for wallets that coordinate submission): the
+   * wallet pays the fee, so the dApp needs no funded account. Resolves once
+   * the transaction has landed; `hash` is its hash.
+   */
+  async signAndSubmitTransaction(
+    xdr: string,
+    opts?: { networkPassphrase?: string; address?: string },
+  ): Promise<{ status: 'success'; hash: string }> {
+    const account = await this.resolveAccount(opts?.address);
+    const { result, submitted } = await this.runSign(this.txUrl(xdr, account, opts, true), account);
+    if (!submitted) throw new Error('Nido: the wallet signed the transaction but did not submit it.');
+    return { status: 'success', hash: result };
   }
 
   async signMessage(
@@ -238,6 +250,23 @@ export class NidoModule implements ModuleInterface {
   // omitted (it's optional on the interface).
 
   // --- internals ---
+
+  private txUrl(
+    xdr: string,
+    account: string,
+    opts: { networkPassphrase?: string } | undefined,
+    submit: boolean,
+  ): string {
+    return signTransactionUrl({
+      base: this.base,
+      account,
+      xdr,
+      networkPassphrase: opts?.networkPassphrase ?? this.networkPassphrase,
+      dappOrigin: this.dappOrigin(),
+      returnUrl: this.returnUrl(),
+      submit,
+    });
+  }
 
   private dappOrigin(): string {
     return this.dappOriginOverride ?? window.location.origin;
