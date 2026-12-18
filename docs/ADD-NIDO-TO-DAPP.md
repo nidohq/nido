@@ -135,6 +135,8 @@ depends on the account:
   }
   ```
 
+  For an entry with `addressV2` credentials, set it on `addressV2` instead.
+
   It is about 5.3 KB larger than the passkey-only result (the ML-DSA public
   key and signature), so leave room for it in the transaction.
 
@@ -161,7 +163,12 @@ every call the account would authorize, sub-calls included, and refuses:
 - a request for a network other than the wallet's (testnet);
 - for `signAuthEntry`: anything but a Soroban authorization preimage, or one
   whose `signatureExpirationLedger` is already past or more than 720 ledgers
-  (about an hour) ahead. Build auth entries with a short expiry.
+  (about an hour) ahead. Build auth entries with a short expiry. Send the
+  preimage for the entry's own credentials: the classic one
+  (`ENVELOPE_TYPE_SOROBAN_AUTHORIZATION`) for `address` credentials, or
+  CAP-71's address-bound one (`ENVELOPE_TYPE_SOROBAN_AUTHORIZATION_WITH_ADDRESS`)
+  for `addressV2`, which simulation records on current testnet. The
+  address-bound one must name the user's account.
 
 **Soroban only.** `signTransaction` expects a Soroban transaction (a single
 `InvokeHostFunction` op): it simulates to find the smart account's auth entry,

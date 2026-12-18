@@ -14,7 +14,8 @@
  *  - a contract deployment in the account's name, which the review can't show.
  *
  * A bare authorization entry gets three more checks before anyone is asked to
- * sign it: it must be a Soroban authorization preimage, for this wallet's
+ * sign it: it must be a Soroban authorization preimage (the classic one, or
+ * CAP-71's address-bound one naming this account), for this wallet's
  * network, expiring soon. The passkey signs it under the account's admin
  * rule, so it is as strong as a transaction and outlives the page.
  */
@@ -195,7 +196,11 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
  * Decode and check a dApp's `kind=authEntry` payload (base64
  * `HashIdPreimage`) for `account` on `networkPassphrase`, before any ledger
  * is known. Refuses anything but a Soroban authorization preimage for this
- * network whose tree a dApp may ask for.
+ * network whose tree a dApp may ask for: the classic one
+ * (`envelopeTypeSorobanAuthorization`), or CAP-71's address-bound one
+ * (`envelopeTypeSorobanAuthorizationWithAddress`, what simulation records as
+ * `addressV2` credentials) when the address it binds is `account`. Both are
+ * hashed as they are, so the signature matches the entry's own credentials.
  */
 export function reviewAuthEntry(
   authEntryXdr: string,
@@ -209,13 +214,23 @@ export function reviewAuthEntry(
   } catch {
     return { ok: false, reason: "This isn't a readable authorization entry." };
   }
-  // Only the classic preimage, as before stellar-sdk 17. CAP-71's
-  // address-bound preimage (`envelopeTypeSorobanAuthorizationWithAddress`) is
-  // refused until accepting it is reviewed on its own.
-  if (preimage.type !== "envelopeTypeSorobanAuthorization") {
+  let auth: xdr.HashIdPreimageSorobanAuthorization | xdr.HashIdPreimageSorobanAuthorizationWithAddress;
+  if (preimage.type === "envelopeTypeSorobanAuthorization") {
+    auth = preimage.sorobanAuthorization;
+  } else if (preimage.type === "envelopeTypeSorobanAuthorizationWithAddress") {
+    // CAP-71's preimage also binds the authorizing address: it must be this
+    // account, or the signature would be for an entry of someone else's.
+    const bound = preimage.sorobanAuthorizationWithAddress;
+    auth = bound;
+    if (scAddressString(bound.address) !== account) {
+      return {
+        ok: false,
+        reason: "This authorization is for a different account than this one, so Nido won't sign it.",
+      };
+    }
+  } else {
     return { ok: false, reason: "This isn't a Soroban authorization entry, so Nido won't sign it." };
   }
-  const auth = preimage.sorobanAuthorization;
   const expected = sha256(new TextEncoder().encode(networkPassphrase));
   if (!bytesEqual(auth.networkId.toBytes(), expected)) {
     return {
@@ -229,6 +244,15 @@ export function reviewAuthEntry(
   const problem = authTreeProblem(tree, account);
   if (problem) return { ok: false, reason: problem };
   return { ok: true, review: { expirationLedger: auth.signatureExpirationLedger, tree } };
+}
+
+/** `address` as a strkey, or null for a kind that can't be one. */
+function scAddressString(address: xdr.ScAddress): string | null {
+  try {
+    return Address.fromScAddress(address).toString();
+  } catch {
+    return null;
+  }
 }
 
 /** Why an authorization entry's expiry is refused at `latestLedger`. */

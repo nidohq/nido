@@ -13,6 +13,7 @@ import {
   reviewAuthEntry,
 } from "./authReview.js";
 import { PROOF_SIGNING_DOMAIN, proofInvocation, proofPreimage } from "../registry/ownershipProof.js";
+import { buildAuthHashAt } from "@nidohq/passkey-sdk";
 
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 1));
 const TOKEN = StrKey.encodeContract(Buffer.alloc(32, 2));
@@ -49,6 +50,23 @@ function preimage(
       networkId: hash(Buffer.from(opts.network ?? Networks.TESTNET)),
       nonce: xdr.Int64.fromString("7"),
       signatureExpirationLedger: opts.expiration ?? 1000,
+      invocation,
+    }),
+  ).toXDR("base64");
+}
+
+/** CAP-71's address-bound preimage, as simulation records `addressV2`
+ *  credentials (nido#479). */
+function preimageV2(
+  invocation: xdr.SorobanAuthorizedInvocation,
+  opts: { network?: string; expiration?: number; address?: string } = {},
+): string {
+  return xdr.HashIdPreimage.envelopeTypeSorobanAuthorizationWithAddress(
+    new xdr.HashIdPreimageSorobanAuthorizationWithAddress({
+      networkId: hash(Buffer.from(opts.network ?? Networks.TESTNET)),
+      nonce: 7n,
+      signatureExpirationLedger: opts.expiration ?? 1000,
+      address: new Address(opts.address ?? ACCOUNT).toScAddress(),
       invocation,
     }),
   ).toXDR("base64");
@@ -204,6 +222,55 @@ describe("an ownership proof's shape, from a dApp", () => {
     expect(proofMessageProblem(`${PROOF_SIGNING_DOMAIN}anything`)).toMatch(PROOF_REFUSED);
     expect(proofMessageProblem("please sign: Nido ownership proof (v1): and more")).toMatch(PROOF_REFUSED);
     expect(proofMessageProblem("Sign in to app.example")).toBeUndefined();
+  });
+});
+
+describe("reviewAuthEntry with CAP-71's address-bound preimage", () => {
+  it("accepts one that names this account, with the same review as the classic preimage", () => {
+    const v2 = reviewAuthEntry(preimageV2(swap, { expiration: 1234 }), ACCOUNT, Networks.TESTNET);
+    const v1 = reviewAuthEntry(preimage(swap, { expiration: 1234 }), ACCOUNT, Networks.TESTNET);
+    expect(v2.ok).toBe(true);
+    expect(v2).toEqual(v1);
+  });
+
+  it("refuses one that names another address", () => {
+    expect(reviewAuthEntry(preimageV2(swap, { address: OTHER }), ACCOUNT, Networks.TESTNET)).toEqual({
+      ok: false,
+      reason: expect.stringMatching(/different account/),
+    });
+    const g = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+    expect(reviewAuthEntry(preimageV2(swap, { address: g }), ACCOUNT, Networks.TESTNET).ok).toBe(false);
+  });
+
+  it("refuses one for another network", () => {
+    expect(reviewAuthEntry(preimageV2(swap, { network: Networks.PUBLIC }), ACCOUNT, Networks.TESTNET)).toEqual({
+      ok: false,
+      reason: expect.stringMatching(/different Stellar network/),
+    });
+  });
+
+  it("hashes to the payload the network checks for the entry's addressV2 credentials", () => {
+    // What signAuthEntry signs (the dApp's preimage, hashed as it is) is what
+    // the host hands the account's __check_auth for that entry.
+    const entry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(
+        new xdr.SorobanAddressCredentials({
+          address: new Address(ACCOUNT).toScAddress(),
+          nonce: 7n,
+          signatureExpirationLedger: 1234,
+          signature: xdr.ScVal.scvVoid(),
+        }),
+      ),
+      rootInvocation: swap,
+    });
+    const signed = hash(Buffer.from(preimageV2(swap, { expiration: 1234 }), "base64"));
+    expect(Buffer.from(signed).toString("hex")).toBe(buildAuthHashAt(entry, Networks.TESTNET, 1234).toString("hex"));
+  });
+
+  it("refuses a call on the account itself and an ownership proof's shape, as the classic preimage does", () => {
+    const applyDoc = call(ACCOUNT, "apply_doc", []);
+    expect(reviewAuthEntry(preimageV2(applyDoc), ACCOUNT, Networks.TESTNET).ok).toBe(false);
+    expect(reviewAuthEntry(preimageV2(proofInvocation(OTHER)), ACCOUNT, Networks.TESTNET).ok).toBe(false);
   });
 });
 
