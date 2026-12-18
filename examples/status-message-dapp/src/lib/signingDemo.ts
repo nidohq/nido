@@ -22,6 +22,9 @@
  *  4. `checkSignedEntry`: put the signed entry in the transaction and
  *     re-simulate in enforcing mode, so the account's `__check_auth` runs.
  *     Nothing is submitted.
+ *
+ *  - `signMessage`: the wallet signs an arbitrary message; `checkSignedMessage`
+ *    checks Nido's WebAuthn assertion for it off chain.
  */
 
 import { hex2buf, perch, webAuthnSigDataBytes } from "@nidohq/passkey-sdk"
@@ -306,4 +309,73 @@ export async function checkSignedTransaction(
 			error: sim.error.split("\n").slice(0, 4).join("\n"),
 		}
 	return { accepted: true }
+}
+
+/** The prefix Nido hashes a message under before the passkey signs it, so a
+ *  signed message can never pass as an authorization (Nido's
+ *  `MESSAGE_SIGNING_DOMAIN`). */
+export const MESSAGE_SIGNING_DOMAIN = "Nido signed message (v1):\n"
+
+const sha256 = async (bytes: Uint8Array) =>
+	new Uint8Array(
+		await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>),
+	)
+
+const base64url = (bytes: Uint8Array) =>
+	btoa(String.fromCharCode(...bytes))
+		.replace(/\+/g, "-")
+		.replace(/\//g, "_")
+		.replace(/=+$/, "")
+
+/**
+ * Check Nido's `signMessage` result for `message`: the assertion's challenge
+ * must be the domain-separated hash of the message, and its P-256 signature
+ * must verify under the key it names. This doesn't check that the key is one
+ * of the account's signers.
+ */
+export async function checkSignedMessage(
+	message: string,
+	signedMessage: string,
+): Promise<{ accepted: true } | { accepted: false; error: string }> {
+	let envelope: NidoEnvelope
+	try {
+		envelope = decodeEnvelope(signedMessage)
+	} catch {
+		return { accepted: false, error: "The result isn't a Nido signature." }
+	}
+	if (envelope.type !== "nido-webauthn-assertion")
+		return {
+			accepted: false,
+			error: `Expected a WebAuthn assertion, got ${envelope.type}.`,
+		}
+	const clientData = new Uint8Array(hex2buf(envelope.clientData))
+	const { challenge } = JSON.parse(new TextDecoder().decode(clientData)) as {
+		challenge?: string
+	}
+	const expected = base64url(
+		await sha256(new TextEncoder().encode(MESSAGE_SIGNING_DOMAIN + message)),
+	)
+	if (challenge !== expected)
+		return {
+			accepted: false,
+			error: "The passkey signed something other than this message.",
+		}
+	const authData = new Uint8Array(hex2buf(envelope.authenticatorData))
+	const signed = new Uint8Array([...authData, ...(await sha256(clientData))])
+	const key = await crypto.subtle.importKey(
+		"raw",
+		new Uint8Array(hex2buf(envelope.publicKey)),
+		{ name: "ECDSA", namedCurve: "P-256" },
+		false,
+		["verify"],
+	)
+	const valid = await crypto.subtle.verify(
+		{ name: "ECDSA", hash: "SHA-256" },
+		key,
+		new Uint8Array(hex2buf(envelope.signature)),
+		signed,
+	)
+	return valid
+		? { accepted: true }
+		: { accepted: false, error: "The signature doesn't verify." }
 }
