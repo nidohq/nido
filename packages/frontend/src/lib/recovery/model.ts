@@ -319,7 +319,7 @@ const MAX_RULE_NAME = 20;
  * further controller (`newGuardianRuleName`).
  */
 export function guardianRuleAt(
-  rules: readonly { name: string; contract: string; recovery?: boolean }[],
+  rules: readonly { name: string; contract: string | null; recovery?: boolean }[],
   controller: string,
 ): string | undefined {
   return rules.find(
