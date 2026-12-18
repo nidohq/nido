@@ -6,6 +6,7 @@ import { useWallet } from "../hooks/useWallet"
 import {
 	buildUpdateMessage,
 	checkSignedEntry,
+	checkSignedMessage,
 	checkSignedTransaction,
 	decodeEnvelope,
 	prepareAuthEntry,
@@ -14,12 +15,13 @@ import {
 import { wallet } from "../util/wallet"
 import styles from "./StatusMessage.module.css"
 
-type Action = "tx" | "submit" | "authEntry"
+type Action = "tx" | "submit" | "authEntry" | "message"
 
 type Outcome =
 	| { state: "idle" }
 	| { state: "busy"; action: Action; step: string }
 	| { state: "accepted"; detail: string }
+	| { state: "verified" }
 	| { state: "submitted"; hash?: string }
 	| { state: "refused"; detail: string; error: string }
 	| { state: "failed"; error: string }
@@ -35,7 +37,8 @@ const explorerTxUrl = (hash: string) =>
  *  - `signAndSubmitTransaction`: the wallet submits and pays (this one
  *    really updates your status);
  *  - `signAuthEntry`: only the account's auth entry is signed, put in the
- *    transaction here, and checked with an enforcing simulation.
+ *    transaction here, and checked with an enforcing simulation;
+ *  - `signMessage`: the wallet signs a plain message, checked off chain.
  */
 export const WalletsKitSigning = () => {
 	const { address } = useWallet()
@@ -53,6 +56,21 @@ export const WalletsKitSigning = () => {
 		}
 		const step = (s: string) => setOutcome({ state: "busy", action, step: s })
 		try {
+			if (action === "message") {
+				step("Waiting for the wallet…")
+				const { signedMessage } = await wallet.signMessage(message, {
+					address,
+					networkPassphrase,
+				})
+				step("Checking the signature…")
+				const check = await checkSignedMessage(message, signedMessage)
+				setOutcome(
+					check.accepted
+						? { state: "verified" }
+						: { state: "failed", error: `signMessage: ${check.error}` },
+				)
+				return
+			}
 			if (action === "authEntry") {
 				step("Simulating the call…")
 				const prepared = await prepareAuthEntry(call)
@@ -139,6 +157,8 @@ export const WalletsKitSigning = () => {
 				Try each signing call a dApp makes through the Stellar Wallets Kit.{" "}
 				<code>signTransaction</code> and <code>signAuthEntry</code> are checked
 				with an enforcing simulation and nothing is sent.{" "}
+				<code>signMessage</code> is checked here in the browser; that check
+				doesn't confirm the key is one of the account's signers.{" "}
 				<code>signAndSubmitTransaction</code> has the wallet submit and pay, so
 				it really updates your status.
 			</Text>
@@ -150,6 +170,7 @@ export const WalletsKitSigning = () => {
 					"sent with signAndSubmitTransaction",
 				)}
 				{button("authEntry", "signAuthEntry", "signed with signAuthEntry")}
+				{button("message", "signMessage", "Hello from the status message dApp")}
 			</div>
 			{outcome.state === "busy" && (
 				<Text as="div" size="sm" addlClassName={styles.progress}>
@@ -160,6 +181,12 @@ export const WalletsKitSigning = () => {
 				<Text as="div" size="sm" addlClassName={styles.success}>
 					<Icon.CheckCircle size="sm" /> The account accepted the signature (
 					{outcome.detail}).
+				</Text>
+			)}
+			{outcome.state === "verified" && (
+				<Text as="div" size="sm" addlClassName={styles.success}>
+					<Icon.CheckCircle size="sm" /> The passkey signed this message
+					(signMessage).
 				</Text>
 			)}
 			{outcome.state === "submitted" && (

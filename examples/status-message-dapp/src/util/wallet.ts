@@ -141,6 +141,11 @@ export const wallet = {
 					hash?: string
 				}>,
 		),
+	/** Sign an arbitrary message (SEP-43). */
+	signMessage: async (
+		message: string,
+		opts?: { networkPassphrase?: string; address?: string; path?: string },
+	) => withAccountSwitch(() => StellarWalletsKit.signMessage(message, opts)),
 	/** Sign one Soroban authorization entry's preimage (base64
 	 *  `HashIdPreimage`); the dApp builds and submits the transaction. */
 	signAuthEntry: async (
