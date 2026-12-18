@@ -62,7 +62,8 @@ delegate flow uses).
   there (WebAuthn `rpId` must match the account subdomain, so the ceremony has
   to run at that origin). The signed artifact is posted back.
 - **What `signAuthEntry` returns** depends on the account: a
-  `nido-webauthn-assertion` (passkey only; you build the `AuthPayload`) or a
+  `nido-webauthn-assertion` (passkey only; you build the `AuthPayload` from
+  its `ruleIds`, `revision` and `verifier`) or a
   `nido-auth-payload` with `v: 1` (passkey + post-quantum key; a finished
   `AuthPayload` with both signatures). See `docs/ADD-NIDO-TO-DAPP.md`.
 - **Round-trip transport: popup + `postMessage`.** The kit's methods are

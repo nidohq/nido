@@ -115,9 +115,13 @@ const { signedTxXdr } = await StellarWalletsKit.signTransaction(tx.toXDR(), {
 depends on the account:
 
 - `nido-webauthn-assertion` (an account with a passkey only): the WebAuthn
-  assertion (`publicKey`, `authenticatorData`, `clientData`, `signature`, hex).
-  You build the account's `AuthPayload` from it, and must bind the same rule id
-  the wallet signed for in its `context_rule_ids`.
+  assertion (`publicKey`, `authenticatorData`, `clientData`, `signature`, hex),
+  plus `ruleIds` (one rule id per call the entry authorizes: the root call
+  first, then sub-calls depth first), `revision` (the account's configuration
+  revision, a decimal string) and `verifier` (the passkey's WebAuthn verifier
+  contract). You build the account's `AuthPayload` from it with exactly those
+  `context_rule_ids`, revision and verifier, or the account refuses the
+  signature.
 - `nido-auth-payload` (an account with a post-quantum key, the default for new
   accounts where the passkey supports it), with `v: 1`, the format's version:
   `authPayload` is the base64 XDR of the finished `AuthPayload` `ScVal`, with
@@ -131,14 +135,18 @@ depends on the account:
   }
   ```
 
+  For an entry with `addressV2` credentials, set it on `addressV2` instead.
+
   It is about 5.3 KB larger than the passkey-only result (the ML-DSA public
   key and signature), so leave room for it in the transaction.
 
-**Not yet: auth entries for calls on your own contract.** Today `signAuthEntry`
-signs under the passkey's rule scoped to the account itself, so an entry for a
-call on another contract (yours) is signed but refused on chain, for either
-account type (#331). Choosing a rule per called contract, as `signTransaction`
-does, is #475. Until then, send the whole transaction with `signTransaction`.
+**Which rule signs.** `signAuthEntry` chooses rules the way `signTransaction`
+does: for each call, a rule scoped to that call's contract, otherwise one that
+covers any contract (the admin rule every new Nido account is created with). An
+older account with neither needs a rule for your contract first. The wallet
+refuses before the passkey prompt, naming the reason, when a call is on the
+account itself, when no rule covers a called contract, or when the calls fall
+under rules with different signers.
 
 **What the wallet refuses.** Before the passkey prompt, the sign page shows
 every call the account would authorize, sub-calls included, and refuses:
@@ -155,7 +163,12 @@ every call the account would authorize, sub-calls included, and refuses:
 - a request for a network other than the wallet's (testnet);
 - for `signAuthEntry`: anything but a Soroban authorization preimage, or one
   whose `signatureExpirationLedger` is already past or more than 720 ledgers
-  (about an hour) ahead. Build auth entries with a short expiry.
+  (about an hour) ahead. Build auth entries with a short expiry. Send the
+  preimage for the entry's own credentials: the classic one
+  (`ENVELOPE_TYPE_SOROBAN_AUTHORIZATION`) for `address` credentials, or
+  CAP-71's address-bound one (`ENVELOPE_TYPE_SOROBAN_AUTHORIZATION_WITH_ADDRESS`)
+  for `addressV2`, which simulation records on current testnet. The
+  address-bound one must name the user's account.
 
 **Soroban only.** `signTransaction` expects a Soroban transaction (a single
 `InvokeHostFunction` op): it simulates to find the smart account's auth entry,
