@@ -45,6 +45,10 @@ export interface FeeChain {
   /** What the fee-budget contract may still move out of `account`, and the
    *  last ledger it may; zeros when the account allows nothing. */
   allowance(account: string): Promise<Allowance>;
+  /** What `account` may still move out of its fee account `fee` (F's grant
+   *  to the account, nido#469), and the last ledger it may; zeros when F
+   *  allows nothing. */
+  feeGrant(fee: string, account: string): Promise<Allowance>;
   /** `account.execute(call)` with one passkey approval, paid by `payer`:
    *  the call's return value once it has landed. */
   execute(account: string, call: feeAccount.AccountCall, payer: Payer): Promise<xdr.ScVal | undefined>;
@@ -62,14 +66,44 @@ export function transferOperation(from: string, to: string, amount: bigint): xdr
   });
 }
 
+/** The native token's `approve(from, spender, amount, expiration_ledger)`,
+ *  as `from` submits it itself: F's grant to the account (nido#469). */
+export function approveOperation(from: string, spender: string, amount: bigint, expirationLedger: number): xdr.Operation {
+  return Operation.invokeContractFunction({
+    contract: NATIVE_SAC_ID,
+    function: 'approve',
+    args: [
+      new Address(from).toScVal(),
+      new Address(spender).toScVal(),
+      nativeToScVal(amount, { type: 'i128' }),
+      nativeToScVal(expirationLedger, { type: 'u32' }),
+    ],
+  });
+}
+
+/** `C.execute(token, transfer_from, [C, from, to, amount])`: the account
+ *  spends F's grant to it, moving `amount` from F `from` to `to`. */
+export function transferFromCall(account: string, from: string, to: string, amount: bigint): feeAccount.AccountCall {
+  return {
+    target: NATIVE_SAC_ID,
+    fn: 'transfer_from',
+    fnArgs: [
+      new Address(account).toScVal(),
+      new Address(from).toScVal(),
+      new Address(to).toScVal(),
+      nativeToScVal(amount, { type: 'i128' }),
+    ],
+  };
+}
+
 /** What creating an account with a fee account uses: the `FeeChain`, whose
  *  `invokeAs` also submits the factory's `create_account` from F. */
 export type NewAccountChain = FeeChain;
 
-/** The ledger key of the native token's allowance from `account` to the
- *  fee-budget contract: the stellar-asset contract's temporary
- *  `DataKey::Allowance(AllowanceDataKey { from, spender })`. */
-export function allowanceLedgerKey(account: string): xdr.LedgerKey {
+/** The ledger key of the native token's allowance from `account` to
+ *  `spender` (the fee-budget contract unless named): the stellar-asset
+ *  contract's temporary `DataKey::Allowance(AllowanceDataKey { from, spender })`. */
+export function allowanceLedgerKey(account: string, spender: string = FEE_BUDGET_CONTRACT): xdr.LedgerKey {
   return xdr.LedgerKey.contractData(
     new xdr.LedgerKeyContractData({
       contract: new Address(NATIVE_SAC_ID).toScAddress(),
@@ -77,7 +111,7 @@ export function allowanceLedgerKey(account: string): xdr.LedgerKey {
         xdr.ScVal.scvSymbol('Allowance'),
         xdr.ScVal.scvMap([
           new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('from'), val: new Address(account).toScVal() }),
-          new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('spender'), val: new Address(FEE_BUDGET_CONTRACT).toScVal() }),
+          new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('spender'), val: new Address(spender).toScVal() }),
         ]),
       ]),
       durability: xdr.ContractDataDurability.temporary,
@@ -113,6 +147,11 @@ export function rpcFeeChain(server = new rpc.Server(RPC_URL)): NewAccountChain {
       return false;
     }
   };
+  const allowanceOf = async (from: string, spender: string): Promise<Allowance> => {
+    const { entries } = await server.getLedgerEntries(allowanceLedgerKey(from, spender));
+    const entry = entries[0];
+    return entry ? decodeAllowance(xdr.expectUnionVariant(entry.val, 'contractData').contractData.val) : { amount: 0n, expirationLedger: 0 };
+  };
   return {
     latestLedger: () => latestLedgerSequence(server),
 
@@ -139,11 +178,8 @@ export function rpcFeeChain(server = new rpc.Server(RPC_URL)): NewAccountChain {
       return out;
     },
 
-    async allowance(account) {
-      const { entries } = await server.getLedgerEntries(allowanceLedgerKey(account));
-      const entry = entries[0];
-      return entry ? decodeAllowance(xdr.expectUnionVariant(entry.val, 'contractData').contractData.val) : { amount: 0n, expirationLedger: 0 };
-    },
+    allowance: (account) => allowanceOf(account, FEE_BUDGET_CONTRACT),
+    feeGrant: (fee, account) => allowanceOf(fee, account),
 
     async execute(account, call, payer) {
       const sent = await signAndSubmit({

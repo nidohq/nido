@@ -49,6 +49,8 @@ function fakeChain(opts: { balances?: Record<string, bigint> } = {}) {
     funded: [] as string[],
     sent: [] as { by: string; fn: string }[],
     callCost: 6_000_000n,
+    /** F's grants to the account (nido#469), by F. */
+    grants: new Map<string, { amount: bigint; expirationLedger: number }>(),
   };
   const charge = (who: string) => state.balances.set(who, state.balances.get(who)! - state.callCost);
   const payerName = (p: Payer) => (p instanceof Keypair ? p.publicKey() : p);
@@ -61,6 +63,7 @@ function fakeChain(opts: { balances?: Record<string, bigint> } = {}) {
     },
     entries: async (a) => (a === ACCOUNT ? state.entries.map((s) => ({ ...s })) : []),
     allowance: async () => ({ amount: state.allowance, expirationLedger: state.allowanceExpires }),
+    feeGrant: async (fee) => state.grants.get(fee) ?? { amount: 0n, expirationLedger: 0 },
     execute: async (account, call, payer): Promise<xdr.ScVal | undefined> => {
       expect(account).toBe(ACCOUNT);
       state.sent.push({ by: payerName(payer), fn: call.fn });
@@ -80,13 +83,18 @@ function fakeChain(opts: { balances?: Record<string, bigint> } = {}) {
     invokeAs: async (fee, operation) => {
       const args = invokeContractOf(operation);
       const fn = args.functionName.toString();
-      state.sent.push({ by: fee.publicKey(), fn });
+      // F's own `approve` is its grant to the account (nido#469).
+      state.sent.push({ by: fee.publicKey(), fn: fn === "approve" ? "grant" : fn });
       charge(fee.publicKey());
       if (fn === "transfer") {
         const [from, to, amount] = args.args.map((a) => scValToNative(a));
         expect(from).toBe(fee.publicKey());
         state.balances.set(from as string, state.balances.get(from as string)! - (amount as bigint));
         state.balances.set(to as string, (state.balances.get(to as string) ?? 0n) + (amount as bigint));
+      }
+      if (fn === "approve") {
+        const [from, , amount, expirationLedger] = args.args.map((a) => scValToNative(a));
+        state.grants.set(from as string, { amount: BigInt(amount as bigint), expirationLedger: Number(expirationLedger) });
       }
       return "hash";
     },
@@ -204,6 +212,7 @@ describe("creating an account with a fee account", () => {
       { by: F, fn: "transfer" },
       { by: F, fn: "open" },
       { by: F, fn: "approve" },
+      { by: F, fn: "grant" },
     ]);
     // The account got everything above what F keeps; F paid the budget
     // calls out of that and still sits above `low`.
@@ -256,6 +265,7 @@ describe("creating an account with a fee account", () => {
       { by: local, fn: "transfer" },
       { by: local, fn: "open" },
       { by: local, fn: "approve" },
+      { by: local, fn: "grant" },
     ]);
     expect(t.entries).toHaveLength(1);
     expect(t.entries[0]!.config).toMatchObject({ treasury: ACCOUNT, fee: local, executor: local });
