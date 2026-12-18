@@ -29,6 +29,12 @@ jobs:
       - name: Build frontend
         env:
           PUBLIC_STELLAR_NETWORK: testnet
+          # Built as the testnet deploy is: the fee account on
+          # (fee-account.testnet.spec.mts), and the relayer for accounts
+          # that have not turned it on.
+          PUBLIC_FEE_ACCOUNT: "true"
+          PUBLIC_RELAYER_URL: https://nido.fly.dev
+          PUBLIC_RELAYER_SIM_SOURCE: GCYVFKNTVZA5AY3KJWPW4NU4247UDDFFOCT4C3WCOKUDQQABIZRZ46I3
         run: npx astro build --root ./packages/frontend
       - name: Testnet tier (chromium + webkit)
         run: npx playwright test --project=testnet-chromium --project=testnet-webkit

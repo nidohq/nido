@@ -97,6 +97,14 @@ enforced gate on submitted transactions now — the relayer will fee-sponsor *an
 contract call with valid auth, including calls to contracts other than nido's own.
 Do not reintroduce a function-name allowlist here without a deliberate design decision.
 
+The relayer is no longer the only payer. On testnet builds with
+`PUBLIC_FEE_ACCOUNT=true` (testnet-only; a mainnet build that sets it fails),
+an account can pay from its own fee account: the submit path is chosen per
+account (`packages/frontend/src/lib/submitPath.ts`: relayer, classic or
+fee-account), and `packages/frontend/src/lib/feeAccount/` holds enrollment,
+refills and the post-recovery move. The relayer still pays for accounts that
+have not turned it on, for dApp `/sign/` raw transactions, and on mainnet.
+
 ## Maintaining this file
 
 Keep this file for knowledge useful to almost every future agent session in this project.

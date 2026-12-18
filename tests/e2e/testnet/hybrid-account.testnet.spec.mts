@@ -1,5 +1,6 @@
 import { createPrivateKey, hkdfSync, randomBytes } from 'node:crypto';
 import { test, expect, type CDPSession, type Page } from '@playwright/test';
+import { passFundStep } from '../../support/fundStep.mts';
 import { Address, Contract, Keypair, nativeToScVal, rpc, TransactionBuilder, xdr, type FeeBumpTransaction, type Operation } from '@stellar/stellar-sdk';
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import { p256 } from '@noble/curves/nist.js';
@@ -162,6 +163,8 @@ const scMapBytes = (entries: [string, Uint8Array][]) =>
       entries.map(([k, v]) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(k), val: xdr.ScVal.scvBytes(Buffer.from(v)) })),
     ).toXDR(),
   );
+
+test.beforeEach(async ({ page }) => passFundStep(page));
 
 test.describe('@testnet hybrid post-quantum account (virtual authenticator)', () => {
   test.describe.configure({ timeout: 600_000 });
