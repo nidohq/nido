@@ -14,33 +14,49 @@ export interface FeeFunder {
  *  transaction failed on chain. Any other error leaves the outcome unknown. */
 export class FundingNotSent extends Error {}
 
+/** The RPC calls `chainFunder` makes; tests pass a fake. */
+export type FunderRpc = Pick<rpc.Server, "getAccount" | "sendTransaction" | "pollTransaction">;
+
 /** Funds from `secret`'s account over Soroban RPC: `createAccount` when F
  *  doesn't exist yet (the usual case, as F is new), a payment when it does. */
-export function chainFunder(secret: string, rpcUrl: string, networkPassphrase: string = Networks.TESTNET): FeeFunder {
+export function chainFunder(
+  secret: string,
+  rpcUrl: string,
+  networkPassphrase: string = Networks.TESTNET,
+  server: FunderRpc = new rpc.Server(rpcUrl),
+): FeeFunder {
   const keypair = Keypair.fromSecret(secret);
-  const server = new rpc.Server(rpcUrl);
 
   return {
     async fund(feeAccount, amountXlm) {
-      const exists = await server.getAccount(feeAccount).then(
-        () => true,
-        (err: unknown) => {
-          // rpc.Server.getAccount's own message for a missing account.
-          if (/Account not found/.test(String(err))) return false;
-          throw err;
-        },
-      );
-      const op = exists
-        ? Operation.payment({ destination: feeAccount, asset: Asset.native(), amount: amountXlm })
-        : Operation.createAccount({ destination: feeAccount, startingBalance: amountXlm });
+      // Everything before sendTransaction sends nothing, so a failure here
+      // (the RPC server unreachable, say) lets the code try again.
+      let tx;
+      try {
+        const exists = await server.getAccount(feeAccount).then(
+          () => true,
+          (err: unknown) => {
+            // rpc.Server.getAccount's own message for a missing account.
+            if (/Account not found/.test(String(err))) return false;
+            throw err;
+          },
+        );
+        const op = exists
+          ? Operation.payment({ destination: feeAccount, asset: Asset.native(), amount: amountXlm })
+          : Operation.createAccount({ destination: feeAccount, startingBalance: amountXlm });
 
-      const source = await server.getAccount(keypair.publicKey());
-      const tx = new TransactionBuilder(source, { fee: "10000", networkPassphrase })
-        .addOperation(op)
-        .setTimeout(60)
-        .build();
-      tx.sign(keypair);
+        const source = await server.getAccount(keypair.publicKey());
+        tx = new TransactionBuilder(source, { fee: "10000", networkPassphrase })
+          .addOperation(op)
+          .setTimeout(60)
+          .build();
+        tx.sign(keypair);
+      } catch (err) {
+        throw new FundingNotSent(`funding not sent: ${err instanceof Error ? err.message : String(err)}`);
+      }
 
+      // From here the transaction may have reached the network: only a
+      // refusal or an on-chain failure is known not to have paid.
       const sent = await server.sendTransaction(tx);
       if (sent.status === "ERROR" || sent.status === "TRY_AGAIN_LATER") {
         throw new FundingNotSent(`funding refused: ${sent.status}`);
@@ -66,7 +82,7 @@ export function checkFunderConfig(env: NodeJS.ProcessEnv = process.env): string[
   }
   const amount = env.FUND_AMOUNT_XLM;
   if (amount !== undefined && (!/^\d+(\.\d{1,7})?$/.test(amount) || Number(amount) <= 0)) {
-    errors.push("FUND_AMOUNT_XLM must be a positive XLM amount, e.g. 10");
+    errors.push("FUND_AMOUNT_XLM must be a positive XLM amount, e.g. 12");
   }
   return errors;
 }
