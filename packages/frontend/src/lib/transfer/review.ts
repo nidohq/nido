@@ -121,6 +121,26 @@ export function renderNameRegister(
 }
 
 /**
+ * A contract call Nido doesn't recognize: the function, the contract, and
+ * each argument's value by position (`scValDisplay` text). Values only, with
+ * no description of what the call does, so a foreign contract can't borrow a
+ * verified-looking preview. Shared by the transaction detail and the
+ * authorization tree. Escaped: the call comes from a dApp's XDR.
+ */
+export function renderInvokeCall(op: Extract<OpSummary, { kind: "invoke" }>): string {
+  const head = `Calls <code class="mono">${esc(op.fn)}</code> on <code class="mono">${esc(shortAddr(op.contract))}</code>`;
+  const n = op.args.length;
+  if (n === 0) return `${head} with no arguments`;
+  const rows = op.args
+    .map(
+      (a, i) =>
+        `<span class="mut" style="white-space:nowrap;">arg ${i + 1}</span><code class="mono" style="word-break:break-all;">${esc(a)}</code>`,
+    )
+    .join("");
+  return `${head} with ${n} argument${n === 1 ? "" : "s"}:<span style="display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;margin-top:6px;font-weight:500;text-align:left;">${rows}</span>`;
+}
+
+/**
  * One-line summary for a non-transfer operation (a contract call we don't
  * special-case, or a classic operation) — used by the signing page so even an
  * unrecognized transaction reads as something better than a raw XDR blob.
@@ -133,7 +153,7 @@ export function renderGenericOpLine(op: OpSummary): string {
     op.kind === "name-register"
       ? `Registers the name <code class="mono">${esc(op.name)}</code>`
       : op.kind === "invoke"
-        ? `Calls <code class="mono">${esc(op.fn)}</code> on <code class="mono">${esc(shortAddr(op.contract))}</code> (${op.argsCount} arg${op.argsCount === 1 ? "" : "s"})`
+        ? renderInvokeCall(op)
         : op.kind === "session-grant"
           ? `Grants a session key to <code class="mono">${esc(op.target)}</code>`
           : op.kind === "session-revoke"

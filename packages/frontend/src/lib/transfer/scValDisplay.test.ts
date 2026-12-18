@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { Address, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { MAX_ITEMS, MAX_STRING_CHARS, scValDisplay } from "./scValDisplay";
+
+const C = StrKey.encodeContract(Buffer.alloc(32, 0xab));
+const G = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 0x11));
+const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+const str = (s: string) => nativeToScVal(s, { type: "string" });
+const sym = (s: string) => nativeToScVal(s, { type: "symbol" });
+const u32 = (n: number) => nativeToScVal(n, { type: "u32" });
+
+describe("scValDisplay", () => {
+  it("shortens contract and account addresses", () => {
+    expect(scValDisplay(new Address(C).toScVal())).toBe(short(C));
+    expect(scValDisplay(new Address(G).toScVal())).toBe(short(G));
+  });
+
+  it("quotes strings and symbols", () => {
+    expect(scValDisplay(str("hello world"))).toBe(`"hello world"`);
+    expect(scValDisplay(sym("transfer"))).toBe(`"transfer"`);
+  });
+
+  it("escapes quotes, newlines and invisible characters so a string stays one quoted value", () => {
+    expect(scValDisplay(str(`a"b\nc`))).toBe(`"a\\"b\\nc"`);
+    // U+202E (right-to-left override) would visually reorder what follows.
+    expect(scValDisplay(str("abc‮def"))).toBe(`"abc\\u202edef"`);
+  });
+
+  it("cuts a long string with an ellipsis inside the quotes", () => {
+    const out = scValDisplay(str("x".repeat(MAX_STRING_CHARS + 20)));
+    expect(out).toBe(`"${"x".repeat(MAX_STRING_CHARS)}…"`);
+  });
+
+  it("shows every integer width in plain decimal", () => {
+    expect(scValDisplay(u32(7))).toBe("7");
+    expect(scValDisplay(nativeToScVal(-7, { type: "i32" }))).toBe("-7");
+    expect(scValDisplay(nativeToScVal(2n ** 40n, { type: "u64" }))).toBe("1099511627776");
+    expect(scValDisplay(nativeToScVal(-(10n ** 30n), { type: "i128" }))).toBe("-1000000000000000000000000000000");
+    expect(scValDisplay(nativeToScVal(10n ** 40n, { type: "u256" }))).toBe("10000000000000000000000000000000000000000");
+  });
+
+  it("shows bools and void", () => {
+    expect(scValDisplay(xdr.ScVal.scvBool(true))).toBe("true");
+    expect(scValDisplay(xdr.ScVal.scvVoid())).toBe("void");
+  });
+
+  it("shows short bytes in full and long bytes as head…tail with a length", () => {
+    expect(scValDisplay(xdr.ScVal.scvBytes(Uint8Array.from([0xde, 0xad, 0xbe, 0xef])))).toBe("0xdeadbeef");
+    const long = Uint8Array.from({ length: 32 }, (_, i) => i);
+    expect(scValDisplay(xdr.ScVal.scvBytes(long))).toBe("0x00010203…1c1d1e1f (32 bytes)");
+  });
+
+  it("shows a vec compactly and caps its length with an ellipsis", () => {
+    expect(scValDisplay(xdr.ScVal.scvVec([u32(1), str("a")]))).toBe(`[1, "a"]`);
+    const many = xdr.ScVal.scvVec(Array.from({ length: MAX_ITEMS + 3 }, (_, i) => u32(i)));
+    expect(scValDisplay(many)).toBe("[0, 1, 2, 3, … 3 more]");
+    expect(scValDisplay(xdr.ScVal.scvVec([]))).toBe("[]");
+  });
+
+  it("shows a map compactly and caps its length with an ellipsis", () => {
+    const entry = (k: string, v: xdr.ScVal) => new xdr.ScMapEntry({ key: sym(k), val: v });
+    expect(scValDisplay(xdr.ScVal.scvMap([entry("to", new Address(C).toScVal()), entry("n", u32(2))]))).toBe(
+      `{"to": ${short(C)}, "n": 2}`,
+    );
+    const many = xdr.ScVal.scvMap(Array.from({ length: MAX_ITEMS + 1 }, (_, i) => entry(`k${i}`, u32(i))));
+    expect(scValDisplay(many)).toBe(`{"k0": 0, "k1": 1, "k2": 2, "k3": 3, … 1 more}`);
+  });
+
+  it("stops opening nested containers past a fixed depth", () => {
+    const deep = xdr.ScVal.scvVec([xdr.ScVal.scvVec([xdr.ScVal.scvVec([xdr.ScVal.scvVec([u32(1)])])])]);
+    expect(scValDisplay(deep)).toBe("[[[[…]]]]");
+  });
+
+  it("names values it doesn't spell out instead of throwing", () => {
+    expect(scValDisplay(xdr.ScVal.scvLedgerKeyContractInstance())).toBe("(contract data)");
+  });
+});

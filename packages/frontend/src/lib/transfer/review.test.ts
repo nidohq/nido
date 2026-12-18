@@ -83,17 +83,38 @@ describe("renderTransferReview", () => {
 });
 
 describe("renderGenericOp", () => {
-  it("summarizes a contract invoke with its function and contract", () => {
-    const op: OpSummary = { kind: "invoke", contract: TOKEN, fn: "mint", argsCount: 2 };
+  it("summarizes a contract invoke with its function, contract and argument values", () => {
+    const op: OpSummary = { kind: "invoke", contract: TOKEN, fn: "mint", args: ["CDES…TXYZ", "100"] };
     const html = renderGenericOp(op);
     expect(html).toContain("mint");
-    expect(html).toContain("2 args");
+    expect(html).toContain("with 2 arguments:");
+    expect(html).toMatch(/arg 1<\/span><code[^>]*>CDES…TXYZ<\/code>/);
+    expect(html).toMatch(/arg 2<\/span><code[^>]*>100<\/code>/);
   });
 
   it("pluralizes a single argument correctly", () => {
-    const op: OpSummary = { kind: "invoke", contract: TOKEN, fn: "burn", argsCount: 1 };
-    expect(renderGenericOp(op)).toContain("1 arg");
-    expect(renderGenericOp(op)).not.toContain("1 args");
+    const op: OpSummary = { kind: "invoke", contract: TOKEN, fn: "burn", args: ["1"] };
+    expect(renderGenericOp(op)).toContain("with 1 argument:");
+  });
+
+  it("says when a call has no arguments", () => {
+    const op: OpSummary = { kind: "invoke", contract: TOKEN, fn: "ping", args: [] };
+    expect(renderGenericOp(op)).toContain("with no arguments");
+    expect(renderGenericOp(op)).not.toContain("arg 1");
+  });
+
+  it("escapes argument values, which come from a dApp's XDR", () => {
+    const op: OpSummary = { kind: "invoke", contract: TOKEN, fn: "f", args: [`"<img src=x>"`] };
+    const html = renderGenericOp(op);
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&quot;&lt;img src=x&gt;&quot;");
+  });
+
+  it("describes nothing beyond the values (no verified wording for an unknown contract)", () => {
+    const op: OpSummary = { kind: "invoke", contract: TOKEN, fn: "transfer_all", args: ["\"hello\""] };
+    const html = renderGenericOp(op).toLowerCase();
+    expect(html).not.toContain("verified");
+    expect(html).not.toContain("transfer of");
   });
 
   it("names a classic operation type", () => {
@@ -102,7 +123,7 @@ describe("renderGenericOp", () => {
   });
 
   it("escapes the function name of an invoke", () => {
-    const op: OpSummary = { kind: "invoke", contract: TOKEN, fn: `<script>x</script>`, argsCount: 0 };
+    const op: OpSummary = { kind: "invoke", contract: TOKEN, fn: `<script>x</script>`, args: [] };
     const html = renderGenericOp(op);
     expect(html).not.toContain("<script>x</script>");
     expect(html).toContain("&lt;script&gt;");

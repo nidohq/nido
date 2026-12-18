@@ -24,6 +24,7 @@ import { Address, xdr } from "@stellar/stellar-sdk";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { credentialAddress } from "@nidohq/passkey-sdk";
 import { describeInvokeContract, type OpSummary } from "../transfer/txSummary.js";
+import { renderInvokeCall } from "../transfer/review.js";
 import { esc } from "../html.js";
 import { shortAddr } from "../address.js";
 import { carriesProofDomain, isProofInvocation } from "../registry/ownershipProof.js";
@@ -139,7 +140,7 @@ function callLine(node: AuthNode): string {
     case "name-register":
       return `Registers the name <code class="mono">${esc(c.name)}</code>`;
     case "invoke":
-      return `Calls <code class="mono">${esc(c.fn)}</code> on <code class="mono">${esc(shortAddr(c.contract))}</code> (${c.argsCount} arg${c.argsCount === 1 ? "" : "s"})`;
+      return renderInvokeCall(c);
     case "create-contract":
       return "Deploys a contract";
     case "session-grant":

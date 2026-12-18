@@ -324,4 +324,16 @@ describe("renderAuthTree", () => {
     expect(html).toContain("Moves");
     expect(html).toContain("a &lt;b&gt;consequence&lt;/b&gt;");
   });
+
+  it("shows an unrecognized call's argument values by position", () => {
+    const update = call(ROUTER, "update_message", [
+      new Address(OTHER).toScVal(),
+      nativeToScVal("hi <b>", { type: "string" }),
+    ]);
+    const html = renderAuthTree(describeAuthTree(update, ACCOUNT), "c");
+    expect(html).toContain("update_message");
+    expect(html).toContain("with 2 arguments:");
+    expect(html).toMatch(new RegExp(`arg 1</span><code[^>]*>${OTHER.slice(0, 4)}…${OTHER.slice(-4)}</code>`));
+    expect(html).toContain("&quot;hi &lt;b&gt;&quot;");
+  });
 });

@@ -185,6 +185,9 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   .review { padding: 4px 16px; margin-bottom: 16px; }
   .rev-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 0; }
   .rev-row.col { flex-direction: column; align-items: flex-start; gap: 7px; }
+  /* The scoped display above outranks the global .hidden, which is how the
+     raw transaction collapses behind #toggle-raw. */
+  .rev-row.hidden { display: none; }
   .rev-key { font-size: 12.5px; font-weight: 700; }
   .rev-val { font-size: 12.5px; }
   .rev-val.wrap { word-break: break-all; line-height: 1.55; color: var(--ink-soft); }
