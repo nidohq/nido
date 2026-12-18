@@ -5,7 +5,8 @@
  *  - Non-raw-xdr (own actions): buildOperation → signAndSubmit → { hash }
  *  - raw-xdr (dApp): signTransactionXdr → the account's submit path
  *    (`submitPathFor`): its fee account (`feeAccountSubmitAndPoll`) when it
- *    has one in a build that turns it on, the relayer otherwise → { hash }
+ *    has one in a build that turns it on, the relayer otherwise → { hash };
+ *    or, in `sign-only` mode, the signed XDR unsubmitted → { signedXdr }
  *
  * Does NOT call postResultToOpener — that is the route's responsibility.
  */
@@ -28,9 +29,8 @@ export interface RunSignHooks {
   reviewedInvocationXdr?: string;
 }
 
-export interface RunSignResult {
-  hash: string;
-}
+/** The submitted transaction's hash, or (`sign-only`) the signed XDR. */
+export type RunSignResult = { hash: string; signedXdr?: undefined } | { hash?: undefined; signedXdr: string };
 
 export async function runSign(req: SignRequest, hooks?: RunSignHooks): Promise<RunSignResult> {
   if (req.operation.type !== "raw-xdr") {
@@ -56,8 +56,12 @@ export async function runSign(req: SignRequest, hooks?: RunSignHooks): Promise<R
     hooks?.onProgress?.({ phase: "sign", detail: msg });
   };
 
-  // Asked once: the signature's expiration and the submit must agree.
-  const path = submitPathFor(req.account);
+  // Asked once: the signature's expiration and the submit must agree. In
+  // `sign-only` mode the signed XDR leaves Nido for the dApp, which submits
+  // it however it likes, so it gets the relayer's short expiration and no
+  // fee account.
+  const signOnly = req.submitMode === "sign-only";
+  const path = signOnly ? "relayer" : submitPathFor(req.account);
   const payer = path === "fee-account" ? enrolledFeeAccount(req.account) : null;
   if (path === "fee-account" && !payer) throw new Error("unreachable: fee-account path without an enrolled fee account");
   // Set by the ceremony, from the same prompt (`signTransactionXdr`'s `fee`).
@@ -74,6 +78,8 @@ export async function runSign(req: SignRequest, hooks?: RunSignHooks): Promise<R
       ? { salt: feePrfSalt(payer), use: (prfOutput) => void (feeKey = feeKeypairFor(payer, prfOutput)) }
       : undefined,
   });
+
+  if (signOnly) return { signedXdr: signed };
 
   const tx = TransactionBuilder.fromXDR(signed, networkPassphrase);
 

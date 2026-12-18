@@ -186,6 +186,13 @@ describe("signRequestFromParams (legacy dApp entry)", () => {
       networkPassphrase: "Test SDF Network ; September 2015",
     });
   });
+  it("maps submit=false to sign-only, and anything else to return-to-dapp", () => {
+    const p = (extra: Record<string, string>) =>
+      new URLSearchParams({ kind: "tx", xdr: "AAAA==", dapp: "https://app.example", ...extra });
+    expect(signRequestFromParams(p({ submit: "false" }), C1)?.submitMode).toBe("sign-only");
+    expect(signRequestFromParams(p({ submit: "true" }), C1)?.submitMode).toBe("return-to-dapp");
+    expect(signRequestFromParams(p({}), C1)?.submitMode).toBe("return-to-dapp");
+  });
   it("returns null when xdr is missing", () => {
     expect(signRequestFromParams(new URLSearchParams({ kind: "tx", dapp: "https://x" }), C1)).toBeNull();
   });
