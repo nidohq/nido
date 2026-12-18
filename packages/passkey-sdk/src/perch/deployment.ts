@@ -64,7 +64,7 @@ export interface PerchDeployment {
  *  hash it published (both checked in `deployment.test.ts`). */
 export const TESTNET: PerchDeployment = {
   network: 'Test SDF Network ; September 2015',
-  factory: 'CCBKEFAW7MB7G7IRKZD4MM3HTRLXLFJO547VP76RCFCYX6BYJCSYJ3SZ',
+  factory: 'CCSQ6JH36KIIZ7IS6X5DK5OSPE6INPEUC7RI35FNNZ4JKVAGXQSG7REQ',
   webauthnVerifier: 'CB5OHHMFCANLWLHXROFNUA2EBOBR6VCBIIT7YNQD6DM4TFVGBGEFFHTS',
   webauthnVerifierName: 'perch-webauthn-verifier@0.1.3',
   mldsaVerifier: 'CACOWV5F3DGV2GLGSS2HFV66WFLCHG3Z26X2EAWGV4JVEDDLKZ267I2J',
