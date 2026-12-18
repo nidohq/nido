@@ -37,7 +37,7 @@ export const PERCH_STATELESS_REGISTRY_TESTNET =
  *  own in-contract pins (`perch-account.pins` there) name the same hashes. */
 export const PERCH_WASM_HASHES = {
   interpreter: '668a8ea48deb16a54448435f4576dce09fe85b0b573c042eef54ac5b0bcf6e45',
-  docCompiler: 'c92b48e47e83c333e24db25873418857c255569ff154b53c1e6a27f3a516405e',
+  docCompiler: '8d39e12b0cc86ab00f05cf2f05ea901884d56b49bea2ecaaf7258cefcde95811',
 } as const;
 
 /** Derive a content-addressed perch contract id from its deployer registry
