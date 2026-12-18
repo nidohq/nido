@@ -24,6 +24,7 @@ import NidoLayout from '../../../layouts/NidoLayout.astro';
 import Toast from '../../../components/Toast.astro';
 import PasskeySheet from '../../../components/PasskeySheet.astro';
 import Icon from '../../../components/Icon.astro';
+import RecoveryWarning from '../../../components/RecoveryWarning.astro';
 ---
 <NidoLayout title="Let an app in">
   <div class="col-scroll scroll-hide screen-in">
@@ -36,6 +37,7 @@ import Icon from '../../../components/Icon.astro';
     </div>
 
     <div class="pad" style="padding-top:8px;">
+      <RecoveryWarning style="margin-bottom:14px;" />
       <div class="card" style="padding:18px;">
         <div style="display:flex;align-items:center;gap:11px;margin-bottom:14px;">
           <div style="width:42px;height:42px;border-radius:13px;background:var(--acc-soft);display:grid;place-items:center;">
