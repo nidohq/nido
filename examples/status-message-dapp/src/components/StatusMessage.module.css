@@ -52,3 +52,10 @@
 	color: var(--color-red-09, #b3261e);
 	overflow-wrap: anywhere;
 }
+
+.buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin-top: 0.5rem;
+}

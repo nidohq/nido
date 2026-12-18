@@ -1165,9 +1165,13 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
           // caller sets `?delegation=ok` for delegationHandover.readDelegationReturn).
           // Absent (the dapp-tx path) → SUBMITTED-MARKER: the dApp must not
           // re-broadcast, so we return the hash only.
+          // sign-only (`submit=false`): the signed transaction, unsubmitted,
+          // for the dApp's own source account to sign and submit.
           const successQuery =
-            req.returnTarget.successQuery ??
-            '?nido_submitted=' + encodeURIComponent(result.hash) + '&kind=tx';
+            result.signedXdr !== undefined
+              ? '?' + new URLSearchParams({ nido_signed: result.signedXdr, kind: 'tx' }).toString()
+              : req.returnTarget.successQuery ??
+                '?nido_submitted=' + encodeURIComponent(result.hash) + '&kind=tx';
           setTimeout(() => finish(successQuery), 300);
         } else {
           // own-action (route): navigate internally, appending txhash so the
@@ -1178,7 +1182,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
           // navigate to an attacker-controlled `javascript:`/cross-origin URL.
           const base = safeRouteUrl(req.returnTarget.url, window.location.origin) ?? '/account/';
           const sep = base.includes('?') ? '&' : '?';
-          window.location.href = base + sep + 'txhash=' + encodeURIComponent(result.hash);
+          window.location.href = base + sep + 'txhash=' + encodeURIComponent(result.hash ?? '');
         }
       } catch (err) {
         const e = err as { name?: string; message?: string; code?: string; details?: { hash?: string | null } };

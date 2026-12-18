@@ -21,6 +21,7 @@ import {
 } from "../lib/nidoSign"
 import { checkSessionKeyStatus } from "../lib/sessionKeyStatus"
 import { NIDO_ID, nidoBase } from "../util/wallet"
+import { WalletsKitSigning } from "./WalletsKitSigning"
 import styles from "./StatusMessage.module.css"
 
 type SaveState = "idle" | "loading" | "success" | "failure"
@@ -550,6 +551,8 @@ export const StatusMessage = () => {
 					</Text>
 				)}
 			</Card>
+
+			<WalletsKitSigning />
 
 			<Card>
 				<Text as="h3" size="md" weight="medium">

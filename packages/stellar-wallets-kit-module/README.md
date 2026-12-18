@@ -61,6 +61,16 @@ delegate flow uses).
   `<account>.<base>/sign/` in a popup and run the **primary-passkey ceremony**
   there (WebAuthn `rpId` must match the account subdomain, so the ceremony has
   to run at that origin). The signed artifact is posted back.
+- **`signTransaction` doesn't submit; `signAndSubmitTransaction` does.**
+  `signTransaction` returns the transaction with the account's authorization
+  signed, as the kit's contract asks ("submitting is separate"). The account
+  is a contract, so it never signs the envelope: the transaction's source must
+  be a G account your dApp controls, which signs, pays and submits it.
+  `signAndSubmitTransaction` (the kit's optional method for wallets that
+  coordinate submission) has Nido submit it and pay the fee, and resolves with
+  `{ status: 'success', hash }`. A wallet deployment older than this ignores
+  the sign-only request and submits anyway; `signTransaction` then resolves
+  with `submitted: true` and the hash in `signedTxXdr`.
 - **What `signAuthEntry` returns** depends on the account: a
   `nido-webauthn-assertion` (passkey only; you build the `AuthPayload` from
   its `ruleIds`, `revision` and `verifier`) or a
@@ -106,7 +116,8 @@ delegate flow uses).
 - **Soroban vs classic txs.** `signTransaction` handles a Soroban tx (single
   `InvokeHostFunction` op): it simulates to find the smart account's auth
   entry, computes the OZ v0.7 auth digest, gets a WebAuthn assertion, and
-  injects the passkey signature, returning the signed XDR (the dApp submits).
+  injects the passkey signature, returning the signed XDR (the dApp submits,
+  or calls `signAndSubmitTransaction` to have Nido submit).
   A **classic** Stellar tx is rejected with a clear error: a Nido smart account
   is a contract (C-address) and can't be the source/signer of a classic
   operation, so there's nothing for the passkey to sign there.
@@ -123,4 +134,5 @@ kept thin on top of it.
 Implemented against `@creit.tech/stellar-wallets-kit` **2.2.0**'s
 `ModuleInterface` (`moduleType`, `productId/Name/Url/Icon`, `isAvailable`,
 `getAddress`, `signTransaction`, `signMessage`, `signAuthEntry`, `getNetwork`,
-`disconnect`). Nido reports as a `HOT_WALLET`.
+`disconnect`, and the optional `signAndSubmitTransaction`). Nido reports as a
+`HOT_WALLET`.

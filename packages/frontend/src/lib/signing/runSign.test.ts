@@ -88,6 +88,27 @@ describe("runSign", () => {
       expect.objectContaining({ txXdr: "RAW", reviewedInvocationXdr: "TREE" }),
     );
   });
+  it("dapp raw-xdr, sign-only: returns the signed XDR and submits nothing", async () => {
+    const out = await runSign({
+      v: 1, kind: "dapp-tx", account: C1,
+      operation: { type: "raw-xdr", xdr: "RAW" },
+      title: "t", submitMode: "sign-only",
+      returnTarget: { type: "dapp", origin: "https://x" },
+    }, { reviewedInvocationXdr: "TREE" });
+    expect(out).toEqual({ signedXdr: "SIGNEDXDR" });
+    expect(relayerSubmitAndConfirm).not.toHaveBeenCalled();
+  });
+  it("dapp raw-xdr, sign-only: an account with a fee account still signs for the relayer's short window and uses no fee key", async () => {
+    h.path = "fee-account";
+    const out = await runSign({ ...dappReq, submitMode: "sign-only" }, { reviewedInvocationXdr: "TREE" });
+    expect(out).toEqual({ signedXdr: "SIGNEDXDR" });
+    const args = vi.mocked(signTransactionXdr).mock.calls[0]![0] as { path: string; fee?: unknown };
+    expect(args.path).toBe("relayer");
+    expect(args.fee).toBeUndefined();
+    expect(feeKeypairFor).not.toHaveBeenCalled();
+    expect(feeAccountSubmitAndPoll).not.toHaveBeenCalled();
+    expect(relayerSubmitAndConfirm).not.toHaveBeenCalled();
+  });
   it("dapp raw-xdr: refuses to sign a transaction whose authorization wasn't reviewed", async () => {
     await expect(
       runSign({
