@@ -1184,7 +1184,7 @@ import { NETWORK_LABEL } from "../../lib/network";
       (short > 0n && invitationNote ? `${invitationNote}\n\n` : "") +
       (short === 0n
         ? expectedStartingBalance(balance) === 0n
-          ? `Received ${formatXlm(balance ?? 0n)} XLM.\n\nYou can continue, but your Nido will start empty: it all goes to your fee account. Send more to start with a balance.`
+          ? `Received ${formatXlm(balance ?? 0n)} XLM.\n\nYou can continue. Most or all of it stays in your fee account to pay fees, so your Nido may start with little or nothing. Send more to start with a balance.`
           : `Received ${formatXlm(balance ?? 0n)} XLM.\nYou're ready to continue: about ${formatXlm(expectedStartingBalance(balance))} XLM will go into your Nido.`
         : balance === null
           ? "Waiting for XLM…"
