@@ -24,7 +24,7 @@ import { describe, it, expect, vi } from "vitest";
 import { buildOperation } from "./operationBuilders";
 import { describeOperation } from "../transfer/txSummary";
 import { fetchRegistryAddress } from "../policyChainFetch";
-import { xdr } from "@stellar/stellar-sdk";
+import { Address, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { invokeContractOf } from "../testXdr";
 
 const C1 = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
@@ -145,7 +145,14 @@ describe("buildOperation", () => {
         expect(op).toBeInstanceOf(xdr.Operation);
         expect(op.body.type).toBe("invokeHostFunction");
         const ic = invokeContractOf(op);
-        expect(ic.functionName.toString()).toBe("register");
+        // Through the account's own `execute`: its admin rule covers nothing else.
+        expect(Address.fromScAddress(ic.contractAddress).toString()).toBe(C1);
+        expect(ic.functionName.toString()).toBe("execute");
+        expect(ic.args.map((v) => scValToNative(v))).toEqual([
+          await fetchRegistryAddress("name-registry"),
+          "register",
+          [C1, "bob"],
+        ]);
       } finally {
         warnSpy.mockRestore();
       }

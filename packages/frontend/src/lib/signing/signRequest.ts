@@ -1,5 +1,7 @@
 export type OperationDescriptor =
   | { type: "register"; name: string }
+  /** Consent to being named `nido/<name>` in Stellar Registry. */
+  | { type: "registry-name-request"; name: string }
   | { type: "transfer"; token: string; to: string; amountRaw: string; decimals?: number; code?: string }
   | {
       type: "add-context-rule";
@@ -43,7 +45,7 @@ export type OperationDescriptor =
   | { type: "raw-xdr"; xdr: string };
 
 export type SignKind =
-  | "name-claim" | "transfer" | "session-grant" | "session-revoke" | "dapp-tx" | "generic";
+  | "name-claim" | "registry-name" | "transfer" | "session-grant" | "session-revoke" | "dapp-tx" | "generic";
 
 export type SubmitMode = "relayer" | "return-to-dapp";
 

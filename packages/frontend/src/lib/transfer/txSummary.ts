@@ -102,6 +102,24 @@ export function describeInvokeContract(
       }
     }
 
+    // the same registration through the account's own execute(target, fn, args),
+    // which is how the wallet's name-claim flow sends it. Same provenance gate,
+    // on the target, and only for the selected account's wrapper.
+    if (
+      fn === "execute" &&
+      args.length === 3 &&
+      account !== undefined &&
+      contract === account &&
+      nameRegistry !== undefined &&
+      scValToNative(args[0]) === nameRegistry &&
+      scValToNative(args[1]) === "register"
+    ) {
+      const inner = scValToNative(args[2]) as unknown;
+      if (Array.isArray(inner) && inner.length === 2 && inner.every((v) => typeof v === "string")) {
+        return { kind: "name-register", contract: nameRegistry, account: inner[0], name: inner[1] };
+      }
+    }
+
     // smart-account remove_context_rule(context_rule_id: u32) — a policy write
     // on the account ITSELF. Only recognized when the invoked contract is the
     // selected account; the same-named method on a foreign contract decodes

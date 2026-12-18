@@ -120,6 +120,17 @@ export function renderNameRegister(
   </div>`;
 }
 
+/** Review card for asking for a Stellar Registry name. */
+export function renderRegistryName(op: { name: string; account: string; registry: string }): string {
+  return `<div class="card" style="padding:2px 16px;">
+    ${row("Action", "Request a Stellar Registry name", true)}
+    ${row("Name", `<code class="mono">nido/${esc(op.name)}</code>`)}
+    ${row("For account", `<span class="mono">${esc(shortAddr(op.account))}</span>`)}
+    ${row("Registry", `<span class="mono">${esc(shortAddr(op.registry))}</span>`)}
+    ${row("Then", "The registry's manager registers it")}
+  </div>`;
+}
+
 /**
  * One-line summary for a non-transfer operation (a contract call we don't
  * special-case, or a classic operation) — used by the signing page so even an

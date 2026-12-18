@@ -8,7 +8,8 @@
  * duplicating each page's binding usage. No new on-chain behavior is added —
  * every branch mirrors its source call site:
  *
- *   register          → account/index.astro runNameClaim (invokeContractFunction)
+ *   register          → account/index.astro runNameClaim (through the account's `execute`)
+ *   registry-name-request → Stellar Registry `preauthorize_account` (lib/stellarRegistry)
  *   transfer          → lib/transfer/buildSend.ts buildSendOperation
  *   apply-policy-doc  → the ONE policy write (buildApplyDocTx); both
  *                       delegate pages and the policy builder route here
@@ -26,8 +27,19 @@ import { buildSendOperation } from "../transfer/buildSend.js";
 import { fetchRegistryAddress } from "../policyChainFetch.js";
 import { RPC_URL, NETWORK_PASSPHRASE } from "../network.js";
 import { isClaimableName } from "../claimFlow.js";
+import { STELLAR_REGISTRY_NIDO, preauthorizeAccountArgs } from "../stellarRegistry.js";
 import { hybridEditProblem, recoveryEditProblem } from "../policy/docDraft.js";
 import { fetchAppliedDocument, fetchDocLimits } from "../policy/docPolicyFetch.js";
+
+/** `account.execute(target, fn, args)`: a new Nido's admin rule covers only
+ *  calls on the account itself, so it refuses to sign a direct call. */
+function viaExecute(account: string, target: string, fn: string, args: xdr.ScVal[]): xdr.Operation {
+  return Operation.invokeContractFunction({
+    contract: account,
+    function: "execute",
+    args: [Address.fromString(target).toScVal(), nativeToScVal(fn, { type: "symbol" }), xdr.ScVal.scvVec(args)],
+  });
+}
 
 /**
  * Turn an `OperationDescriptor` (any kind except `raw-xdr`) into a concrete
@@ -45,19 +57,17 @@ export async function buildOperation(
   switch (d.type) {
     case "register": {
       if (!isClaimableName(d.name)) throw new Error(`"${d.name}" can't be claimed as a name.`);
-      // Mirror: account/index.astro runNameClaim (~lines 1262-1278).
-      // The name-registry `register(account, name)` call: the account invokes
-      // the registry's `register` function directly (NOT through its own
-      // `execute` wrapper — the registry is a plain contract, not a SAC).
       const nameRegistryId = await fetchRegistryAddress("name-registry");
-      return Operation.invokeContractFunction({
-        contract: nameRegistryId,
-        function: "register",
-        args: [
-          Address.fromString(account).toScVal(),
-          nativeToScVal(d.name, { type: "string" }),
-        ],
-      });
+      return viaExecute(account, nameRegistryId, "register", [
+        Address.fromString(account).toScVal(),
+        nativeToScVal(d.name, { type: "string" }),
+      ]);
+    }
+
+    case "registry-name-request": {
+      if (!isClaimableName(d.name)) throw new Error(`"${d.name}" can't be requested as a name.`);
+      if (!STELLAR_REGISTRY_NIDO) throw new Error("Stellar Registry isn't deployed on this network.");
+      return viaExecute(account, STELLAR_REGISTRY_NIDO, "preauthorize_account", preauthorizeAccountArgs(d.name, account));
     }
 
     case "transfer": {
