@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { Address, Networks, StrKey, hash, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { Account, Address, Asset, Networks, Operation, StrKey, TransactionBuilder, hash, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { describeTransaction } from "../transfer/txSummary.js";
 import {
   AUTH_ENTRY_MAX_LIFETIME_LEDGERS,
   accountAuthEntry,
@@ -9,6 +10,7 @@ import {
   describeAuthTree,
   proofMessageProblem,
   proofShapeProblem,
+  opsOutsideTree,
   renderAuthTree,
   reviewAuthEntry,
 } from "./authReview.js";
@@ -323,5 +325,70 @@ describe("renderAuthTree", () => {
     expect(html).not.toContain("<img>");
     expect(html).toContain("Moves");
     expect(html).toContain("a &lt;b&gt;consequence&lt;/b&gt;");
+  });
+
+  it("shows an unrecognized call's argument values by position", () => {
+    const update = call(ROUTER, "update_message", [
+      new Address(OTHER).toScVal(),
+      nativeToScVal("hi <b>", { type: "string" }),
+    ]);
+    const html = renderAuthTree(describeAuthTree(update, ACCOUNT), "c");
+    expect(html).toContain("update_message");
+    expect(html).toContain("with 2 arguments:");
+    expect(html).toMatch(new RegExp(`arg 1</span><code[^>]*>${OTHER.slice(0, 4)}…${OTHER.slice(-4)}</code>`));
+    expect(html).toContain("&quot;hi &lt;b&gt;&quot;");
+  });
+});
+
+describe("opsOutsideTree", () => {
+  const G = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 9));
+  /** The transaction /sign/ summarizes, built from the same calls as a tree. */
+  function summarize(...ops: xdr.Operation[]) {
+    const b = new TransactionBuilder(new Account(G, "1"), { fee: "100", networkPassphrase: Networks.TESTNET });
+    ops.forEach((o) => b.addOperation(o));
+    return describeTransaction(b.setTimeout(0).build().toXDR(), Networks.TESTNET, ACCOUNT).ops;
+  }
+  const invoke = (contract: string, fn: string, args: xdr.ScVal[]) =>
+    Operation.invokeContractFunction({ contract, function: fn, args });
+  const msgArgs = [nativeToScVal("hi", { type: "string" }), new Address(ACCOUNT).toScVal()];
+
+  it("drops a call the tree already shows, so the page lists it once", () => {
+    const ops = summarize(invoke(ROUTER, "update_message", msgArgs));
+    const tree = describeAuthTree(call(ROUTER, "update_message", msgArgs), ACCOUNT);
+    expect(opsOutsideTree(ops, tree)).toEqual([]);
+  });
+
+  it("finds the call at any depth of the tree", () => {
+    const ops = summarize(invoke(TOKEN, "transfer_from", msgArgs));
+    const tree = describeAuthTree(call(ROUTER, "swap", [], [call(TOKEN, "transfer_from", msgArgs)]), ACCOUNT);
+    expect(opsOutsideTree(ops, tree)).toEqual([]);
+  });
+
+  it("keeps a call whose arguments differ, even when they display the same", () => {
+    // Long bytes show only their first and last four bytes, so these two
+    // 32-byte values read the same on the page but are different arguments.
+    const a = Buffer.alloc(32, 0);
+    const b = Buffer.alloc(32, 0);
+    b[16] = 1;
+    const ops = summarize(invoke(ROUTER, "pay", [xdr.ScVal.scvBytes(a)]));
+    const tree = describeAuthTree(call(ROUTER, "pay", [xdr.ScVal.scvBytes(b)]), ACCOUNT);
+    expect(ops).toMatchObject([{ kind: "invoke", args: [tree.call.kind === "invoke" ? tree.call.args[0] : "?"] }]);
+    expect(opsOutsideTree(ops, tree)).toHaveLength(1);
+  });
+
+  it("keeps a call the tree doesn't contain", () => {
+    const ops = summarize(invoke(OTHER, "ping", []));
+    const tree = describeAuthTree(call(ROUTER, "update_message", msgArgs), ACCOUNT);
+    expect(opsOutsideTree(ops, tree)).toMatchObject([{ kind: "invoke", fn: "ping" }]);
+  });
+
+  it("keeps recognized and classic operations, which the tree shows less fully or not at all", () => {
+    const transferArgs = [new Address(ACCOUNT).toScVal(), new Address(OTHER).toScVal(), nativeToScVal(5n, { type: "i128" })];
+    const ops = summarize(
+      invoke(TOKEN, "transfer", transferArgs),
+      Operation.payment({ destination: G, asset: Asset.native(), amount: "1" }),
+    );
+    const tree = describeAuthTree(call(TOKEN, "transfer", transferArgs), ACCOUNT);
+    expect(opsOutsideTree(ops, tree).map((o) => o.kind)).toEqual(["transfer", "other"]);
   });
 });

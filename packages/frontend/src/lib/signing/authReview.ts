@@ -24,6 +24,7 @@ import { Address, xdr } from "@stellar/stellar-sdk";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { credentialAddress } from "@nidohq/passkey-sdk";
 import { describeInvokeContract, type OpSummary } from "../transfer/txSummary.js";
+import { renderInvokeCall } from "../transfer/review.js";
 import { esc } from "../html.js";
 import { shortAddr } from "../address.js";
 import { carriesProofDomain, isProofInvocation } from "../registry/ownershipProof.js";
@@ -79,6 +80,18 @@ export function describeAuthTree(
 
 function flatten(node: AuthNode): AuthNode[] {
   return [node, ...node.children.flatMap(flatten)];
+}
+
+/**
+ * The transaction's operations minus the unrecognized calls `tree` already
+ * shows, so /sign/ lists each call once: the tree is what the passkey signs.
+ * A call matches only on its exact XDR, never on its shortened display text.
+ * Recognized operations (transfers, name registrations, rule changes) and
+ * classic ones always stay, since the tree shows them less fully or not at all.
+ */
+export function opsOutsideTree(ops: OpSummary[], tree: AuthNode): OpSummary[] {
+  const shown = new Set(flatten(tree).flatMap((n) => (n.call.kind === "invoke" ? [n.call.callXdr] : [])));
+  return ops.filter((op) => op.kind !== "invoke" || !shown.has(op.callXdr));
 }
 
 /**
@@ -139,7 +152,7 @@ function callLine(node: AuthNode): string {
     case "name-register":
       return `Registers the name <code class="mono">${esc(c.name)}</code>`;
     case "invoke":
-      return `Calls <code class="mono">${esc(c.fn)}</code> on <code class="mono">${esc(shortAddr(c.contract))}</code> (${c.argsCount} arg${c.argsCount === 1 ? "" : "s"})`;
+      return renderInvokeCall(c);
     case "create-contract":
       return "Deploys a contract";
     case "session-grant":
