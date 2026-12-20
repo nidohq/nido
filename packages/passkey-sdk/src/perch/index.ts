@@ -14,6 +14,7 @@ export * from './guardianApproval.js';
 export * from './account.js';
 export * from './newAccount.js';
 export * from './setupKey.js';
+export * from './createAndEnroll.js';
 export type { ZkEvidence, ZkCredential } from './zk.js';
 
 // perch-js's consumer interface (stellar-registry/perch#108): revision-

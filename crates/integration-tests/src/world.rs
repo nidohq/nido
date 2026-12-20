@@ -104,6 +104,28 @@ pub trait Factory {
     fn account_wasm_hash(e: Env) -> BytesN<32>;
     fn pin_verifier(e: Env, verifier: Address);
     fn set_manager(e: Env, manager: Option<Address>);
+    fn create_and_enroll(
+        e: Env,
+        setup_pk: BytesN<32>,
+        key: BytesN<65>,
+        setup_sig: BytesN<64>,
+        doc: Option<Bytes>,
+        enrollment: Enrollment,
+    ) -> Address;
+    fn pin_fee_budget(e: Env, fee_budget: Address);
+    fn fee_budget(e: Env) -> Option<Address>;
+}
+
+/// The fee-budget terms `create_and_enroll` takes, as the factory's spec
+/// declares them.
+#[soroban_sdk::contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Enrollment {
+    pub fee: Address,
+    pub cap: i128,
+    pub low: i128,
+    pub target: i128,
+    pub expires: u32,
 }
 
 /// A one-time setup key, as the browser generates one in place of a salt:
@@ -131,6 +153,19 @@ impl SetupKey {
     pub fn bind(&self, env: &Env, factory: &Address, key: &BytesN<65>) -> BytesN<64> {
         use ed25519_dalek::Signer as _;
         let mut message = Bytes::from_slice(env, b"nido/bind/v1");
+        message.extend_from_array(&env.ledger().network_id().to_array());
+        message.extend_from_array(&contract_id(factory));
+        message.extend_from_array(&key.to_array());
+        let digest = env.crypto().sha256(&message).to_array();
+        BytesN::from_array(env, &self.0.sign(&digest).to_bytes())
+    }
+
+    /// `create_and_enroll`'s binding of `key`: over
+    /// `sha256("nido/bind-enroll/v1" || network_id || factory_id || key)`.
+    #[must_use]
+    pub fn bind_enroll(&self, env: &Env, factory: &Address, key: &BytesN<65>) -> BytesN<64> {
+        use ed25519_dalek::Signer as _;
+        let mut message = Bytes::from_slice(env, b"nido/bind-enroll/v1");
         message.extend_from_array(&env.ledger().network_id().to_array());
         message.extend_from_array(&contract_id(factory));
         message.extend_from_array(&key.to_array());
@@ -724,7 +759,21 @@ impl World {
         rule: u32,
         root: SorobanAuthorizedInvocation,
     ) -> SorobanAuthorizationEntry {
-        self.passkey_entry_scheme(account, keys, rule, root, true)
+        self.passkey_entry_scheme(account, keys, &[rule], root, true)
+    }
+
+    /// Like [`Self::passkey_entry`], for an entry whose tree holds several
+    /// of `account`'s authorization contexts: one rule id per context, in
+    /// the order the host lists them.
+    #[must_use]
+    pub fn passkey_entry_rules(
+        &self,
+        account: &Address,
+        keys: &[&Passkey],
+        rules: &[u32],
+        root: SorobanAuthorizedInvocation,
+    ) -> SorobanAuthorizationEntry {
+        self.passkey_entry_scheme(account, keys, rules, root, true)
     }
 
     /// Like [`Self::passkey_entry`], but signs the pre-redeploy `oz_rule_ids`
@@ -738,7 +787,7 @@ impl World {
         rule: u32,
         root: SorobanAuthorizedInvocation,
     ) -> SorobanAuthorizationEntry {
-        self.passkey_entry_scheme(account, keys, rule, root, false)
+        self.passkey_entry_scheme(account, keys, &[rule], root, false)
     }
 
     /// Build a `WebAuthn`-signed auth entry for `account`. With `bound`, the
@@ -749,7 +798,7 @@ impl World {
         &self,
         account: &Address,
         keys: &[&Passkey],
-        rule: u32,
+        rules: &[u32],
         root: SorobanAuthorizedInvocation,
         bound: bool,
     ) -> SorobanAuthorizationEntry {
@@ -765,7 +814,10 @@ impl World {
             &self.env,
             &preimage.to_xdr(Limits::none()).unwrap(),
         ));
-        let rule_ids = vec![&self.env, rule];
+        let mut rule_ids = Vec::new(&self.env);
+        for rule in rules {
+            rule_ids.push_back(*rule);
+        }
         let digest = if bound {
             crate::account_auth_digest(&self.env, account, &payload, &rule_ids)
         } else {

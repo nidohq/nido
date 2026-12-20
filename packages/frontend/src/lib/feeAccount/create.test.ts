@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Keypair, Operation, StrKey, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { feeAccount } from "@nidohq/passkey-sdk";
+import { feeAccount, perch } from "@nidohq/passkey-sdk";
 import type { NewAccountChain, Payer } from "./chain";
 import {
   confirmFeeKey,
@@ -21,6 +21,7 @@ import { BUDGET_CALL_FEE, FEE_ACCOUNT_KEEPS, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CON
 import { NATIVE_SAC_ID } from "../network";
 import type { MainKeyPlan } from "../newAccount/hybridSetup";
 import { invokeContractOf } from "../testXdr";
+import { onestepEnrollment, TRANSFER_FEE } from "./onestep";
 
 const XLM = 10_000_000n;
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 9));
@@ -468,3 +469,40 @@ function nullCreateAccount(): xdr.Operation {
     args: [],
   });
 }
+
+describe("finishNewFeeAccount after one-step setup", () => {
+  // The factory opened the entry and approved its allowance in the setup
+  // call (onestep.ts): nothing more asks the passkey, F grants the account
+  // its allowance, then sends it all F holds above its keep, net of the
+  // transfer's fee, so F never ends below its keep (nido#489).
+  it("asks no prompt and leaves F at its keep", async () => {
+    const c = fakeChain({ balances: { [F]: 20n * XLM } });
+    c.callCost = 500_000n;
+    const terms = onestepEnrollment(ACCOUNT, F, c.ledger);
+    c.entries.push({
+      config: perch.enrollmentBudgetConfig(ACCOUNT, NATIVE_SAC_ID, terms),
+      spent: 0n,
+      closed: false,
+    });
+    c.allowance = terms.cap;
+    c.allowanceExpires = terms.expires;
+    const steps: EnrollStep[] = [];
+    const record = await finishNewFeeAccount(ACCOUNT, PASSKEY, {
+      chain: c.chain,
+      prf: PRF,
+      fund: false,
+      store: memStore(),
+      onStep: (s) => steps.push(s),
+    });
+    expect(record.index).toBe(0);
+    expect(c.sent).toEqual([
+      { by: F, fn: "grant" },
+      { by: F, fn: "transfer" },
+    ]);
+    expect(steps).not.toContain("open");
+    const left = c.balances.get(F)!;
+    expect(left).toBeGreaterThanOrEqual(FEE_ACCOUNT_KEEPS);
+    expect(left).toBe(FEE_ACCOUNT_KEEPS + TRANSFER_FEE - c.callCost);
+    expect(c.balances.get(ACCOUNT)).toBe(20n * XLM - c.callCost - FEE_ACCOUNT_KEEPS - TRANSFER_FEE);
+  });
+});

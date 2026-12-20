@@ -154,7 +154,7 @@ async function openEntry(account: string, fee: string, payer: Payer, chain: FeeC
 
 /** The index of `account`'s live entry whose fee account and executor are
  *  both `fee`, or -1. */
-async function liveEntryFor(account: string, fee: string, chain: FeeChain): Promise<number> {
+export async function liveEntryFor(account: string, fee: string, chain: FeeChain): Promise<number> {
   const ledger = await chain.latestLedger();
   const balance = await chain.balance(fee);
   return (await chain.entries(account)).findIndex(
@@ -335,7 +335,7 @@ export async function enrollFeeAccount(
 /** Enroll `kp`: adopt its live entry or open one, approve the allowance,
  *  have F grant the account its own, then record the entry and end any
  *  pending move. */
-async function openAndApprove(
+export async function openAndApprove(
   account: string,
   passkey: string,
   kp: Keypair,

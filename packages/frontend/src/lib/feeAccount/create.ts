@@ -26,6 +26,12 @@
  *    one: `finalizeRefusal` turns that into a tap to continue, with the
  *    account already created and funded.
  *
+ * Where the factory takes one-step setup (onestep.ts), step 3 is one
+ * transaction that also applies the first document, opens the entry and
+ * approves the allowance, one passkey prompt, and step 4 finds both on
+ * chain: F grants the account its allowance, then sends it everything above
+ * what F keeps, net of the transfer's own fee, with no prompt.
+ *
  * Every step can run again: F is created once, the starting balance moves
  * only while F holds more than it keeps, and enrollment adopts the entry an
  * earlier attempt opened.
@@ -36,7 +42,15 @@ import type { MainKeyPlan } from '../newAccount/hybridSetup';
 import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
 import { transferOperation, type NewAccountChain } from './chain';
 import { FEE_ACCOUNT_KEEPS, FEE_BUDGET_CONTRACT } from './config';
-import { createFeeAccount, enrollFeeAccount, surplusAbove, type EnrollStep } from './enroll';
+import {
+  createFeeAccount,
+  enrollFeeAccount,
+  liveEntryFor,
+  openAndApprove,
+  surplusAbove,
+  type EnrollStep,
+} from './enroll';
+import { TRANSFER_FEE } from './onestep';
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -102,19 +116,20 @@ export const SETUP_FEES = 30_000_000n;
 export const SETUP_FUNDING_MINIMUM = FEE_ACCOUNT_KEEPS + SETUP_FEES;
 
 /** Roughly what the new account starts with once setup is done, from F's
- *  balance before setup: everything above `SETUP_FUNDING_MINIMUM`. An
- *  estimate, since setup's real fees vary; `startingBalance` decides the
- *  actual transfer. Shown on "Fund your Nido" so sending only the minimum
- *  isn't a surprise (nido#470). */
-export function expectedStartingBalance(feeBalance: bigint | null): bigint {
-  const left = (feeBalance ?? 0n) - SETUP_FUNDING_MINIMUM;
+ *  balance before setup: everything above `minimum` (setup's funding
+ *  minimum: `SETUP_FUNDING_MINIMUM`, or one-step setup's simulated
+ *  `onestepFundingMinimum`). An estimate, since setup's real fees vary;
+ *  `startingBalance` decides the actual transfer. Shown on "Fund your Nido"
+ *  so sending only the minimum isn't a surprise (nido#470). */
+export function expectedStartingBalance(feeBalance: bigint | null, minimum: bigint = SETUP_FUNDING_MINIMUM): bigint {
+  const left = (feeBalance ?? 0n) - minimum;
   return left > 0n ? left : 0n;
 }
 
 /** How much more F needs before setup can start: `0n` once its balance
- *  (`null` while F does not exist) reaches `SETUP_FUNDING_MINIMUM`. */
-export function fundingShortfall(feeBalance: bigint | null): bigint {
-  const short = SETUP_FUNDING_MINIMUM - (feeBalance ?? 0n);
+ *  (`null` while F does not exist) reaches `minimum`. */
+export function fundingShortfall(feeBalance: bigint | null, minimum: bigint = SETUP_FUNDING_MINIMUM): bigint {
+  const short = minimum - (feeBalance ?? 0n);
   return short > 0n ? short : 0n;
 }
 
@@ -134,8 +149,18 @@ export async function finishNewFeeAccount(
   },
 ): Promise<feeAccount.FeeAccountRecord & { index: number }> {
   const { chain, prf, store } = deps;
-  const { kp } = await createFeeAccount(account, passkey, { chain, prf, fund: deps.fund, store });
+  const { kp, source } = await createFeeAccount(account, passkey, { chain, prf, fund: deps.fund, store });
   const fee = kp.publicKey();
+
+  if ((await liveEntryFor(account, fee, chain)) >= 0) {
+    // One-step setup opened the entry and approved the allowance: F grants
+    // the account its own, then sends it all F does not keep, net of the
+    // transfer's fee, so F ends at its keep.
+    const record = await openAndApprove(account, passkey, kp, source, { chain, store, onStep: deps.onStep });
+    const amount = surplusAbove(await chain.balance(fee), FEE_ACCOUNT_KEEPS + TRANSFER_FEE);
+    if (amount > 0n) await chain.invokeAs(kp, transferOperation(fee, account, amount));
+    return record;
+  }
 
   const amount = startingBalance(await chain.balance(fee));
   if (amount > 0n) await chain.invokeAs(kp, transferOperation(fee, account, amount));
