@@ -392,14 +392,10 @@ import { NETWORK_LABEL } from "../../lib/network";
   import { handoffUrl } from "../../lib/signInListHandoff";
   import { applyDocWithPasskey, passkeyPrfSecret, submitCreateAndEnroll } from "../../lib/primaryPasskeySigner";
   import {
-    confirmSecondRead,
     DERIVATION_V1,
-    forgetMainKeyRecord,
     loadMainKeyRecord,
-    mainKeyRecord,
     NoPrf,
     PrfMismatch,
-    saveMainKeyRecord,
   } from "../../lib/pqKey/derive";
   import { prfResult } from "../../lib/pqKey/prf";
   import { publishedMlDsaVerifier, rpcFetchHash } from "../../lib/pqKey/registry";
@@ -421,6 +417,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   import { FEE_ACCOUNT_KEEPS, FEE_BUDGET_CONTRACT, feeAccountEnabled } from "../../lib/feeAccount/config";
   import { rpcFeeChain } from "../../lib/feeAccount/chain";
   import {
+    attemptOnestep,
     confirmFeeKey,
     derivedFromCreate,
     feeAccountPrf,
@@ -1724,38 +1721,40 @@ import { NETWORK_LABEL } from "../../lib/network";
     const fee = await setupFeeKey();
     for (;;) {
       const plan = mainKeyPlan?.kind === "hybrid" ? mainKeyPlan : null;
-      // Saved before anything is sent, so a document that lands is never
-      // one this device forgot (enrolMainKey).
-      if (plan) saveMainKeyRecord(contractId!, mainKeyRecord(DERIVATION_V1, plan.key, plan.verifier));
-      const prepared = await prepareSetupCall(fee.publicKey(), fee.publicKey());
-      setCheckProgress(2, 2);
-      if (plan) renderPqCheck("active");
+      let refused: Error | null;
       try {
-        await submitCreateAndEnroll({
+        refused = await attemptOnestep({
           account: contractId!,
-          prepared,
-          webauthnVerifier: perchDeployment()!.webauthnVerifier,
-          feeKey: fee,
-          prf: plan ? { salt: DERIVATION_V1.prfSalt, use: (output) => confirmSecondRead(plan.firstPrf, output) } : undefined,
+          passkey: feePasskey(),
+          fee,
+          plan,
+          send: async (prf) => {
+            const prepared = await prepareSetupCall(fee.publicKey(), fee.publicKey());
+            setCheckProgress(2, 2);
+            if (plan) renderPqCheck("active");
+            await submitCreateAndEnroll({
+              account: contractId!,
+              prepared,
+              webauthnVerifier: perchDeployment()!.webauthnVerifier,
+              feeKey: fee,
+              prf,
+            });
+          },
         });
       } catch (err) {
-        if (plan && (err instanceof PrfMismatch || err instanceof NoPrf)) {
-          forgetMainKeyRecord(contractId!);
-          mainKeyPlan = { kind: "passkey-only", reason: "no-prf" };
-          $checkPq.classList.add("hidden");
-          $pqSkippedNote.textContent = err.message;
-          $pqSkippedNote.style.display = "block";
-          continue;
-        }
         if (plan) renderPqCheck("pending");
         throw err;
+      }
+      if (refused) {
+        mainKeyPlan = { kind: "passkey-only", reason: "no-prf" };
+        $checkPq.classList.add("hidden");
+        $pqSkippedNote.textContent = refused.message;
+        $pqSkippedNote.style.display = "block";
+        continue;
       }
       setCheckProgress(3, 3);
       if (plan) {
         pqSettled = true;
-        // The prompt gave the output F was derived from again: F's key comes
-        // back from the passkey, so this browser stops keeping it.
-        confirmFeeKey(contractId!, feePasskey(), plan.firstPrf);
         feeKeyConfirmed = true;
         renderPqCheck("done");
       }

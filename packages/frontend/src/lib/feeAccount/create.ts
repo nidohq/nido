@@ -37,8 +37,19 @@
  * earlier attempt opened.
  */
 
+import type { Keypair } from '@stellar/stellar-sdk';
 import { feeAccount } from '@nidohq/passkey-sdk';
 import type { MainKeyPlan } from '../newAccount/hybridSetup';
+import {
+  confirmSecondRead,
+  DERIVATION_V1,
+  forgetMainKeyRecord,
+  loadMainKeyRecord,
+  mainKeyRecord,
+  NoPrf,
+  PrfMismatch,
+  saveMainKeyRecord,
+} from '../pqKey/derive';
 import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
 import { transferOperation, type NewAccountChain } from './chain';
 import { FEE_ACCOUNT_KEEPS, FEE_BUDGET_CONTRACT } from './config';
@@ -94,6 +105,63 @@ export function confirmFeeKey(
   const record = feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store);
   if (record?.source !== 'prf-v1' || record.feeAccount !== fee) return;
   feeAccount.forgetKeptFeeKeypair(account, passkey, fee, store);
+}
+
+/**
+ * One attempt at one-step setup (onestep.ts) for `plan`, a hybrid plan or
+ * `null` for a passkey-only account, paid by the fee account `fee`. `send`
+ * prepares, signs and submits the call; for a hybrid plan it is given the
+ * second read to ask the passkey prompt for, which must hand its output to
+ * `use` before anything is sent.
+ *
+ * The record pinning how the plan's key is derived is saved before `send`,
+ * so a document that lands is never one this device forgot. An attempt that
+ * sent nothing (the simulation failed, the prompt was closed, or the second
+ * read refused the key) leaves the record as it found it, as `enrolMainKey`
+ * does.
+ *
+ * A second read that gave the first read's output confirms F's key too
+ * (`confirmFeeKey`). One that gave another or none returns that `NoPrf` or
+ * `PrfMismatch`: nothing was sent, the caller sets the account up
+ * passkey-only with the same F, and F's key is kept in this browser
+ * (`keepFeeKeypair`), since no read has given its output twice. Returns
+ * `null` once the call landed; any other failure is thrown.
+ */
+export async function attemptOnestep(args: {
+  account: string;
+  passkey: string;
+  fee: Keypair;
+  plan: Extract<MainKeyPlan, { kind: 'hybrid' }> | null;
+  send(prf: { salt: Uint8Array; use(output: Uint8Array | null): void } | undefined): Promise<void>;
+  store?: Store;
+}): Promise<NoPrf | PrfMismatch | null> {
+  const { account, passkey, plan } = args;
+  if (!plan) {
+    await args.send(undefined);
+    return null;
+  }
+  const store = args.store ?? localStorage;
+  const earlier = loadMainKeyRecord(account, store);
+  saveMainKeyRecord(account, mainKeyRecord(DERIVATION_V1, plan.key, plan.verifier), store);
+  let confirmed = false;
+  try {
+    await args.send({
+      salt: DERIVATION_V1.prfSalt,
+      use(output) {
+        confirmSecondRead(plan.firstPrf, output);
+        confirmed = true;
+      },
+    });
+  } catch (err) {
+    if (confirmed) throw err;
+    if (earlier) saveMainKeyRecord(account, earlier, store);
+    else forgetMainKeyRecord(account, store);
+    if (!(err instanceof PrfMismatch || err instanceof NoPrf)) throw err;
+    feeAccount.keepFeeKeypair(account, passkey, args.fee, store);
+    return err;
+  }
+  confirmFeeKey(account, passkey, plan.firstPrf, store);
+  return null;
 }
 
 /** The account's starting balance from an F holding `feeBalance`

@@ -3,6 +3,7 @@ import { Keypair, Operation, StrKey, nativeToScVal, scValToNative, xdr } from "@
 import { feeAccount, perch } from "@nidohq/passkey-sdk";
 import type { NewAccountChain, Payer } from "./chain";
 import {
+  attemptOnestep,
   confirmFeeKey,
   derivedFromCreate,
   expectedStartingBalance,
@@ -15,6 +16,7 @@ import {
 } from "./create";
 import type { EnrollStep } from "./enroll";
 import { firstReadFrom } from "../newAccount/hybridSetup";
+import { DERIVATION_V1, deriveMainKey, loadMainKeyRecord, mainKeyRecord, NoPrf, PrfMismatch, saveMainKeyRecord } from "../pqKey/derive";
 import { feeKeypairFor } from "./account";
 import { createFeeAccount, FeeAccountNotFunded } from "./enroll";
 import { BUDGET_CALL_FEE, FEE_ACCOUNT_KEEPS, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT } from "./config";
@@ -504,5 +506,115 @@ describe("finishNewFeeAccount after one-step setup", () => {
     expect(left).toBeGreaterThanOrEqual(FEE_ACCOUNT_KEEPS);
     expect(left).toBe(FEE_ACCOUNT_KEEPS + TRANSFER_FEE - c.callCost);
     expect(c.balances.get(ACCOUNT)).toBe(20n * XLM - c.callCost - FEE_ACCOUNT_KEEPS - TRANSFER_FEE);
+  });
+});
+
+describe("one attempt at one-step setup for a hybrid plan", () => {
+  const OTHER = PRF.map((b) => b ^ 0x55);
+  const VERIFIER = { verifier: StrKey.encodeContract(Buffer.alloc(32, 4)), verifierName: "mldsa-verifier" };
+  const plan: Extract<MainKeyPlan, { kind: "hybrid" }> = {
+    kind: "hybrid",
+    verifier: VERIFIER,
+    firstPrf: PRF,
+    key: deriveMainKey(PRF, DERIVATION_V1),
+  };
+  const planRecord = mainKeyRecord(DERIVATION_V1, plan.key, VERIFIER);
+  const enrolled = { account: ACCOUNT, passkey: PASSKEY, record: { ...feeAccount.feeAccountRecord(F, "prf-v1", 0), index: 0 } };
+
+  /** F as setup makes it where create() gave no PRF output: derived from a
+   *  get(), its key not kept in this browser. */
+  async function feeFromGet(store: ReturnType<typeof memStore>): Promise<Keypair> {
+    const { kp } = await createFeeAccount(ACCOUNT, PASSKEY, { chain: fakeChain({ balances: { [F]: 50n * XLM } }).chain, prf: PRF, keep: false, fund: false, store });
+    expect(feeAccount.keptFeeKeypair(ACCOUNT, PASSKEY, store)).toBeNull();
+    return kp;
+  }
+
+  it.each([
+    ["another output", OTHER, PrfMismatch],
+    ["no output", null, NoPrf],
+  ] as const)("keeps F usable in a later session when the prompt's second read gives %s", async (_name, second, refusal) => {
+    const store = memStore();
+    const fee = await feeFromGet(store);
+    let sent = false;
+    const refused = await attemptOnestep({
+      account: ACCOUNT,
+      passkey: PASSKEY,
+      fee,
+      plan,
+      store,
+      send: async (prf) => {
+        prf!.use(second);
+        sent = true;
+      },
+    });
+    expect(refused).toBeInstanceOf(refusal);
+    expect(sent).toBe(false);
+    expect(loadMainKeyRecord(ACCOUNT, store)).toBeNull();
+    // A later session: this passkey's read gives another output, or none.
+    expect(feeKeypairFor(enrolled, OTHER, store).publicKey()).toBe(F);
+    expect(feeKeypairFor(enrolled, null, store).publicKey()).toBe(F);
+  });
+
+  it("leaves no key record, and keeps no fee key, after an attempt that failed before the second read", async () => {
+    const store = memStore();
+    const fee = await feeFromGet(store);
+    const closed = Object.assign(new Error("closed"), { name: "NotAllowedError" });
+    const send = vi.fn(async () => {
+      expect(loadMainKeyRecord(ACCOUNT, store)).toEqual(planRecord);
+      throw closed;
+    });
+    await expect(attemptOnestep({ account: ACCOUNT, passkey: PASSKEY, fee, plan, store, send })).rejects.toBe(closed);
+    expect(send).toHaveBeenCalledOnce();
+    expect(loadMainKeyRecord(ACCOUNT, store)).toBeNull();
+    expect(feeAccount.keptFeeKeypair(ACCOUNT, PASSKEY, store)).toBeNull();
+  });
+
+  it("puts back the record an earlier attempt kept when this one sent nothing", async () => {
+    const store = memStore();
+    const fee = await feeFromGet(store);
+    const earlier = { ...planRecord, commitment: "ab".repeat(32) };
+    saveMainKeyRecord(ACCOUNT, earlier, store);
+    const refused = await attemptOnestep({ account: ACCOUNT, passkey: PASSKEY, fee, plan, store, send: async (prf) => prf!.use(OTHER) });
+    expect(refused).toBeInstanceOf(PrfMismatch);
+    expect(loadMainKeyRecord(ACCOUNT, store)).toEqual(earlier);
+  });
+
+  it("keeps the record once the second read passed, whether the call lands or its submit fails", async () => {
+    const store = memStore();
+    const fee = await feeFromGet(store);
+    const timeout = new Error("timed out");
+    const failing = attemptOnestep({
+      account: ACCOUNT,
+      passkey: PASSKEY,
+      fee,
+      plan,
+      store,
+      send: async (prf) => {
+        prf!.use(PRF);
+        throw timeout;
+      },
+    });
+    await expect(failing).rejects.toBe(timeout);
+    expect(loadMainKeyRecord(ACCOUNT, store)).toEqual(planRecord);
+
+    expect(await attemptOnestep({ account: ACCOUNT, passkey: PASSKEY, fee, plan, store, send: async (prf) => prf!.use(PRF) })).toBeNull();
+    expect(loadMainKeyRecord(ACCOUNT, store)).toEqual(planRecord);
+  });
+
+  it("stops keeping a create()-derived F's key once the prompt gives its output again", async () => {
+    const store = memStore();
+    const { kp } = await createFeeAccount(ACCOUNT, PASSKEY, { chain: fakeChain({ balances: { [F]: 50n * XLM } }).chain, prf: PRF, keep: true, fund: false, store });
+    expect(feeAccount.keptFeeKeypair(ACCOUNT, PASSKEY, store)?.publicKey()).toBe(F);
+    expect(await attemptOnestep({ account: ACCOUNT, passkey: PASSKEY, fee: kp, plan, store, send: async (prf) => prf!.use(PRF) })).toBeNull();
+    expect(feeAccount.keptFeeKeypair(ACCOUNT, PASSKEY, store)).toBeNull();
+  });
+
+  it("asks for no second read and keeps no record for a passkey-only account", async () => {
+    const store = memStore();
+    const fee = await feeFromGet(store);
+    const send = vi.fn(async (prf: unknown) => expect(prf).toBeUndefined());
+    expect(await attemptOnestep({ account: ACCOUNT, passkey: PASSKEY, fee, plan: null, store, send })).toBeNull();
+    expect(send).toHaveBeenCalledOnce();
+    expect(loadMainKeyRecord(ACCOUNT, store)).toBeNull();
   });
 });
