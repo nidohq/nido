@@ -420,3 +420,42 @@ fn create_account_is_unchanged() {
     assert_eq!(account, s.address(&a));
     assert_eq!(BudgetClient::new(&s.w.env, &s.budget).count(&account), 0);
 }
+
+/// The combined call, with and without a first document, against the
+/// per-transaction network limits `costs.rs` gates recovery at (75% of each).
+/// The real hybrid document is larger (an ML-DSA rule) and measured on
+/// testnet; this pins the shape. `-- --nocapture` prints one row each.
+#[test]
+fn the_combined_call_fits_the_network_limits() {
+    const TX_MAX_INSTRUCTIONS: i64 = 400_000_000;
+    const TX_MEMORY_LIMIT: i64 = 41_943_040;
+    const TX_MAX_WRITE_BYTES: u32 = 132_096;
+    const TX_MAX_WRITE_ENTRIES: u32 = 200;
+    let s = setup();
+    for (label, doc) in [("costs/doc", true), ("costs/bare", false)] {
+        let a = s.attempt(label, doc);
+        s.run(&a, &[s.assertion(&a)]).unwrap();
+        let r = s.w.env.cost_estimate().resources();
+        std::println!(
+            "{{\"case\":\"{label}\",\"instructions\":{},\"mem_bytes\":{},\"read_entries\":{},\"write_entries\":{},\"write_bytes\":{}}}",
+            r.instructions,
+            r.mem_bytes,
+            r.memory_read_entries + r.disk_read_entries,
+            r.write_entries,
+            r.write_bytes,
+        );
+        assert!(
+            r.instructions * 4 <= TX_MAX_INSTRUCTIONS * 3,
+            "{label}: instructions"
+        );
+        assert!(r.mem_bytes * 4 <= TX_MEMORY_LIMIT * 3, "{label}: memory");
+        assert!(
+            r.write_bytes * 4 <= TX_MAX_WRITE_BYTES * 3,
+            "{label}: write bytes"
+        );
+        assert!(
+            r.write_entries * 4 <= TX_MAX_WRITE_ENTRIES * 3,
+            "{label}: write entries"
+        );
+    }
+}

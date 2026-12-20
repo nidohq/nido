@@ -177,12 +177,13 @@ export function signedFeeBound(resourceFee: bigint): bigint {
   return resourceFee + resourceFee / 20n + 500_000n;
 }
 
-/** What F's grant to the account (`approve(F, C, …)`, nido#469) costs F at
- *  most, its inclusion bid included (0.3 XLM; about 0.2 XLM on testnet). */
-export const GRANT_FEE = 3_000_000n;
+/** What F's grant to the account (`approve(F, C, …)`, nido#469) may cost F,
+ *  its inclusion bid included (0.4 XLM): F must hold the grant's maximum
+ *  fee to submit it, 0.34 XLM on testnet (0.29 XLM charged). */
+export const GRANT_FEE = 4_000_000n;
 
 /** What the starting-balance transfer costs F at most, its inclusion bid
- *  included (0.1 XLM; about 0.06 XLM on testnet). F sends the account what
+ *  included (0.1 XLM; 0.074 XLM charged on testnet). F sends the account what
  *  it holds above its keep less this, so the transfer's own fee never takes
  *  F below its keep. */
 export const TRANSFER_FEE = 1_000_000n;
