@@ -154,6 +154,7 @@ import Icon from "../../components/Icon.astro";
   import { buildSendOperation } from "../../lib/transfer/buildSend.js";
   import { previewOperation } from "../../lib/transfer/preview.js";
   import { renderTransferReview, type TransferView } from "../../lib/transfer/review.js";
+  import { submitPathFor } from "../../lib/submitPath.js";
   import { resolveSendRecipient } from "../../lib/recipientInput.js";
   import { detectPasskeyLabel } from "../../lib/passkeyLabel";
   import { checkPasskeySupport } from "../../lib/passkeySupport";
@@ -567,6 +568,7 @@ import Icon from "../../components/Icon.astro";
         fromLabel: loadAccountName(contractId) ?? undefined,
         toLabel,
         feeStroops: preview.resourceFee,
+        feePayer: submitPathFor(contractId),
       };
       $reviewBody.innerHTML = renderTransferReview(view);
       $reviewBody.querySelectorAll<HTMLImageElement>("img").forEach((img) =>
