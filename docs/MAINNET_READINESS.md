@@ -81,7 +81,7 @@ Every box here is checked before mainnet.
     `perch-webauthn-verifier` pinned, which is constructorless and has no
     admin (THREAT_MODEL 7). `scripts/deploy-factory.sh` reads back the pin,
     the manager, and the account hash the factory deploys. Pinning
-    constrains the registry, not the admin: the admin can still upgrade
+    does not constrain the admin: the admin can still upgrade
     (which replaces the pinned account hash and the pin together) or
     repin.
   - **The factory admin is a smart account that enforces a 24-hour delay.**

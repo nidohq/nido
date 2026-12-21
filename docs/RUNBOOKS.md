@@ -317,7 +317,7 @@ Who can change what Nido's users depend on, at this revision:
 | Which accounts are created | The manager, if one is set | Its authorization of each `create_account` or `create_and_enroll` | None | Factory event `account_created` |
 | Whose passkey an account gets | Only the holder of that account's setup key | The setup key's signature over the passkey (F6) | n/a | `account_created` carries the setup key and passkey |
 | An existing account's code, rules, or verifier | Only that account | Its own `schedule_upgrade` / `execute_upgrade` and `apply_doc` | Seven days for an upgrade (U1) | The account's own events |
-| The registry's `verifier` and `factory` names, and the registry itself | The registry owner key | The registry's own entry points | None in Nido's control | Registry address changes (B2). Off the account-creation path for a pinned factory (F5) |
+| The registry's `verifier` and `factory` names, and the registry itself | The registry owner key | The registry's own entry points | None in Nido's control | Registry address changes (B2). Off the account-creation path: the factory consults no registry (F5) |
 | The name service (`contracts/name-registry`) | Name-registry admin | `admin-sep` `set_admin` / `upgrade` | None: its `upgrade` takes effect at once | Its admin and wasm hash (B2) |
 | Nido's pre-Perch policies | Each policy's admin | `admin-sep` `set_admin` / `upgrade` | None | D6 decides whether they stay |
 | Perch's verifier, controller, pool, adapter, compiler, and policies | Nobody: no admin, no upgrade entry point | A new deployment at a new address | n/a | Perch's manifest |
