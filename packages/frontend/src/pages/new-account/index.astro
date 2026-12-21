@@ -1751,11 +1751,13 @@ import { NETWORK_LABEL } from "../../lib/network";
         $pqSkippedNote.style.display = "block";
         continue;
       }
+      // Landed: "Confirming on-chain" goes on while deploy() reads the
+      // account back. The post-quantum card stays active until then, so it
+      // never shows done above a step still confirming.
       setCheckProgress(3, 3);
       if (plan) {
         pqSettled = true;
         feeKeyConfirmed = true;
-        renderPqCheck("done");
       }
       return;
     }
@@ -1803,6 +1805,10 @@ import { NETWORK_LABEL } from "../../lib/network";
       // exactly the account create_account makes for this passkey; activating
       // it, sending users to it, and funding it all wait on this.
       await verifyNewOrHybrid();
+      // Confirmed: 3 done. A post-quantum key that landed with the account
+      // (one-step setup) is done with it.
+      setCheckProgress(4, -1);
+      if (pqSettled && mainKeyPlan?.kind === "hybrid") renderPqCheck("done");
 
       // The account exists with this passkey: the setup secret has nothing
       // left to do, so drop every copy of it.
