@@ -1,8 +1,8 @@
 use admin_sep::Administratable;
 use soroban_sdk::{
     address_payload::AddressPayload, contract, contracterror, contractevent, contractimpl,
-    contracttype, deploy::DeployerWithAddress, panic_with_error, vec, Address, Bytes, BytesN, Env,
-    IntoVal, String, Symbol,
+    contracttype, deploy::DeployerWithAddress, panic_with_error, token::TokenClient, Address,
+    Bytes, BytesN, Env, String, Symbol,
 };
 use soroban_sdk_tools::{contractstorage, InstanceItem};
 use stellar_accounts::smart_account::Signer;
@@ -72,6 +72,31 @@ mod registry {
     #[contractclient(name = "RegistryClient")]
     pub trait RegistryInterface {
         fn fetch_contract_id(name: String) -> Address;
+    }
+}
+
+/// The one `perch-account` entry point `create_and_enroll` calls on the
+/// account it just deployed (Perch `docs/account-interface.md`, `apply_doc`).
+mod account {
+    use soroban_sdk::*;
+    #[contractclient(name = "AccountClient")]
+    pub trait AccountInterface {
+        fn apply_doc(
+            doc_json: Bytes,
+            approval_valid_until: u32,
+            expected_revision: Option<u64>,
+        ) -> BytesN<32>;
+    }
+}
+
+/// The one `perch-fee-budget` 0.2.0 entry point `create_and_enroll` calls on
+/// the pinned fee budget: open an entry, returning its index.
+mod fee_budget {
+    use super::BudgetConfig;
+    use soroban_sdk::*;
+    #[contractclient(name = "FeeBudgetClient")]
+    pub trait FeeBudgetInterface {
+        fn open(config: BudgetConfig) -> u32;
     }
 }
 
@@ -333,11 +358,7 @@ impl Contract {
         let account = Self::deploy(e, setup_pk, key, &setup_sig, ENROLL_BIND_DOMAIN);
         account.require_auth();
         if let Some(doc) = doc {
-            let _: BytesN<32> = e.invoke_contract(
-                &account,
-                &Symbol::new(e, "apply_doc"),
-                vec![e, doc.into_val(e), 0u32.into_val(e), Some(0u64).into_val(e)],
-            );
+            account::AccountClient::new(e, &account).apply_doc(&doc, &0, &Some(0));
         }
         let token = e
             .deployer()
@@ -353,21 +374,12 @@ impl Contract {
             target: enrollment.target,
             expires: enrollment.expires,
         };
-        let _: u32 = e.invoke_contract(
+        fee_budget::FeeBudgetClient::new(e, &fee_budget).open(&config);
+        TokenClient::new(e, &token).approve(
+            &account,
             &fee_budget,
-            &Symbol::new(e, "open"),
-            vec![e, config.into_val(e)],
-        );
-        let _: () = e.invoke_contract(
-            &token,
-            &Symbol::new(e, "approve"),
-            vec![
-                e,
-                account.into_val(e),
-                fee_budget.into_val(e),
-                enrollment.cap.into_val(e),
-                enrollment.expires.into_val(e),
-            ],
+            &enrollment.cap,
+            &enrollment.expires,
         );
         account
     }
