@@ -213,46 +213,140 @@ The factory's address is known before the deploy: a named deploy from the
 
 The same derivation gives the testnet `nido` registry itself from the root
 registry (`CAAXJETK…`) and `"nido"`. Each registry's manager (`GAMPJROH…`)
-must authorize a new name, so run the deploy with that identity. Run these
-from a checkout of `main` with the Perch commit the release pins.
+must authorize a new name, so run the deploy with that identity.
 
-**Testnet.** First publish the release: `release.yml` built
-`nido-factory-v0.2.0` (asset sha256
-`0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305`) but
-skipped publishing, so set §2.5's still-to-do 1–2 (`NIDO_AUTHOR_ADDRESS`,
-the `testnet` environment's `NIDO_CI_PUBLISH_SECRET_KEY`) and dispatch
-`release.yml` with `publish_tag: nido-factory-v0.2.0`. Then (fee budget
-`CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH`):
+##### Publishing `nido-factory` 0.2.0
+
+`nido-factory` is bound to the Nido author smart account in each `nido`
+registry, so only that account can publish a version of it. The account's
+`ci-publish` rule lets one delegate key sign `publish`/`publish_hash` on that
+registry; the delegate also pays the fee:
+
+| Network | Nido author | `ci-publish` delegate | Rule ends at ledger |
+| --- | --- | --- | --- |
+| testnet | `CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY` | `GCYKIEDE4YNEPLSSS5THRX4NOQDWYVZH7U6QL2WLAXQECSDTD7AX2X7C` | 6,999,998 |
+| mainnet | `CAYA6GYN4W2IKNYTUNDVJJNATHJL4NO2OYI2ZWTZGAOL6OEDJHZY2XGP` | `GCU2TBV6HOCGBEOJSXHLI3LQWIMGMN7KFMI6YIH74RMMQB6VQGT6RXHE` | 71,429,999 |
+
+Upstream `stellar` can't sign for a smart account. The theahaco fork at
+`v28.0.0-aha.0`, the version `registry-publish.yml` runs, discovers the
+author's rule and signs with `--sign-with-key`/`STELLAR_SIGN_WITH_KEY`. The
+author's `admin` rule (the `GAMPJROH…` key, through an ed25519 verifier) could
+authorize too, but no general-purpose CLI signs for it.
+
+There are two routes: run the publish from your own machine, or have
+`release.yml` do it.
+
+**Testnet, from your machine.** Install the fork beside your `stellar`, not
+over it:
+
+```sh
+gh release download v28.0.0-aha.0 --repo theahaco/stellar-cli \
+  --pattern 'stellar-cli-28.0.0-aha.0-aarch64-apple-darwin.tar.gz' --dir ~/Downloads/stellar-aha
+mkdir -p ~/.local/stellar-aha
+tar -xzf ~/Downloads/stellar-aha/stellar-cli-28.0.0-aha.0-aarch64-apple-darwin.tar.gz -C ~/.local/stellar-aha stellar
+SA=~/.local/stellar-aha/stellar; "$SA" --version   # stellar 28.0.0-aha.0
+```
+
+Download the attested release asset and check it:
+
+```sh
+gh release download nido-factory-v0.2.0 --repo nidohq/nido --pattern nido-factory_v0.2.0.wasm --dir .
+gh attestation verify nido-factory_v0.2.0.wasm --repo nidohq/nido \
+  --signer-workflow stellar-registry/actions/.github/workflows/contract-release.yml
+shasum -a 256 nido-factory_v0.2.0.wasm
+gh api repos/nidohq/nido/releases/tags/nido-factory-v0.2.0 \
+  --jq '.assets[] | select(.name == "nido-factory_v0.2.0.wasm") | .digest'
+# both: 0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305
+```
+
+Publish it as the Nido author. The `ci-publish` delegate signs and pays (it
+holds about 9,086 testnet XLM, so it needs no funding):
+
+```sh
+read -rs STELLAR_SIGN_WITH_KEY   # paste GCYKIEDE…'s S… seed; nothing echoes
+export STELLAR_SIGN_WITH_KEY STELLAR_ACCOUNT="$STELLAR_SIGN_WITH_KEY"
+"$SA" contract upload --wasm nido-factory_v0.2.0.wasm --network testnet
+# prints 0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305
+"$SA" contract invoke --id CDTMMWLBD2F4OCQXTJYNVUFXOWGAPA3OQBZPPZUINN7VITCKOAVXRG4T --network testnet -- \
+  publish_hash --wasm_name nido-factory --author CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY \
+  --wasm_hash 0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305 --version 0.2.0
+unset STELLAR_SIGN_WITH_KEY STELLAR_ACCOUNT
+```
+
+**Testnet, through GitHub.** Instead of the publish above:
+1. Set the repository variable `NIDO_AUTHOR_ADDRESS` to `CA5XA53M…`.
+2. Create the `testnet` environment (it doesn't exist yet) with the secret
+   `NIDO_CI_PUBLISH_SECRET_KEY`, `GCYKIEDE…`'s seed.
+3. Dispatch `release.yml` with `publish_tag: nido-factory-v0.2.0`.
+
+As built, this route fails for 0.2.0. The pinned `registry-publish.yml`
+refuses an asset whose wasm `binver` meta differs from the version, and the
+0.2.0 asset has no `binver` meta. The local route passes the version
+explicitly, so it isn't affected. To publish 0.2.0 through GitHub, a release
+has to be built with `binver`, which is a change to the release workflow.
+
+**Testnet deploy.** This step is the same after either route. Run it from a
+checkout of `main` with the Perch commit the release pins, as the registry's
+manager (`GAMPJROH…`):
 
 ```sh
 git submodule update --init
 STELLAR_NETWORK=testnet just perch-infra
-stellar registry fetch-hash nido/nido-factory --version 0.2.0 --source-account <admin identity> --network testnet
-# expect 0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305
-VERSION=0.2.0 just deploy-factory <admin identity> testnet
-just check-factory testnet   # after committing the record (step 8)
+stellar registry fetch-hash nido/nido-factory --version 0.2.0 --source-account <GAMPJROH identity> --network testnet
+# 0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305
+VERSION=0.2.0 just deploy-factory <GAMPJROH identity> testnet
 ```
 
-**Mainnet.** Nothing is published to the mainnet `nido` registry yet
-(`nido-factory` is bound at `0.0.0`), and a testnet release can't be used:
-it compiles in the testnet account pin. Build and publish a mainnet release,
-then deploy it (fee budget
-`CDCSYF3K4P4T7HFKJILNX4D23MYYI6MBJNPNFPYOW2PQRIZQYN7GGFJV`; `ADMIN`/`MANAGER`
-as §3 requires):
+That runs `stellar registry deploy --contract-name nido/factory --wasm-name
+nido/nido-factory --version 0.2.0 --source-account <identity> --network
+testnet -- --admin <identity's G…> --verifier '"<perch-webauthn-verifier>"'`.
+The verifier is pinned as a constructor argument. The script then pins the
+fee budget (`pin_fee_budget --fee_budget
+CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH`), reads everything
+back, and writes `factory.testnet.json`. It lands at
+`CDBBWEHI5EGPOBWUJOCD2HVJVV7ID5GLMDCCO2C3QZX5LWHACAHDAKKI`. If a step fails,
+run the same command again. To check the result, read-only:
+
+```sh
+stellar registry fetch-contract-id nido/factory --source-account <GAMPJROH identity> --network testnet
+# CDBBWEHI5EGPOBWUJOCD2HVJVV7ID5GLMDCCO2C3QZX5LWHACAHDAKKI
+just check-factory testnet   # wasm, verifier, admin, manager, fee budget and account hash against the record
+```
+
+Then do step 8 and commit the record.
+
+**Mainnet.** The mainnet `nido` registry is ready:
+- `nido-factory` is bound to the mainnet Nido author at `0.0.0`;
+- the author's `ci-publish` delegate holds about 78 XLM, enough for an upload
+  and a publish;
+- `nido/factory` is unregistered.
+
+What's missing is a mainnet build. A testnet release compiles in the testnet
+account pin, and `release.yml` neither builds for mainnet nor publishes there.
+Build from a checkout whose `vendor/perch` carries the mainnet stack the
+factory is for (the 7c635e8 re-pin), publish that build (not attested), then
+deploy it. `ADMIN`/`MANAGER` are set as §3 requires:
 
 ```sh
 git submodule update --init
 STELLAR_NETWORK=mainnet just perch-infra   # writes the mainnet account pin
 just build-contracts
-stellar registry publish --wasm target/wasm32v1-none/contract/nido_factory.wasm \
-  --wasm-name nido/nido-factory --binver 0.2.0 --source-account <nido author's signer> --network mainnet
-VERSION=0.2.0 ADMIN=<admin account> MANAGER=<manager account, or omit> just deploy-factory <admin identity> mainnet
-just check-factory mainnet   # after committing the record (step 8)
+W=target/wasm32v1-none/contract/nido_factory.wasm; H=$(shasum -a 256 "$W" | cut -c1-64); echo "$H"
+M=(--rpc-url <mainnet RPC> --network-passphrase "Public Global Stellar Network ; September 2015")
+read -rs STELLAR_SIGN_WITH_KEY   # GCU2TBV6…'s S… seed
+export STELLAR_SIGN_WITH_KEY STELLAR_ACCOUNT="$STELLAR_SIGN_WITH_KEY"
+"$SA" contract upload --wasm "$W" "${M[@]}"   # prints $H
+"$SA" contract invoke --id CDPA3SYNH3V46LYCFM4ORMOUK42AY2N7V7GHPPMQUXCTNWVY2DH4Y5RQ "${M[@]}" -- \
+  publish_hash --wasm_name nido-factory --author CAYA6GYN4W2IKNYTUNDVJJNATHJL4NO2OYI2ZWTZGAOL6OEDJHZY2XGP \
+  --wasm_hash "$H" --version 0.2.0
+unset STELLAR_SIGN_WITH_KEY STELLAR_ACCOUNT
+VERSION=0.2.0 ADMIN=<admin account> MANAGER=<manager account, or omit> just deploy-factory <GAMPJROH identity> mainnet
+just check-factory mainnet   # lands at CBLI7MQOMRXPWNHV2I6VG2BUOWHGDARYTYEXQBGTNKTKWZPWDGT5Y7L5
 ```
 
-The mainnet publish is authored by whoever `nido-factory` is bound to in the
-mainnet `nido` registry. An attested mainnet build through `release.yml`
-isn't set up yet (§2.5).
+The mainnet deploy pins the fee budget
+`CDCSYF3K4P4T7HFKJILNX4D23MYYI6MBJNPNFPYOW2PQRIZQYN7GGFJV`. An attested
+mainnet build through `release.yml` isn't set up yet (§2.5).
 
 The script pins the verifier (a constructor argument, as today) and the fee
 budget, and reads both back. To pin either on a factory that already exists,
