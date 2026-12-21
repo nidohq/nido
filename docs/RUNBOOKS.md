@@ -229,80 +229,84 @@ account's rules can authorize a publish on that registry:
 
 0.2.0 is published by hand, once, signed with the author's admin key under
 `admin-registry`, as a one-time exception to publishing through the release
-workflow. That's why it has no CI publish receipt; `perch-deploy` writes a
+workflow. That's why it has no CI publish receipt; the publish script writes a
 receipt for the hand publish instead. Every later release publishes through
 `release.yml` under `ci-publish`.
 
-`perch-deploy` (Perch's deploy tool, `vendor/perch/crates/perch-deploy`)
-signs for an `External` signer: it takes the seed from `PERCH_CI_KEY` (env
-only, never argv) and signs the author's authorization under `--rule-id`
-through `--verifier`. The key's own account pays the fee; `GAMPJROH…` holds
-about 19,277 testnet XLM. A wasm of 48 KiB or less (0.2.0 is 10,779 bytes)
-goes inline in one `publish` call.
+`scripts/publish-factory.sh` (`just publish-factory <network> <version>`)
+publishes a release this way. It:
+- downloads the attested release asset and runs `gh attestation verify` on
+  it;
+- checks its sha256 against the release's asset digest, and that it
+  carries the manifest's account hash;
+- reads the author's rule 2 back from the chain and checks it;
+- preflights `fetch_hash`: the same bytes already published is a no-op, and
+  other bytes refuse;
+- publishes with `perch-deploy publish --rule-id 2 --verifier <admin
+  verifier>`, signing with the admin key from `PERCH_CI_KEY`. If the
+  variable is unset, it prompts without echo. The key is never an argument.
 
-**Testnet publish, from your machine.** First download the attested release
-asset and check it:
+The version is explicit, so the release's `binver` meta plays no part.
+`--plan` simulates the publish, prints its fee and submits nothing. With
+`PERCH_CI_KEY` set it also simulates the signed authorization (`perch-deploy
+publish --dry-run`). Either run prints a JSON summary; a real publish also
+writes the receipt CI would have attached.
+
+The factory wasm is the same on both networks. Its account hash
+(`284d940a…`) is the account both Perch manifests name, and that code is
+installed on both networks. The only network-specific value compiled in is
+a fallback registry address (testnet's `unverified` registry). The factory
+consults it only to look up a verifier when none is pinned, and every
+deploy pins one as a constructor argument. So the attested 0.2.0 asset is
+published to both `nido` registries.
+
+**Testnet.** Run from a checkout of `main`, after `git submodule update
+--init`:
 
 ```sh
-gh release download nido-factory-v0.2.0 --repo nidohq/nido --pattern nido-factory_v0.2.0.wasm --dir .
-gh attestation verify nido-factory_v0.2.0.wasm --repo nidohq/nido \
-  --signer-workflow stellar-registry/actions/.github/workflows/contract-release.yml
-shasum -a 256 nido-factory_v0.2.0.wasm
-gh api repos/nidohq/nido/releases/tags/nido-factory-v0.2.0 \
-  --jq '.assets[] | select(.name == "nido-factory_v0.2.0.wasm") | .digest'
-# both: 0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305
+just publish-factory testnet 0.2.0 --plan   # verifies the asset and the rule, prints the fee, sends nothing
+just publish-factory testnet 0.2.0          # prompts for GAMPJROH…'s seed, publishes, reads it back
+gh release upload nido-factory-v0.2.0 nido-factory-v0.2.0-testnet-publish-receipt.json --repo nidohq/nido
 ```
 
-Then publish it as the author, signed with the admin key. Run this from the
-nido checkout, after `git submodule update --init`:
-
-```sh
-cargo build --release --manifest-path vendor/perch/Cargo.toml -p perch-deploy
-PD=vendor/perch/target/release/perch-deploy
-NET=(--rpc-url https://soroban-testnet.stellar.org --network-passphrase "Test SDF Network ; September 2015")
-read -rs PERCH_CI_KEY && export PERCH_CI_KEY   # paste GAMPJROH…'s S… seed; nothing echoes
-PUBLISH=(publish --wasm nido-factory_v0.2.0.wasm --wasm-name nido-factory --binver 0.2.0
-  --registry CDTMMWLBD2F4OCQXTJYNVUFXOWGAPA3OQBZPPZUINN7VITCKOAVXRG4T
-  --author CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY
-  --verifier CBV6XVWKCCQ6QKRB4VKSKKRSNUVPBFWKSBMKDLPXEMKTYH5CJ3N52264 --rule-id 2
-  --receipt nido-factory-v0.2.0-publish-receipt.json)
-"$PD" "${NET[@]}" "${PUBLISH[@]}" --dry-run   # simulates with the signed authorization; sends nothing, writes no receipt
-"$PD" "${NET[@]}" "${PUBLISH[@]}"             # sends, and writes the receipt
-unset PERCH_CI_KEY
-gh release upload nido-factory-v0.2.0 nido-factory-v0.2.0-publish-receipt.json --repo nidohq/nido
-```
-
-`perch-deploy publish` first reads `fetch_hash`: it does nothing if 0.2.0 is
-already published with these bytes, and refuses if 0.2.0 is published with
-other bytes.
-
-**Testnet deploy.** Run it from a checkout of `main` with the Perch commit
-the release pins, as the registry's manager (`GAMPJROH…`):
+Then deploy it as `nido/factory`, as the registry's manager (`GAMPJROH…`):
 
 ```sh
 STELLAR_NETWORK=testnet just perch-infra
-stellar registry fetch-hash nido/nido-factory --version 0.2.0 --source-account <GAMPJROH identity> --network testnet
-# 0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305
 VERSION=0.2.0 just deploy-factory <GAMPJROH identity> testnet
-```
-
-That runs `stellar registry deploy --contract-name nido/factory --wasm-name
-nido/nido-factory --version 0.2.0 --source-account <identity> --network
-testnet -- --admin <identity's G…> --verifier '"<perch-webauthn-verifier>"'`.
-The verifier is pinned as a constructor argument. The script then pins the
-fee budget (`pin_fee_budget --fee_budget
-CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH`), reads everything
-back, and writes `factory.testnet.json`. It lands at
-`CDBBWEHI5EGPOBWUJOCD2HVJVV7ID5GLMDCCO2C3QZX5LWHACAHDAKKI`. If a step fails,
-run the same command again. To check the result, read-only:
-
-```sh
 stellar registry fetch-contract-id nido/factory --source-account <GAMPJROH identity> --network testnet
 # CDBBWEHI5EGPOBWUJOCD2HVJVV7ID5GLMDCCO2C3QZX5LWHACAHDAKKI
-just check-factory testnet   # wasm, verifier, admin, manager, fee budget and account hash against the record
+just check-factory testnet
 ```
 
-Then do step 8 and commit the record.
+The deploy pins the verifier as a constructor argument, pins the fee budget
+(`CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH`), reads
+everything back and writes `factory.testnet.json`. If a step fails, run the
+same command again. Then do step 8 and commit the record.
+
+**Mainnet.** The steps are the same, with the same asset, once
+`vendor/perch` is at the Perch mainnet stack (7c635e8). That commit's
+mainnet manifest names the account `284d940a…`; the older pin names
+another, and the script refuses the asset against it. `ADMIN`/`MANAGER` are
+set as §3 requires:
+
+```sh
+just publish-factory mainnet 0.2.0 --plan
+just publish-factory mainnet 0.2.0
+gh release upload nido-factory-v0.2.0 nido-factory-v0.2.0-mainnet-publish-receipt.json --repo nidohq/nido
+STELLAR_NETWORK=mainnet just perch-infra
+VERSION=0.2.0 ADMIN=<admin account> MANAGER=<manager account, or omit> just deploy-factory <GAMPJROH identity> mainnet
+just check-factory mainnet   # lands at CBLI7MQOMRXPWNHV2I6VG2BUOWHGDARYTYEXQBGTNKTKWZPWDGT5Y7L5, fee budget CDCSYF3K…GFJV
+```
+
+The mainnet nido registry is ready:
+- `nido-factory` is bound to the author at `0.0.0`;
+- the author's rules match testnet's;
+- `nido/factory` is unregistered;
+- `GAMPJROH…` pays.
+
+`--wasm <file>` publishes another file, such as a local build. Nothing
+attests that file, so compare its printed sha256 with a reproduced build.
 
 **Later releases, through CI.** This is one-time setup in the repository
 settings:
@@ -317,7 +321,9 @@ settings:
    from ledger 6,371,007).
    - Renew it by re-applying the author's policy document with a later
      `not-after-ledger` on `ci-publish`. The admin key signs:
-     `PERCH_ADMIN_KEY=… "$PD" "${NET[@]}" apply --account
+     `PERCH_ADMIN_KEY=… vendor/perch/target/release/perch-deploy --rpc-url
+     https://soroban-testnet.stellar.org --network-passphrase "Test SDF
+     Network ; September 2015" apply --account
      CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY --doc
      <author doc>.json` (`--dry-run` first).
    - The document is the one the Perch registry bootstrap applied
@@ -330,41 +336,6 @@ and the scaffold build (0.2.0's included) embeds no `binver`. CI publishing
 works only once the release build embeds it, through `builder: stellar` in
 `release.yml` or a fix to the shared build workflow. Either is a workflow
 change.
-
-**Mainnet.** The mainnet `nido` registry is ready:
-- `nido-factory` is bound to the mainnet Nido author at `0.0.0`;
-- the author has the same two rules;
-- `nido/factory` is unregistered.
-
-What's missing is a mainnet build. A testnet release compiles in the testnet
-account pin, and `release.yml` neither builds for mainnet nor publishes there.
-Build from a checkout whose `vendor/perch` carries the mainnet stack the
-factory is for (the 7c635e8 re-pin), publish that build (not attested) under
-`admin-registry`, then deploy it. `ADMIN`/`MANAGER` are set as §3 requires:
-
-```sh
-STELLAR_NETWORK=mainnet just perch-infra   # writes the mainnet account pin
-just build-contracts
-W=target/wasm32v1-none/contract/nido_factory.wasm; shasum -a 256 "$W"
-cargo build --release --manifest-path vendor/perch/Cargo.toml -p perch-deploy
-PD=vendor/perch/target/release/perch-deploy
-M=(--rpc-url <mainnet RPC> --network-passphrase "Public Global Stellar Network ; September 2015")
-read -rs PERCH_CI_KEY && export PERCH_CI_KEY   # GAMPJROH…'s S… seed
-PUBLISH=(publish --wasm "$W" --wasm-name nido-factory --binver 0.2.0
-  --registry CDPA3SYNH3V46LYCFM4ORMOUK42AY2N7V7GHPPMQUXCTNWVY2DH4Y5RQ
-  --author CAYA6GYN4W2IKNYTUNDVJJNATHJL4NO2OYI2ZWTZGAOL6OEDJHZY2XGP
-  --verifier CBOMBLOC5AB7YEHCEVMRFUFXV6UBEOP6IZJKA2PIWV32N3SSGS35AS6P --rule-id 2
-  --receipt nido-factory-v0.2.0-mainnet-publish-receipt.json)
-"$PD" "${M[@]}" "${PUBLISH[@]}" --dry-run   # simulates; sends nothing, writes no receipt
-"$PD" "${M[@]}" "${PUBLISH[@]}"             # sends, and writes the receipt
-unset PERCH_CI_KEY
-VERSION=0.2.0 ADMIN=<admin account> MANAGER=<manager account, or omit> just deploy-factory <GAMPJROH identity> mainnet
-just check-factory mainnet   # lands at CBLI7MQOMRXPWNHV2I6VG2BUOWHGDARYTYEXQBGTNKTKWZPWDGT5Y7L5
-```
-
-The mainnet deploy pins the fee budget
-`CDCSYF3K4P4T7HFKJILNX4D23MYYI6MBJNPNFPYOW2PQRIZQYN7GGFJV`. An attested
-mainnet build through `release.yml` isn't set up yet (§2.5).
 
 The script pins the verifier (a constructor argument, as today) and the fee
 budget, and reads both back. To pin either on a factory that already exists,
@@ -499,9 +470,11 @@ it (`contract-release`: an attested build under the `contract` profile,
 attached to a GitHub release), and publishes it as `nido-factory` in the
 testnet `nido` registry (`CDTMMWLB…`), authored by the Nido author smart
 account and signed by its `ci-publish` delegate. Publishing changes no
-deployed contract. The build compiles in the committed testnet account pin
-(`contracts/factory/wasm/perch-account.sha256`), so it is a testnet build:
-mainnet can't promote these bytes.
+deployed contract. The build compiles in the committed account pin
+(`contracts/factory/wasm/perch-account.sha256`), which since the Perch
+mainnet stack is the same account on both networks, so one release serves
+both: `scripts/publish-factory.sh` publishes the same attested asset to the
+mainnet `nido` registry (§2.2).
 
 To publish an existing tag again (a transient RPC failure, or a release that
 merged before the secrets existed), dispatch `release.yml` with

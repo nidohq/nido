@@ -109,6 +109,14 @@ cloudflare-deploy: build-astro
 dev: build-ts
     (cd packages/frontend; PUBLIC_STELLAR_NETWORK=testnet npm run dev)
 
+# Publish nido-factory <version> to the network's nido registry as the Nido
+# author, signed with the author's admin key (PERCH_CI_KEY, prompted without
+# echo when unset): the attested release asset, checked against its
+# attestation and the release's digest. `--plan` simulates and sends nothing.
+# See scripts/publish-factory.sh.
+publish-factory network version *flags:
+    ./scripts/publish-factory.sh {{network}} --version {{version}} {{flags}}
+
 # Deploy the published nido-factory release VERSION (required env, e.g.
 # VERSION=0.2.0) as `nido/factory` from the network's nido registry, around
 # Perch's deployed account: pin Perch's WebAuthn verifier and the network's
