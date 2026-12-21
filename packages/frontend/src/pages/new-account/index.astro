@@ -433,7 +433,7 @@ import { NETWORK_LABEL } from "../../lib/network";
   import {
     docBytes,
     onestepEnrollment,
-    onestepFundingMinimum,
+    onestepPlan,
     prepareOnestep,
     readFactory,
     takesOnestep,
@@ -1166,22 +1166,20 @@ import { NETWORK_LABEL } from "../../lib/network";
   // Decide how setup runs, and so what F must hold first: one step where the
   // factory takes it (lib/feeAccount/onestep.ts), funded from a simulation
   // of the whole call with this passkey and document; otherwise today's
-  // steps and SETUP_FUNDING_MINIMUM. A simulation that fails keeps today's
-  // steps.
+  // steps and SETUP_FUNDING_MINIMUM. Only the factory chooses today's steps:
+  // a read or simulation that fails throws.
   async function planSetupFunding(fee: string): Promise<void> {
     onestep = false;
     setupMinimum = SETUP_FUNDING_MINIMUM;
     if (!saltHex || !passkeyPublicKey) return;
-    try {
-      const server = new rpc.Server(RPC_URL);
-      const reads = await readFactory(await fetchFactoryAddress(), (c, fn) => simulateRead(server, c, fn, []));
-      if (!takesOnestep(reads, perchDeployment()?.accountWasmHash)) return;
-      const prepared = await prepareSetupCall(fee, null);
-      onestep = true;
-      setupMinimum = onestepFundingMinimum(prepared.resourceFee);
-    } catch (err) {
-      console.warn("[nido] one-step setup unavailable; setting up in steps", err);
-    }
+    const server = new rpc.Server(RPC_URL);
+    const reads = await readFactory(await fetchFactoryAddress(), (c, fn) => simulateRead(server, c, fn, []));
+    const minimum = await onestepPlan(takesOnestep(reads, perchDeployment()?.accountWasmHash), () =>
+      prepareSetupCall(fee, null),
+    );
+    if (minimum === null) return;
+    onestep = true;
+    setupMinimum = minimum;
   }
 
   // The one-step call for this passkey, simulated from `source` (F once it

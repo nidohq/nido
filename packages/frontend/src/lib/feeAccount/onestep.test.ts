@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { Account, Address, Keypair, SorobanDataBuilder, StrKey, rpc, xdr } from "@stellar/stellar-sdk";
 import { feeAccount, perch } from "@nidohq/passkey-sdk";
-import { BUDGET_DEFAULTS, FEE_ACCOUNT_INCLUSION_FEE, FEE_ACCOUNT_KEEPS, FEE_BUDGET_CONTRACT, MAX_ENTRY_TTL } from "./config";
+import { BUDGET_DEFAULTS, FEE_BUDGET_CONTRACT, MAX_ENTRY_TTL } from "./config";
 import {
-  GRANT_FEE,
   onestepEnrollment,
   onestepFundingMinimum,
+  onestepPlan,
   prepareOnestep,
   readFactory,
   signedFeeBound,
@@ -70,15 +70,39 @@ describe("onestepEnrollment", () => {
 
 describe("onestepFundingMinimum", () => {
   it("asks for what F keeps, the call once signed with F's bid, and F's grant", () => {
-    const fee = 35_000_000n;
-    expect(signedFeeBound(fee)).toBe(fee + fee / 20n + 500_000n);
-    expect(onestepFundingMinimum(fee)).toBe(FEE_ACCOUNT_KEEPS + signedFeeBound(fee) + BigInt(FEE_ACCOUNT_INCLUSION_FEE) + GRANT_FEE);
+    // A 3.5 XLM call: 5% and 0.05 XLM more once signed (3.725 XLM), then
+    // F's 9 XLM keep, its 0.01 XLM bid and its 0.4 XLM grant.
+    expect(signedFeeBound(35_000_000n)).toBe(37_250_000n);
+    expect(onestepFundingMinimum(35_000_000n)).toBe(131_350_000n);
   });
 
   // nido#489: a hybrid setup measured 4.06 XLM in steps against a fixed
   // 3 XLM; the minimum now follows the simulated call, whatever it costs.
   it("grows with the simulated call, so a costlier setup is funded in full", () => {
     expect(onestepFundingMinimum(40_000_000n) - onestepFundingMinimum(20_000_000n)).toBe(21_000_000n);
+  });
+});
+
+describe("onestepPlan", () => {
+  it("keeps today's steps, without simulating, where the factory does not take one step", async () => {
+    let simulated = false;
+    const plan = await onestepPlan(false, async () => {
+      simulated = true;
+      return { resourceFee: 35_000_000n };
+    });
+    expect(plan).toBeNull();
+    expect(simulated).toBe(false);
+  });
+
+  it("asks for the simulated call's minimum where the factory takes one step", async () => {
+    expect(await onestepPlan(true, async () => ({ resourceFee: 35_000_000n }))).toBe(131_350_000n);
+  });
+
+  it("surfaces a failed simulation or a refused auth tree instead of falling back to today's steps", async () => {
+    const down = new Error("Simulation failed: rpc unreachable");
+    await expect(onestepPlan(true, async () => { throw down; })).rejects.toBe(down);
+    const refused = new perch.UnexpectedSetupAuth("approve names another spender");
+    await expect(onestepPlan(true, async () => { throw refused; })).rejects.toBe(refused);
   });
 });
 

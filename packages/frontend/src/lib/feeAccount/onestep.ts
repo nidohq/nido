@@ -193,3 +193,14 @@ export const TRANSFER_FEE = 1_000_000n;
 export function onestepFundingMinimum(resourceFee: bigint): bigint {
   return FEE_ACCOUNT_KEEPS + signedFeeBound(resourceFee) + BigInt(FEE_ACCOUNT_INCLUSION_FEE) + GRANT_FEE;
 }
+
+/** What F must hold before setup where the factory takes one step (`takes`,
+ *  from `takesOnestep`): the minimum of `simulate`'s whole call. `null`
+ *  where it does not, which keeps today's steps. A simulation that fails
+ *  throws: only the factory chooses today's steps. */
+export async function onestepPlan(
+  takes: boolean,
+  simulate: () => Promise<Pick<PreparedOnestep, 'resourceFee'>>,
+): Promise<bigint | null> {
+  return takes ? onestepFundingMinimum((await simulate()).resourceFee) : null;
+}
