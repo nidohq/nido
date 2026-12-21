@@ -35,6 +35,15 @@ describe("renderTransferReview", () => {
     expect(withFee).toContain("0.12345"); // 1,234,500 stroops = 0.12345 XLM
   });
 
+  it("says who pays the fee: the fee account isn't paid for the person", () => {
+    const fee = { ...base, feeStroops: 1_234_500n };
+    expect(renderTransferReview({ ...fee, feePayer: "fee-account" })).toContain("from your fee account");
+    expect(renderTransferReview({ ...fee, feePayer: "fee-account" })).not.toContain("paid for you");
+    expect(renderTransferReview({ ...fee, feePayer: "relayer" })).toContain("paid for you");
+    expect(renderTransferReview({ ...fee, feePayer: "classic" })).toContain("testnet key");
+    expect(renderTransferReview(fee)).not.toContain("paid for you");
+  });
+
   it("tags unverified tokens and shows their contract id, but not verified ones", () => {
     expect(renderTransferReview(base)).not.toContain("unverified");
     const unv = renderTransferReview({ ...base, verified: false, code: "USDC" });
@@ -158,6 +167,7 @@ describe("renderNameRegister", () => {
     const withFee = renderNameRegister(op, 1_234_500n);
     expect(withFee).toContain("Network fee");
     expect(withFee).toContain("0.12345"); // 1,234,500 stroops = 0.12345 XLM
+    expect(renderNameRegister(op, 1_234_500n, "fee-account")).toContain("from your fee account");
   });
 
   it("escapes the name so a hostile decoded value can't inject markup", () => {

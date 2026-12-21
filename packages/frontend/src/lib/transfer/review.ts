@@ -2,6 +2,7 @@ import { esc } from "../html.js";
 import { shortAddr } from "../address.js";
 import { rawToDecimal, formatDecimal } from "../money.js";
 import type { OpSummary } from "./txSummary.js";
+import type { SubmitPath } from "../submitPath.js";
 
 /**
  * Everything needed to render a human-readable transfer review. The transfer
@@ -20,6 +21,7 @@ export interface TransferView {
   fromLabel?: string; // human name for `from`, when known
   toLabel?: string; // human name for `to`, when known
   feeStroops?: bigint; // network-fee estimate (XLM stroops)
+  feePayer?: SubmitPath; // who pays that fee (`submitPathFor`); unset says nothing
 }
 
 /** Display amount string: formatted when decimals are known, else the raw integer. */
@@ -45,6 +47,21 @@ function assetChip(v: TransferView): string {
   return `<span style="position:relative;overflow:hidden;width:30px;height:30px;border-radius:9px;flex:0 0 auto;display:grid;place-items:center;background:var(--chip);color:var(--ink-soft);font-weight:800;font-size:12.5px;">${letter}${img}</span>`;
 }
 
+/** Who pays the network fee, for the fee row: the account's own fee account
+ *  pays from its budget, so only the relayer's and the testnet key's fees are
+ *  paid for the person. */
+const PAYER_TEXT: Record<SubmitPath, string> = {
+  "fee-account": "from your fee account",
+  relayer: "paid for you",
+  classic: "paid by this browser's testnet key",
+};
+
+function feeRow(feeStroops: bigint | undefined, payer: SubmitPath | undefined): string {
+  if (feeStroops == null) return "";
+  const who = payer ? ` <span class="mut" style="font-weight:500;">· ${PAYER_TEXT[payer]}</span>` : "";
+  return row("Network fee", `≈ ${esc(formatDecimal(rawToDecimal(feeStroops, 7)))} XLM${who}`);
+}
+
 function row(label: string, valueHtml: string, first = false): string {
   const border = first ? "" : "border-top:1px solid var(--line-soft);";
   return `<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0;${border}">
@@ -62,13 +79,6 @@ function row(label: string, valueHtml: string, first = false): string {
 export function renderTransferReview(v: TransferView): string {
   const code = esc(v.code || shortAddr(v.token, 4, 4));
 
-  const feeRow =
-    v.feeStroops != null
-      ? row(
-          "Network fee",
-          `≈ ${esc(formatDecimal(rawToDecimal(v.feeStroops, 7)))} XLM <span class="mut" style="font-weight:500;">· paid for you</span>`,
-        )
-      : "";
 
   const verifiedTag = v.verified
     ? ""
@@ -87,7 +97,7 @@ export function renderTransferReview(v: TransferView): string {
     <div class="card" style="padding:2px 16px;margin-top:14px;">
       ${row("From", addrWithLabel(v.from, v.fromLabel), true)}
       ${row("Asset", `<span style="display:inline-flex;align-items:center;gap:8px;justify-content:flex-end;">${assetChip(v)}<span>${code}${verifiedTag}</span></span>`)}
-      ${feeRow}
+      ${feeRow(v.feeStroops, v.feePayer)}
     </div>
     ${unverifiedNote}
   </div>`;
@@ -103,20 +113,14 @@ export function renderTransferReview(v: TransferView): string {
 export function renderNameRegister(
   op: Extract<OpSummary, { kind: "name-register" }>,
   feeStroops?: bigint,
+  feePayer?: SubmitPath,
 ): string {
-  const feeRow =
-    feeStroops != null
-      ? row(
-          "Network fee",
-          `≈ ${esc(formatDecimal(rawToDecimal(feeStroops, 7)))} XLM <span class="mut" style="font-weight:500;">· paid for you</span>`,
-        )
-      : "";
   return `<div class="card" style="padding:2px 16px;">
     ${row("Action", "Register a name", true)}
     ${row("Name", `<code class="mono">${esc(op.name)}</code>`)}
     ${row("For account", `<span class="mono">${esc(shortAddr(op.account))}</span>`)}
     ${row("Registry", `<span class="mono">${esc(shortAddr(op.contract))}</span>`)}
-    ${feeRow}
+    ${feeRow(feeStroops, feePayer)}
   </div>`;
 }
 
