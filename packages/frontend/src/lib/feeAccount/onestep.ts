@@ -71,23 +71,35 @@ export async function readFactory(
   };
 }
 
-/** Whether new accounts set up in one step here: the build pays from a fee
- *  account, and the factory's pinned budget is the build's, it has no
- *  manager, and it deploys `accountWasmHash` (the deployment's account). */
+/** Why new accounts here set up in today's steps, or `null` when they set
+ *  up in one step: the build pays from a fee account, and the factory's
+ *  pinned budget is the build's, it has no manager, and it deploys
+ *  `accountWasmHash` (the deployment's account). */
+export function steppedReason(
+  reads: FactoryReads,
+  accountWasmHash: string | undefined,
+  enabled: boolean = feeAccountEnabled(),
+  budget: string = FEE_BUDGET_CONTRACT,
+): string | null {
+  if (!enabled || budget === '') return 'this build does not pay from a fee account';
+  if (reads.feeBudget === null) return 'the factory has no fee budget pinned (or predates create_and_enroll)';
+  if (reads.feeBudget !== budget) return `the factory's fee budget ${reads.feeBudget} is not this build's ${budget}`;
+  if (reads.manager !== null) return `the factory has a manager (${reads.manager})`;
+  if (accountWasmHash === undefined) return 'this build names no account wasm';
+  if (reads.accountWasmHash !== accountWasmHash) {
+    return `the factory deploys account wasm ${reads.accountWasmHash ?? 'unknown'}, not this build's ${accountWasmHash}`;
+  }
+  return null;
+}
+
+/** Whether new accounts set up in one step here (`steppedReason` is null). */
 export function takesOnestep(
   reads: FactoryReads,
   accountWasmHash: string | undefined,
   enabled: boolean = feeAccountEnabled(),
   budget: string = FEE_BUDGET_CONTRACT,
 ): boolean {
-  return (
-    enabled &&
-    budget !== '' &&
-    reads.feeBudget === budget &&
-    reads.manager === null &&
-    accountWasmHash !== undefined &&
-    reads.accountWasmHash === accountWasmHash
-  );
+  return steppedReason(reads, accountWasmHash, enabled, budget) === null;
 }
 
 /** The entry one-step setup opens for `account` and fee account `fee` at

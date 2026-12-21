@@ -436,7 +436,7 @@ import { NETWORK_LABEL } from "../../lib/network";
     onestepPlan,
     prepareOnestep,
     readFactory,
-    takesOnestep,
+    steppedReason,
     type PreparedOnestep,
   } from "../../lib/feeAccount/onestep";
   import { fundFromInvitation, invitationFundProblem, invitationStorageKey } from "../../lib/demo/inviteFund";
@@ -1173,10 +1173,11 @@ import { NETWORK_LABEL } from "../../lib/network";
     setupMinimum = SETUP_FUNDING_MINIMUM;
     if (!saltHex || !passkeyPublicKey) return;
     const server = new rpc.Server(RPC_URL);
-    const reads = await readFactory(await fetchFactoryAddress(), (c, fn) => simulateRead(server, c, fn, []));
-    const minimum = await onestepPlan(takesOnestep(reads, perchDeployment()?.accountWasmHash), () =>
-      prepareSetupCall(fee, null),
-    );
+    const factory = await fetchFactoryAddress();
+    const reads = await readFactory(factory, (c, fn) => simulateRead(server, c, fn, []));
+    const stepped = steppedReason(reads, perchDeployment()?.accountWasmHash);
+    if (stepped) console.info(`[nido] setting up in steps, not one call: ${stepped} (factory ${factory})`);
+    const minimum = await onestepPlan(stepped === null, () => prepareSetupCall(fee, null));
     if (minimum === null) return;
     onestep = true;
     setupMinimum = minimum;

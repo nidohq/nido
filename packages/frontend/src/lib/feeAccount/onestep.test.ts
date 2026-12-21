@@ -9,6 +9,7 @@ import {
   prepareOnestep,
   readFactory,
   signedFeeBound,
+  steppedReason,
   takesOnestep,
   type FactoryReads,
 } from "./onestep";
@@ -31,6 +32,27 @@ describe("takesOnestep", () => {
     expect(takesOnestep({ ...READS, manager: FACTORY }, ACCOUNT_WASM, true, BUDGET)).toBe(false);
     expect(takesOnestep({ ...READS, accountWasmHash: "cd".repeat(32) }, ACCOUNT_WASM, true, BUDGET)).toBe(false);
     expect(takesOnestep(READS, undefined, true, BUDGET)).toBe(false);
+  });
+});
+
+describe("steppedReason", () => {
+  it("names why setup takes today's steps, and is null exactly when it takes one", () => {
+    expect(steppedReason(READS, ACCOUNT_WASM, true, BUDGET)).toBeNull();
+    expect(steppedReason(READS, ACCOUNT_WASM, false, BUDGET)).toBe("this build does not pay from a fee account");
+    expect(steppedReason(READS, ACCOUNT_WASM, true, "")).toBe("this build does not pay from a fee account");
+    expect(steppedReason({ ...READS, feeBudget: null }, ACCOUNT_WASM, true, BUDGET)).toBe(
+      "the factory has no fee budget pinned (or predates create_and_enroll)",
+    );
+    expect(steppedReason({ ...READS, feeBudget: FACTORY }, ACCOUNT_WASM, true, BUDGET)).toBe(
+      `the factory's fee budget ${FACTORY} is not this build's ${BUDGET}`,
+    );
+    expect(steppedReason({ ...READS, manager: FACTORY }, ACCOUNT_WASM, true, BUDGET)).toBe(
+      `the factory has a manager (${FACTORY})`,
+    );
+    expect(steppedReason(READS, undefined, true, BUDGET)).toBe("this build names no account wasm");
+    expect(steppedReason({ ...READS, accountWasmHash: "cd".repeat(32) }, ACCOUNT_WASM, true, BUDGET)).toBe(
+      `the factory deploys account wasm ${"cd".repeat(32)}, not this build's ${ACCOUNT_WASM}`,
+    );
   });
 });
 
