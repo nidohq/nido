@@ -33,8 +33,9 @@ perch-infra:
 # and the Rust suites. Nido's factory is not touched: a re-pin that moves
 # the account or verifier needs the factory upgraded to a nido-factory
 # release with the new pin (RUNBOOKS §2.5; `just deploy-factory` only while
-# `nido/factory` doesn't exist yet) before it merges. The perch-repin workflow runs this when Perch announces a
-# deployment. See scripts/repin-perch.sh.
+# `nido/factory` doesn't exist yet) before it merges. The perch-repin
+# workflow runs this when Perch announces a deployment. See
+# scripts/repin-perch.sh.
 repin-perch commit:
     scripts/repin-perch.sh {{commit}}
 

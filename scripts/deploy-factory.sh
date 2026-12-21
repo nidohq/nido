@@ -39,9 +39,10 @@
 #      factory.<network>.json: the address, its registry name and release
 #      (registry, name, version, wasm hash), the account hash, verifier, and
 #      manager read back in step 5, the fee budget read back in step 5b, the
-#      admin, and the Nido and Perch commits it was deployed from. deployment.test.ts checks the record's account and
-#      verifier against the manifest, and scripts/check-factory.sh checks the
-#      record and the manifest against the chain.
+#      admin, and the Nido and Perch commits it was deployed from.
+#      deployment.test.ts checks the record's account and verifier against
+#      the manifest, and scripts/check-factory.sh checks the record and the
+#      manifest against the chain.
 #
 # If any step after the factory exists fails, the script stops and names the
 # factory and the step. Run the same command again: when the name already

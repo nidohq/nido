@@ -181,9 +181,10 @@ the record's account and verifier are the manifest's `perch-account` and
 the factory is upgraded to a `nido-factory` release with the new pin (§2.5,
 §3) and the record committed with it. A factory that is `nido/factory` can't
 be redeployed: `just deploy-factory` deploys the name once, and stops if the
-name already runs another release. `just check-factory` (run in CI) reads the factory's instance
-storage (including its fee budget) and simulates its `account_wasm_hash`
-over RPC, and fails unless they match the record and the account hash is
+name already runs another release. `just check-factory` (run in CI) reads
+the factory's instance storage (including its fee budget) and simulates its
+`account_wasm_hash` over RPC, and fails unless they match the record and the
+account hash is
 the manifest's (a factory built at an earlier Perch commit than
 `vendor/perch` is reported instead, since `deployment.test.ts` already
 holds it).
@@ -488,7 +489,9 @@ mainnet can't promote these bytes.
 
 To publish an existing tag again (a transient RPC failure, or a release that
 merged before the secrets existed), dispatch `release.yml` with
-`publish_tag`. It builds and tags nothing.
+`publish_tag`. It builds and tags nothing. For 0.2.0 that publish fails as
+built; §2.2 "Publishing `nido-factory` 0.2.0" says why and gives the local
+route.
 
 **Upgrade.** Dispatch `upgrade-factory.yml` with a published version (empty
 for the latest). It runs `registry-upgrade`: the registry's
@@ -503,10 +506,10 @@ environment.
 
 - The Nido author, `CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY`
   (`deployer(GAMPJROH…, sha256("nido-author"))`). Its `ci-publish` rule lets
-  the delegate `GCYKIEDE4YNEPLSSS5THRX4NOQDWYVZH7U6QL2WLAXQECSDTD7AX2X7C`
-  sign `publish` and `publish_hash` on the `nido` registry until ledger
-  6,999,999. Renewing it means re-applying the author's document with its
-  admin key.
+  a delegate sign `publish` and `publish_hash` on the `nido` registry; §2.2
+  "Publishing `nido-factory` 0.2.0" names the delegate and the ledger the
+  rule ends at. Renewing it means re-applying the author's document with
+  its admin key.
 - `nido-factory` bound to that author at version `0.0.0`, so the first
   release needs no manager signature.
 
