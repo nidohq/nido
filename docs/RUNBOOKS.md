@@ -178,8 +178,10 @@ the deploy call itself fails after its transaction landed.
 Two checks hold the record to the truth. `deployment.test.ts` fails unless
 the record's account and verifier are the manifest's `perch-account` and
 `perch-webauthn-verifier`, so a re-pin that moves either can't merge until
-the factory is redeployed (or upgraded, §3) and the record committed with
-it. `just check-factory` (run in CI) reads the factory's instance
+the factory is upgraded to a `nido-factory` release with the new pin (§2.5,
+§3) and the record committed with it. A factory that is `nido/factory` can't
+be redeployed: `just deploy-factory` deploys the name once, and stops if the
+name already runs another release. `just check-factory` (run in CI) reads the factory's instance
 storage (including its fee budget) and simulates its `account_wasm_hash`
 over RPC, and fails unless they match the record and the account hash is
 the manifest's (a factory built at an earlier Perch commit than

@@ -30,9 +30,10 @@ perch-infra:
 # Re-pin vendor/perch to a Perch commit (full 40-hex) and regenerate what the
 # pin derives: the stack by manifest hash, Nido's contracts, the Perch
 # bindings, the SDK's Perch pins, and the lockfiles; then the drift check
-# and the Rust suites. Nido's factory is not redeployed: a re-pin that moves
-# the account or verifier needs `just deploy-factory` on its branch before it
-# merges. The perch-repin workflow runs this when Perch announces a
+# and the Rust suites. Nido's factory is not touched: a re-pin that moves
+# the account or verifier needs the factory upgraded to a nido-factory
+# release with the new pin (RUNBOOKS §2.5; `just deploy-factory` only while
+# `nido/factory` doesn't exist yet) before it merges. The perch-repin workflow runs this when Perch announces a
 # deployment. See scripts/repin-perch.sh.
 repin-perch commit:
     scripts/repin-perch.sh {{commit}}

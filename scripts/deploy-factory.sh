@@ -48,8 +48,11 @@
 # resolves to EXPECTED_FACTORY the script skips the deploy, checks the
 # factory runs the release, and does only the steps whose read-back differs
 # (fee budget, admin), then writes the record. A name that resolves anywhere
-# else stops the run before anything is submitted. The factory is never
-# handed over unpinned: the pin is a constructor argument.
+# else stops the run before a factory is deployed. A name whose factory runs
+# another release than VERSION is not a deploy at all: this script deploys
+# the name once, and a later release reaches it by upgrade (RUNBOOKS §2.5).
+# The factory is never handed over unpinned: the pin is a constructor
+# argument.
 #
 # Prints the factory address. Set `perch.<NETWORK>.factory` to it and commit
 # it with the record.
@@ -188,7 +191,7 @@ if [ "$named" = "$EXPECTED_FACTORY" ]; then
     FACTORY="$named"
     note "resuming: $REGISTRY_NAME/$CONTRACT_NAME already names $FACTORY, not deploying"
 elif [ -n "$named" ]; then
-    die "$REGISTRY_NAME/$CONTRACT_NAME already resolves to $named, not the expected $EXPECTED_FACTORY; nothing was submitted"
+    die "$REGISTRY_NAME/$CONTRACT_NAME already resolves to $named, not the expected $EXPECTED_FACTORY; no factory was deployed"
 else
     # An absent `--manager` is the constructor's `None`. The CLI reads an
     # `Option<Address>` argument as JSON, so a present one is a quoted string.
@@ -228,7 +231,7 @@ named="$(stellar registry fetch-contract-id "$REGISTRY_NAME/$CONTRACT_NAME" "${N
 runs="$(stellar ledger entry fetch contract-data --contract "$FACTORY" --instance --rpc-url "$RPC" \
     --network-passphrase "$(m .network_passphrase)" --output json \
     | jq -r '[.. | objects | select(has("contract_instance")) | .contract_instance.executable.wasm][0] // empty')"
-[ "$runs" = "$RELEASE_HASH" ] || fail "factory runs wasm '$runs', but $WASM_NAME $VERSION is $RELEASE_HASH"
+[ "$runs" = "$RELEASE_HASH" ] || die "$REGISTRY_NAME/$CONTRACT_NAME ($FACTORY) already exists at another version: it runs wasm '$runs', and $WASM_NAME $VERSION is $RELEASE_HASH. Upgrade it (RUNBOOKS §2.5) instead of deploying"
 
 step="check the verifier pin, the manager, and the account hash"; note "$step"
 pinned="$(stellar contract invoke --id "$FACTORY" "${NET[@]}" --send=no -- pinned_verifier | tr -d '"')"

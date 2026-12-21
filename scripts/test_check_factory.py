@@ -126,7 +126,7 @@ class CheckFactory(unittest.TestCase):
     def test_a_factory_built_at_an_earlier_perch_commit_is_reported_not_failed(self):
         r = self.run_check(PINNED, OTHER, cached=OTHER, built_at_head=False)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("redeploy it (just deploy-factory)", r.stdout)
+        self.assertIn("upgrade it to a nido-factory release with that pin (RUNBOOKS §2.5)", r.stdout)
 
     def test_a_pinned_fee_budget_the_record_names_passes(self):
         r = self.run_check(PINNED, PINNED, chain_account=PINNED, record_budget=BUDGET, chain_budget=BUDGET)

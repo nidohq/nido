@@ -19,7 +19,8 @@
 # earlier Perch commit was checked against that commit's manifest when it was
 # deployed; the difference is reported, not failed, and
 # packages/passkey-sdk/src/perch/deployment.test.ts holds it until the factory
-# is redeployed.
+# deploys the manifest's account: by upgrade once it is `nido/factory`
+# (RUNBOOKS §2.5), by its named deploy before that.
 #
 # The read goes through scripts/stellar-rpc.sh: RPC_URL/STELLAR_RPC_URL if
 # set, else Perch's manifest's rpc_url (vendor/perch/deployments/<network>.json),
@@ -102,5 +103,5 @@ if [ "$account" = "$manifest_account" ]; then
 elif [ "$built_at" = "$perch_at" ]; then
     die "$FACTORY deploys account $account; $MANIFEST names $manifest_account"
 else
-    echo "  account it deploys is not the manifest's perch-account ($manifest_account): the factory was built at Perch ${built_at:0:7}, vendor/perch is at ${perch_at:0:7}; redeploy it (just deploy-factory)"
+    echo "  account it deploys is not the manifest's perch-account ($manifest_account): the factory was built at Perch ${built_at:0:7}, vendor/perch is at ${perch_at:0:7}; upgrade it to a nido-factory release with that pin (RUNBOOKS §2.5), or deploy nido/factory if it is not that yet (just deploy-factory)"
 fi

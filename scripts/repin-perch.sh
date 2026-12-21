@@ -28,10 +28,13 @@
 #   7. `cargo test --workspace` runs every Rust suite against the new stack,
 #      which also refreshes Cargo.lock.
 #
-# Nido's factory is not redeployed. When the manifest moves `perch-account`
+# Nido's factory is not touched. When the manifest moves `perch-account`
 # or `perch-webauthn-verifier`, the SDK's deployment.test.ts fails until the
-# factory is: run `just deploy-factory` on the re-pin's branch and commit the
-# record it writes, with `perch.TESTNET.factory`, before the re-pin merges.
+# factory follows. Once the factory is `nido/factory` that is an upgrade, not
+# a redeploy: publish a `nido-factory` release with the new pin (release.yml)
+# and upgrade the factory to it (upgrade-factory.yml, RUNBOOKS §2.5 and §3),
+# then commit the updated record before the re-pin merges. Only a network
+# whose `nido/factory` doesn't exist yet takes `just deploy-factory`.
 #
 # Exit status: 0 when everything passes, 3 when the re-pin is complete but
 # `cargo test` failed (the changes are still written, for a human to adapt),
