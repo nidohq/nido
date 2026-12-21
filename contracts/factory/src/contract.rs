@@ -1491,10 +1491,7 @@ mod test {
             ))
         );
         assert_eq!(native.allowance(&fee, &account), grant.amount);
-        assert_eq!(
-            client.create_and_enroll_version(),
-            CREATE_AND_ENROLL_VERSION
-        );
+        assert_eq!(client.create_and_enroll_version(), 2);
     }
 
     /// `create_and_enroll` refuses the same way, with the error code

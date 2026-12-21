@@ -8,7 +8,6 @@ import {
   createAndEnrollOperation,
   enrollmentBudgetConfig,
   enrollmentToScVal,
-  grantToScVal,
   UnexpectedSetupAuth,
   type CreateAndEnrollExpectation,
   type Enrollment,
@@ -148,9 +147,14 @@ describe('create_and_enroll', () => {
     it('appends the grant as the sixth argument, a map keyed amount then expires', () => {
       const a = gargs();
       expect(a).toHaveLength(6);
-      expect(a[5]!.toXdr('base64')).toBe(grantToScVal(GRANT).toXdr('base64'));
-      const keys = (xdr.expectUnionVariant(a[5]!, 'scvMap').map ?? []).map((e) => xdr.expectUnionVariant(e.key, 'scvSymbol').sym.toString());
-      expect(keys).toEqual(['amount', 'expires']);
+      const want = xdr.ScVal.scvMap([
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvSymbol('amount'),
+          val: xdr.ScVal.scvI128(new xdr.Int128Parts({ hi: xdr.Int64.fromString('0'), lo: xdr.Uint64.fromString('4611686018427387904') })),
+        }),
+        new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('expires'), val: xdr.ScVal.scvU32(3_110_400) }),
+      ]);
+      expect(a[5]!.toXdr('base64')).toBe(want.toXdr('base64'));
       expect(args()).toHaveLength(5);
     });
 

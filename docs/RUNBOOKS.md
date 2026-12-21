@@ -175,7 +175,12 @@ Not done by the script:
    to repoint the registry's `factory` name (`scripts/deploy-registry.sh`
    deploys a registry instance and registers names). The wallet uses the
    deployment's factory, so the registry name matters only to builds without
-   one and to off-chain discovery.
+   one and to off-chain discovery. **Wallet first:** before a factory at
+   0.2.1 or later is served by either route (a `PUBLIC_PERCH_DEPLOYMENT`
+   change or a registry `factory` repoint), the wallet build that reads
+   `create_and_enroll_version` must be live in production, because an older
+   wallet sends the five-argument `create_and_enroll`, a 0.2.1 factory
+   refuses it, and account creation fails.
 9. For one-step setup, have the admin pin the network's fee budget:
    `pin_fee_budget(<perch-fee-budget>)`. The script does not, so until then
    `fee_budget()` is none, `create_and_enroll` is refused, and the wallet
@@ -270,6 +275,12 @@ for the latest). It runs `registry-upgrade`: the registry's
 admin's authorization, then calls the factory's `upgrade`. A dispatch is a
 dry run until `dry_run` is cleared, and it runs in the `testnet-upgrade`
 environment.
+
+**Wallet first.** Before upgrading a factory in place to 0.2.1 or later (or
+serving one by a registry `factory` repoint or a `PUBLIC_PERCH_DEPLOYMENT`
+change), the wallet build that reads `create_and_enroll_version` must be
+live in production: an older wallet sends the five-argument
+`create_and_enroll`, a 0.2.1 factory refuses it, and account creation fails.
 
 **One-time setup.** Already on chain, from Perch's
 [`scripts/bootstrap-registry.sh`](https://github.com/stellar-registry/perch/blob/main/scripts/bootstrap-registry.sh)
