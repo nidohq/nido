@@ -261,12 +261,13 @@ cargo build --release --manifest-path vendor/perch/Cargo.toml -p perch-deploy
 PD=vendor/perch/target/release/perch-deploy
 NET=(--rpc-url https://soroban-testnet.stellar.org --network-passphrase "Test SDF Network ; September 2015")
 read -rs PERCH_CI_KEY && export PERCH_CI_KEY   # paste GAMPJROH…'s S… seed; nothing echoes
-"$PD" "${NET[@]}" publish --wasm nido-factory_v0.2.0.wasm --wasm-name nido-factory --binver 0.2.0 \
-  --registry CDTMMWLBD2F4OCQXTJYNVUFXOWGAPA3OQBZPPZUINN7VITCKOAVXRG4T \
-  --author CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY \
-  --verifier CBV6XVWKCCQ6QKRB4VKSKKRSNUVPBFWKSBMKDLPXEMKTYH5CJ3N52264 --rule-id 2 \
-  --receipt nido-factory-v0.2.0-publish-receipt.json --dry-run
-# the dry run simulates with the signed authorization; drop --dry-run to send
+PUBLISH=(publish --wasm nido-factory_v0.2.0.wasm --wasm-name nido-factory --binver 0.2.0
+  --registry CDTMMWLBD2F4OCQXTJYNVUFXOWGAPA3OQBZPPZUINN7VITCKOAVXRG4T
+  --author CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY
+  --verifier CBV6XVWKCCQ6QKRB4VKSKKRSNUVPBFWKSBMKDLPXEMKTYH5CJ3N52264 --rule-id 2
+  --receipt nido-factory-v0.2.0-publish-receipt.json)
+"$PD" "${NET[@]}" "${PUBLISH[@]}" --dry-run   # simulates with the signed authorization; sends nothing, writes no receipt
+"$PD" "${NET[@]}" "${PUBLISH[@]}"             # sends, and writes the receipt
 unset PERCH_CI_KEY
 gh release upload nido-factory-v0.2.0 nido-factory-v0.2.0-publish-receipt.json --repo nidohq/nido
 ```
@@ -345,14 +346,17 @@ factory is for (the 7c635e8 re-pin), publish that build (not attested) under
 STELLAR_NETWORK=mainnet just perch-infra   # writes the mainnet account pin
 just build-contracts
 W=target/wasm32v1-none/contract/nido_factory.wasm; shasum -a 256 "$W"
+cargo build --release --manifest-path vendor/perch/Cargo.toml -p perch-deploy
 PD=vendor/perch/target/release/perch-deploy
 M=(--rpc-url <mainnet RPC> --network-passphrase "Public Global Stellar Network ; September 2015")
 read -rs PERCH_CI_KEY && export PERCH_CI_KEY   # GAMPJROH…'s S… seed
-"$PD" "${M[@]}" publish --wasm "$W" --wasm-name nido-factory --binver 0.2.0 \
-  --registry CDPA3SYNH3V46LYCFM4ORMOUK42AY2N7V7GHPPMQUXCTNWVY2DH4Y5RQ \
-  --author CAYA6GYN4W2IKNYTUNDVJJNATHJL4NO2OYI2ZWTZGAOL6OEDJHZY2XGP \
-  --verifier CBOMBLOC5AB7YEHCEVMRFUFXV6UBEOP6IZJKA2PIWV32N3SSGS35AS6P --rule-id 2 \
-  --receipt nido-factory-v0.2.0-mainnet-publish-receipt.json --dry-run   # then without --dry-run
+PUBLISH=(publish --wasm "$W" --wasm-name nido-factory --binver 0.2.0
+  --registry CDPA3SYNH3V46LYCFM4ORMOUK42AY2N7V7GHPPMQUXCTNWVY2DH4Y5RQ
+  --author CAYA6GYN4W2IKNYTUNDVJJNATHJL4NO2OYI2ZWTZGAOL6OEDJHZY2XGP
+  --verifier CBOMBLOC5AB7YEHCEVMRFUFXV6UBEOP6IZJKA2PIWV32N3SSGS35AS6P --rule-id 2
+  --receipt nido-factory-v0.2.0-mainnet-publish-receipt.json)
+"$PD" "${M[@]}" "${PUBLISH[@]}" --dry-run   # simulates; sends nothing, writes no receipt
+"$PD" "${M[@]}" "${PUBLISH[@]}"             # sends, and writes the receipt
 unset PERCH_CI_KEY
 VERSION=0.2.0 ADMIN=<admin account> MANAGER=<manager account, or omit> just deploy-factory <GAMPJROH identity> mainnet
 just check-factory mainnet   # lands at CBLI7MQOMRXPWNHV2I6VG2BUOWHGDARYTYEXQBGTNKTKWZPWDGT5Y7L5
