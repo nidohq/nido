@@ -20,11 +20,14 @@ export const FEE_ACCOUNT_FLAG: boolean = import.meta.env.PUBLIC_FEE_ACCOUNT === 
  *  once it does, the address comes from there. */
 export const FEE_BUDGET_TESTNET = 'CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH';
 
-/** Perch's shared fee-budget contract on mainnet. TODO(#452): the deployed
- *  address, once confirmed on chain to run `perch-fee-budget` 0.2.0 (wasm
- *  sha256 da45a8cf…, as on testnet). Until it is set, the fee account stays
- *  off on mainnet even with `PUBLIC_FEE_ACCOUNT=true`. */
-export const FEE_BUDGET_MAINNET = '';
+/** Perch's shared fee-budget contract on mainnet: `perch-fee-budget` 0.2.0
+ *  (the same wasm as testnet, sha256 da45a8cf…, read back from mainnet), at
+ *  its content address in Perch's mainnet registry
+ *  (CC236AK2RX7MUO7BV7JYDDW5KHZ3X7YYJOJKCVDC543BQBNNSUCZB7NN): the contract
+ *  id that registry derives with the wasm hash as salt, which gives
+ *  FEE_BUDGET_TESTNET from the testnet registry too. Perch's
+ *  `deployments/mainnet.json` does not record it yet. */
+export const FEE_BUDGET_MAINNET = 'CDCSYF3K4P4T7HFKJILNX4D23MYYI6MBJNPNFPYOW2PQRIZQYN7GGFJV';
 
 /** This build's fee-budget contract, or `''` where there is none. */
 export const FEE_BUDGET_CONTRACT: string =

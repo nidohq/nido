@@ -55,7 +55,7 @@ jobs:
           PUBLIC_STELLAR_NETWORK: mainnet
           # The fee account (#452): a new account pays its own fees from
           # creation on, and an existing one can turn it on from the Fees
-          # page. Off until lib/feeAccount/config.ts has FEE_BUDGET_MAINNET.
+          # page.
           PUBLIC_FEE_ACCOUNT: "true"
           PUBLIC_RELAYER_URL: https://nido-mainnet.fly.dev
           PUBLIC_RELAYER_SIM_SOURCE: GB62GN4DMXIPFGZMGITUP2XIGIVDV3IBK263LMEVQ7AEBHF6KWXLIM6V
