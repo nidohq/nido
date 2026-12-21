@@ -33,11 +33,10 @@
 #   7. Write the factory record, packages/passkey-sdk/src/perch/
 #      factory.<network>.json: the address, its wasm hash, the account hash,
 #      verifier, and manager read back in step 5, the fee budget read back in
-#      step 5b, the admin, and the Nido and
-#      Perch commits and toolchain it was built from. deployment.test.ts
-#      checks the record's account and verifier against the manifest, and
-#      scripts/check-factory.sh checks the record and the manifest against
-#      the chain.
+#      step 5b, the admin, and the Nido and Perch commits and toolchain it
+#      was built from. deployment.test.ts checks the record's account and
+#      verifier against the manifest, and scripts/check-factory.sh checks the
+#      record and the manifest against the chain.
 #
 # If any step after the factory exists fails, the script stops and names the
 # factory and the step: don't register or use that factory. It is never
