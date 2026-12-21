@@ -124,8 +124,10 @@ Before using a manifest:
 
 ### 2.2 Nido's factory
 
-`ADMIN=<admin account> MANAGER=<manager account> scripts/deploy-factory.sh <identity> [network]`
-(or `just deploy-factory`) does steps 1–7 and checks each (the commands for
+`VERSION=<nido-factory version> ADMIN=<admin account> MANAGER=<manager account> scripts/deploy-factory.sh <identity> [network]`
+(or `just deploy-factory`) deploys a published `nido-factory` release from
+the network's `nido` registry as the named contract `nido/factory`, and does
+steps 1–7 and checks each (the commands for
 the 0.2.0 factory are under "Deploying the 0.2.0 factory" below):
 
 1. Check that the staged account wasm (from `just perch-infra`) is the
@@ -133,19 +135,23 @@ the 0.2.0 factory are under "Deploying the 0.2.0 factory" below):
    installed code back from the ledger by that hash. The factory carries
    only the hash, so `create_account` fails until this exact code is
    installed.
-2. Check the factory's account pin (`contracts/factory/wasm/perch-account.sha256`,
-   which `STELLAR_NETWORK=<network> just perch-infra` writes from the
-   manifest) is the manifest's `perch-account`, then build Nido's contracts
-   (skipped with `SKIP_BUILD`). The factory compiles the pin in with Perch's
-   `registry_contract!`; a missing pin fails the build.
-3. Check the factory wasm carries that hash before deploying it, so a
-   `SKIP_BUILD` wasm built for another network or Perch commit is refused.
-4. Deploy the factory with the paying identity as its admin, Perch's
-   WebAuthn verifier pinned, and `MANAGER`, if set, as the address that must
-   authorize every `create_account` (none by default; testnet keeps none, so
-   creation stays permissionless there). All three are constructor
-   arguments. From the first account on, the registry is off the
-   account-creation path (F5).
+2. Fetch the published `nido-factory` `VERSION`'s hash from the network's
+   `nido` registry (root → nido), download it, and check it hashes to that
+   and carries the manifest's account hash, so a release built for another
+   network or Perch commit is refused before anything is deployed. Nothing
+   is built locally: releases are the attested builds §2.5 publishes.
+3. Know the address in advance. The registry deploys a named contract from
+   itself with salt `sha256(<name>)`, so the address is
+   `from_address(<nido registry>, sha256("factory"))` on the network, the
+   script's `EXPECTED_FACTORY` (see "Deploying the 0.2.0 factory").
+4. `stellar registry deploy` the release as `nido/factory` with the paying
+   identity as its admin, Perch's WebAuthn verifier pinned, and `MANAGER`,
+   if set, as the address that must authorize every `create_account` (none
+   by default; testnet keeps none, so creation stays permissionless there).
+   All three are constructor arguments; from the first account on, the
+   registry is off the account-creation path (F5). The registry registers
+   the name, owned by the paying identity; the script checks the address is
+   `EXPECTED_FACTORY` and that `nido/factory` resolves to it.
 5. Read the verifier pin, the manager, and the account hash the factory
    deploys (`account_wasm_hash`) back, and check the hash against the
    manifest. Then pin the network's fee budget (`pin_fee_budget`; `FEE_BUDGET`,
@@ -157,12 +163,14 @@ the 0.2.0 factory are under "Deploying the 0.2.0 factory" below):
    Without `ADMIN` the paying identity stays admin, which is fine only on
    testnet.
 7. Write the factory record,
-   `packages/passkey-sdk/src/perch/factory.<network>.json`: the address,
-   wasm hash, the pin, manager, fee budget, and account hash read back in
-   step 5, the admin, and the commits and toolchain it was built from.
+   `packages/passkey-sdk/src/perch/factory.<network>.json`: the address, the
+   release (registry, name, `nido-factory` version, wasm hash), the pin,
+   manager, fee budget, and account hash read back in step 5, the admin, and
+   the commits it was deployed from.
 
 If any step after 4 fails, the script stops and names the factory and the
-step: don't register or use that factory; deploy a fresh one.
+step. `nido/factory` already names it, so finish the remaining steps by
+hand (the commands below) instead of deploying again.
 
 Two checks hold the record to the truth. `deployment.test.ts` fails unless
 the record's account and verifier are the manifest's `perch-account` and
@@ -177,11 +185,9 @@ holds it).
 
 Not done by the script:
 
-8. Set the factory in `perch.TESTNET` (and DEPLOYED.md), and decide whether
-   to repoint the registry's `factory` name (`scripts/deploy-registry.sh`
-   deploys a registry instance and registers names). The wallet uses the
-   deployment's factory, so the registry name matters only to builds without
-   one and to off-chain discovery.
+8. Set the factory in `perch.<NETWORK>` (and DEPLOYED.md). The wallet uses
+   the deployment's factory; `nido/factory` is for upgrades (§2.5) and
+   off-chain discovery.
 9. A factory deployed with `FEE_BUDGET=none`, or one from before the script
    pinned it, has no fee budget: `create_and_enroll` is refused and the
    wallet keeps the stepped setup (`packages/frontend/src/lib/feeAccount/onestep.ts`
@@ -192,31 +198,56 @@ Not done by the script:
 
 #### Deploying the 0.2.0 factory
 
-The factory address can't be known before the deploy: `stellar contract
-deploy` runs without `--salt`, so the CLI picks a random one. The address
-printed in step 7 is the one remaining input for the record and
-`perch.<NETWORK>.factory` (step 8). Run these from a checkout of `main` with
-the 0.2.0 factory and the Perch commit it pins merged. The admin runs them,
-with the admin identity; nothing here needs a second signer.
+The factory's address is known before the deploy: a named deploy from the
+`nido` registry lands at `from_address(<nido registry>, sha256("factory"))`.
 
-Testnet (fee budget `CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH`):
+| Network | `nido` registry (root → nido) | `nido/factory` will be |
+| --- | --- | --- |
+| testnet | `CDTMMWLBD2F4OCQXTJYNVUFXOWGAPA3OQBZPPZUINN7VITCKOAVXRG4T` | `CDBBWEHI5EGPOBWUJOCD2HVJVV7ID5GLMDCCO2C3QZX5LWHACAHDAKKI` |
+| mainnet | `CDPA3SYNH3V46LYCFM4ORMOUK42AY2N7V7GHPPMQUXCTNWVY2DH4Y5RQ` | `CBLI7MQOMRXPWNHV2I6VG2BUOWHGDARYTYEXQBGTNKTKWZPWDGT5Y7L5` |
+
+The same derivation gives the testnet `nido` registry itself from the root
+registry (`CAAXJETK…`) and `"nido"`. Each registry's manager (`GAMPJROH…`)
+must authorize a new name, so run the deploy with that identity. Run these
+from a checkout of `main` with the Perch commit the release pins.
+
+**Testnet.** First publish the release: `release.yml` built
+`nido-factory-v0.2.0` (asset sha256
+`0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305`) but
+skipped publishing, so set §2.5's still-to-do 1–2 (`NIDO_AUTHOR_ADDRESS`,
+the `testnet` environment's `NIDO_CI_PUBLISH_SECRET_KEY`) and dispatch
+`release.yml` with `publish_tag: nido-factory-v0.2.0`. Then (fee budget
+`CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH`):
 
 ```sh
 git submodule update --init
 STELLAR_NETWORK=testnet just perch-infra
-just deploy-factory <admin identity> testnet
+stellar registry fetch-hash nido/nido-factory --version 0.2.0 --source-account <admin identity> --network testnet
+# expect 0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305
+VERSION=0.2.0 just deploy-factory <admin identity> testnet
 just check-factory testnet   # after committing the record (step 8)
 ```
 
-Mainnet (fee budget `CDCSYF3K4P4T7HFKJILNX4D23MYYI6MBJNPNFPYOW2PQRIZQYN7GGFJV`;
-`ADMIN`/`MANAGER` as §3 requires):
+**Mainnet.** Nothing is published to the mainnet `nido` registry yet
+(`nido-factory` is bound at `0.0.0`), and a testnet release can't be used:
+it compiles in the testnet account pin. Build and publish a mainnet release,
+then deploy it (fee budget
+`CDCSYF3K4P4T7HFKJILNX4D23MYYI6MBJNPNFPYOW2PQRIZQYN7GGFJV`; `ADMIN`/`MANAGER`
+as §3 requires):
 
 ```sh
 git submodule update --init
-STELLAR_NETWORK=mainnet just perch-infra
-ADMIN=<admin account> MANAGER=<manager account, or omit> just deploy-factory <admin identity> mainnet
+STELLAR_NETWORK=mainnet just perch-infra   # writes the mainnet account pin
+just build-contracts
+stellar registry publish --wasm target/wasm32v1-none/contract/nido_factory.wasm \
+  --wasm-name nido/nido-factory --binver 0.2.0 --source-account <nido author's signer> --network mainnet
+VERSION=0.2.0 ADMIN=<admin account> MANAGER=<manager account, or omit> just deploy-factory <admin identity> mainnet
 just check-factory mainnet   # after committing the record (step 8)
 ```
+
+The mainnet publish is authored by whoever `nido-factory` is bound to in the
+mainnet `nido` registry. An attested mainnet build through `release.yml`
+isn't set up yet (§2.5).
 
 The script pins the verifier (a constructor argument, as today) and the fee
 budget, and reads both back. To pin either on a factory that already exists,
@@ -245,11 +276,11 @@ accounts up in one step, then mainnet. Until step 3, PR previews already
 build against a 0.2.0 test factory through the `PUBLIC_PERCH_DEPLOYMENT_PREVIEW`
 repository variable, which `preview.yml` prefers over `PUBLIC_PERCH_DEPLOYMENT`.
 
-1. **Deploy the testnet factory** with the admin identity (testnet commands
-   above). The script pins the verifier and the fee budget and writes
-   `factory.testnet.json`.
+1. **Publish and deploy the testnet factory** with the admin identity
+   (testnet commands above). It lands at `CDBBWEHI…DAKKI`, pins the verifier
+   and the fee budget, and writes `factory.testnet.json`.
 2. **Point testnet at it.** Set `perch.TESTNET.factory`
-   (`packages/passkey-sdk/src/perch/deployment.ts`) to the printed address,
+   (`packages/passkey-sdk/src/perch/deployment.ts`) to that address,
    and commit it with the record and DEPLOYED.md (step 8). Once that merges,
    `deploy-testnet.yml` rebuilds test.nido.fyi with it, and every preview
    built without an override uses it too. To switch the sites before that
@@ -266,7 +297,8 @@ repository variable, which `preview.yml` prefers over `PUBLIC_PERCH_DEPLOYMENT`.
    `create_and_enroll` call on the new factory. The console line
    `[nido] setting up in steps, not one call: …` means the build still
    points elsewhere.
-5. **Mainnet:** deploy with the mainnet commands above. Set
+5. **Mainnet:** publish and deploy with the mainnet commands above; the
+   factory lands at `CBLI7MQO…Y7L5`. Set
    `perch.MAINNET.factory` and commit `factory.mainnet.json` (step 8), then
    run `just check-factory mainnet`. The production build takes its
    deployment from the `PUBLIC_PERCH_DEPLOYMENT_MAINNET` repository variable,
@@ -380,10 +412,11 @@ Still to do, in the repository settings and on chain:
 2. Environment `testnet` (deployment branch `main` only), holding the secret
    `NIDO_CI_PUBLISH_SECRET_KEY`: the delegate's seed. The delegate's account
    pays the publish fees, so keep it funded.
-3. For upgrades, register the testnet factory as `factory` in the `nido`
-   registry. The registry's manager (`GAMPJROH…`) signs
-   `register_contract --contract_name factory --contract_address <factory>
-   --owner <owner>`.
+3. For upgrades, the testnet factory must be `factory` in the `nido`
+   registry. A factory deployed by `scripts/deploy-factory.sh` (§2.2) is
+   registered by its deploy; an older one needs the registry's manager
+   (`GAMPJROH…`) to sign `register_contract --contract_name factory
+   --contract_address <factory> --owner <owner>`.
 4. Environment `testnet-upgrade` (`main` only, a required reviewer), holding
    `NIDO_CI_UPGRADE_SECRET_KEY`: a key that signs for the factory's admin.
    The testnet factory's admin is the Aha deploy key `GAMPJROH…`, which
