@@ -89,12 +89,12 @@ export const TESTNET: PerchDeployment = {
  *  perch/verifiers, the ML-DSA verifier) as stellar-registry/perch#241
  *  deployed it on 2026-12-18: the stack under `perch/constructorless`
  *  (`CC236AK2…`), the verifiers under mainnet `perch/verifiers`
- *  (`CCDCKRUV…`). `factory` is still the one `just deploy-factory theahaco
- *  mainnet` deployed on 2026-12-14, which deploys the previous account
- *  (`b7cbceb2…`): it changes with the mainnet factory redeploy. */
+ *  (`CCDCKRUV…`). `factory` is the one `just deploy-factory` deployed on
+ *  2026-12-21 around that stack's account (`284d940a…`), with
+ *  `create_and_enroll`. */
 export const MAINNET: PerchDeployment = {
   network: 'Public Global Stellar Network ; September 2015',
-  factory: 'CA4EB7Z2QFF37KPOSERA5JKOQUG7EOO7HNEVSEUAS7XLERUUSN6AL22A',
+  factory: 'CBJJQ3SLH2EOZ5EEZYVWBRLA5SBE7XSILIFYKP5PS3ENBOHSIJESZDYY',
   webauthnVerifier: 'CAJYT3CE5LZ65BXR4E5EHVLXX3BAYKS6XJL5AQU25FOBRDXXBLS6TTP7',
   webauthnVerifierName: 'perch-webauthn-verifier@0.1.3',
   mldsaVerifier: 'CC6SP5ILCHK27IBDSNRL5Q5GYYHJU3UYWHBFQX4YOGCE6QWPDAG3BYCG',
