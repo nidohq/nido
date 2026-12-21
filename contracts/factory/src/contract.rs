@@ -1,8 +1,7 @@
 use admin_sep::Administratable;
 use soroban_sdk::{
     address_payload::AddressPayload, contract, contracterror, contractevent, contractimpl,
-    contracttype, deploy::DeployerWithAddress, panic_with_error, token::TokenClient, Address,
-    Bytes, BytesN, Env,
+    contracttype, deploy::DeployerWithAddress, token::TokenClient, Address, Bytes, BytesN, Env,
 };
 use soroban_sdk_tools::{contractstorage, InstanceItem};
 use stellar_accounts::smart_account::Signer;
@@ -310,6 +309,7 @@ impl Contract {
     /// `sha256("nido/bind/v1" || network_id || factory_id || key)`, so only
     /// the holder of the setup key chooses the passkey at its address; the
     /// manager, if one is set, decides only whether the account is created.
+    /// Refused with `NoVerifier` while no verifier is pinned.
     // `#[contractimpl]` entry point; SDK ABI requires owned arguments.
     #[allow(clippy::needless_pass_by_value)]
     pub fn create_account(
@@ -317,7 +317,7 @@ impl Contract {
         setup_pk: BytesN<32>,
         key: BytesN<65>,
         setup_sig: BytesN<64>,
-    ) -> Address {
+    ) -> Result<Address, FactoryError> {
         Self::deploy(e, setup_pk, key, &setup_sig, BIND_DOMAIN)
     }
 
@@ -349,7 +349,7 @@ impl Contract {
         grant: Grant,
     ) -> Result<Address, FactoryError> {
         let fee_budget = Config::get_fee_budget(e).ok_or(FactoryError::NoFeeBudget)?;
-        let account = Self::deploy(e, setup_pk, key, &setup_sig, ENROLL_BIND_DOMAIN);
+        let account = Self::deploy(e, setup_pk, key, &setup_sig, ENROLL_BIND_DOMAIN)?;
         account.require_auth();
         enrollment.fee.require_auth();
         if let Some(doc) = doc {
@@ -404,14 +404,13 @@ impl Contract {
         key: BytesN<65>,
         setup_sig: &BytesN<64>,
         domain: &[u8],
-    ) -> Address {
+    ) -> Result<Address, FactoryError> {
         if let Some(manager) = Config::get_manager(e) {
             manager.require_auth();
         }
         e.crypto()
             .ed25519_verify(&setup_pk, &Self::binding(e, domain, &key).into(), setup_sig);
-        let verifier = Config::get_pinned_verifier(e)
-            .unwrap_or_else(|| panic_with_error!(e, FactoryError::NoVerifier));
+        let verifier = Config::get_pinned_verifier(e).ok_or(FactoryError::NoVerifier)?;
         let admin_signers = soroban_sdk::vec![e, Signer::External(verifier, key.to_bytes())];
         let account =
             Self::deployer(e, &setup_pk).deploy_v2(Self::account_wasm_hash(e), (&admin_signers,));
@@ -421,7 +420,7 @@ impl Contract {
             key,
         }
         .publish(e);
-        account
+        Ok(account)
     }
 
     fn store_verifier(e: &Env, verifier: Address) {
@@ -1261,7 +1260,7 @@ mod test {
                 &key,
                 &sig
             ),
-            Err(Ok(FactoryError::NoVerifier.into()))
+            Err(Ok(FactoryError::NoVerifier))
         );
     }
 
@@ -1496,6 +1495,32 @@ mod test {
             client.create_and_enroll_version(),
             CREATE_AND_ENROLL_VERSION
         );
+    }
+
+    /// `create_and_enroll` refuses the same way, with the error code
+    /// `create_account` returns, and leaves no account.
+    #[test]
+    fn without_a_pinned_verifier_create_and_enroll_fails() {
+        let env = Env::default();
+        let (factory, _, _) = enroll_setup(&env);
+        env.as_contract(&factory, || Config::new(&env).pinned_verifier.remove());
+        let client = ContractClient::new(&env, &factory);
+        let setup = setup_key(45);
+        let pk = setup_pk(&env, &setup);
+        let key = key(&env, 45);
+        let fee = Address::generate(&env);
+        assert_eq!(
+            client.try_create_and_enroll(
+                &pk,
+                &key,
+                &sign_enroll(&env, &setup, &factory, &key),
+                &None,
+                &enrollment(&env, &fee),
+                &grant(&env),
+            ),
+            Err(Ok(FactoryError::NoVerifier))
+        );
+        assert!(client.get_c_address(&pk).executable().is_none());
     }
 
     /// The two entry points' setup signatures are not interchangeable: a

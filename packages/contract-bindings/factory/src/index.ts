@@ -147,8 +147,9 @@ export interface Client {
    * `sha256("nido/bind/v1" || network_id || factory_id || key)`, so only
    * the holder of the setup key chooses the passkey at its address; the
    * manager, if one is set, decides only whether the account is created.
+   * Refused with `NoVerifier` while no verifier is pinned.
    */
-  create_account: ({setup_pk, key, setup_sig}: {setup_pk: Buffer, key: Buffer, setup_sig: Buffer}, options?: MethodOptions) => Promise<AssembledTransaction<string>>
+  create_account: ({setup_pk, key, setup_sig}: {setup_pk: Buffer, key: Buffer, setup_sig: Buffer}, options?: MethodOptions) => Promise<AssembledTransaction<Result<string>>>
 
   /**
    * Construct and simulate a pin_fee_budget transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -238,7 +239,7 @@ export class Client extends ContractClient {
         "AAAABQAAAF1BbiBhY2NvdW50IHdhcyBjcmVhdGVkIGF0IGBhY2NvdW50YCBmb3IgdGhlIHBhc3NrZXkgYGtleWAsIGJvdW5kIGJ5IHRoZQpzZXR1cCBrZXkgYHNldHVwX3BrYC4AAAAAAAAAAAAADkFjY291bnRDcmVhdGVkAAAAAAABAAAAD2FjY291bnRfY3JlYXRlZAAAAAADAAAAAAAAAAdhY2NvdW50AAAAABMAAAABAAAAAAAAAAhzZXR1cF9wawAAA+4AAAAgAAAAAAAAAAAAAAADa2V5AAAAA+4AAABBAAAAAAAAAAI=",
         "AAAABQAAAERXaG8gbXVzdCBhdXRob3JpemUgYGNyZWF0ZV9hY2NvdW50YCBmcm9tIG5vdyBvbjsgYE5vbmVgIGxldHMgYW55b25lLgAAAAAAAAAOTWFuYWdlckNoYW5nZWQAAAAAAAEAAAAPbWFuYWdlcl9jaGFuZ2VkAAAAAAEAAAAAAAAAB21hbmFnZXIAAAAD6AAAABMAAAAAAAAAAg==",
         "AAAABQAAADtBY2NvdW50cyBjcmVhdGVkIGZyb20gbm93IG9uIG5hbWUgdGhpcyBgV2ViQXV0aG5gIHZlcmlmaWVyLgAAAAAAAAAADlZlcmlmaWVyUGlubmVkAAAAAAABAAAAD3ZlcmlmaWVyX3Bpbm5lZAAAAAABAAAAAAAAAAh2ZXJpZmllcgAAABMAAAAAAAAAAg==",
-        "AAAAAAAAAiVEZXBsb3kgYSBQZXJjaCBzbWFydCBhY2NvdW50IGF0IGBnZXRfY19hZGRyZXNzKHNldHVwX3BrKWAgd2hvc2UKY29uc3RydWN0b3IgcnVsZSAoImFkbWluIiwgc2NvcGVkIHRvIHRoZSBhY2NvdW50IGl0c2VsZikgaXMgdGhlIHBhc3NrZXkKYGtleWAsIGNoZWNrZWQgYnkgdGhlIGBXZWJBdXRobmAgdmVyaWZpZXIuIEV2ZXJ5dGhpbmcgZWxzZSDigJQgZnVydGhlcgpzaWduZXJzLCBydWxlcywgYW5kIHJlY292ZXJ5IOKAlCBhcnJpdmVzIHRocm91Z2ggdGhlIGFjY291bnQncyBmaXJzdApgYXBwbHlfZG9jYC4KCmBzZXR1cF9zaWdgIGlzIHRoZSBzZXR1cCBrZXkncyBFZDI1NTE5IHNpZ25hdHVyZSBvdmVyCmBzaGEyNTYoIm5pZG8vYmluZC92MSIgfHwgbmV0d29ya19pZCB8fCBmYWN0b3J5X2lkIHx8IGtleSlgLCBzbyBvbmx5CnRoZSBob2xkZXIgb2YgdGhlIHNldHVwIGtleSBjaG9vc2VzIHRoZSBwYXNza2V5IGF0IGl0cyBhZGRyZXNzOyB0aGUKbWFuYWdlciwgaWYgb25lIGlzIHNldCwgZGVjaWRlcyBvbmx5IHdoZXRoZXIgdGhlIGFjY291bnQgaXMgY3JlYXRlZC4AAAAAAAAOY3JlYXRlX2FjY291bnQAAAAAAAMAAAAAAAAACHNldHVwX3BrAAAD7gAAACAAAAAAAAAAA2tleQAAAAPuAAAAQQAAAAAAAAAJc2V0dXBfc2lnAAAAAAAD7gAAAEAAAAABAAAAEw==",
+        "AAAAAAAAAlxEZXBsb3kgYSBQZXJjaCBzbWFydCBhY2NvdW50IGF0IGBnZXRfY19hZGRyZXNzKHNldHVwX3BrKWAgd2hvc2UKY29uc3RydWN0b3IgcnVsZSAoImFkbWluIiwgc2NvcGVkIHRvIHRoZSBhY2NvdW50IGl0c2VsZikgaXMgdGhlIHBhc3NrZXkKYGtleWAsIGNoZWNrZWQgYnkgdGhlIGBXZWJBdXRobmAgdmVyaWZpZXIuIEV2ZXJ5dGhpbmcgZWxzZSDigJQgZnVydGhlcgpzaWduZXJzLCBydWxlcywgYW5kIHJlY292ZXJ5IOKAlCBhcnJpdmVzIHRocm91Z2ggdGhlIGFjY291bnQncyBmaXJzdApgYXBwbHlfZG9jYC4KCmBzZXR1cF9zaWdgIGlzIHRoZSBzZXR1cCBrZXkncyBFZDI1NTE5IHNpZ25hdHVyZSBvdmVyCmBzaGEyNTYoIm5pZG8vYmluZC92MSIgfHwgbmV0d29ya19pZCB8fCBmYWN0b3J5X2lkIHx8IGtleSlgLCBzbyBvbmx5CnRoZSBob2xkZXIgb2YgdGhlIHNldHVwIGtleSBjaG9vc2VzIHRoZSBwYXNza2V5IGF0IGl0cyBhZGRyZXNzOyB0aGUKbWFuYWdlciwgaWYgb25lIGlzIHNldCwgZGVjaWRlcyBvbmx5IHdoZXRoZXIgdGhlIGFjY291bnQgaXMgY3JlYXRlZC4KUmVmdXNlZCB3aXRoIGBOb1ZlcmlmaWVyYCB3aGlsZSBubyB2ZXJpZmllciBpcyBwaW5uZWQuAAAADmNyZWF0ZV9hY2NvdW50AAAAAAADAAAAAAAAAAhzZXR1cF9wawAAA+4AAAAgAAAAAAAAAANrZXkAAAAD7gAAAEEAAAAAAAAACXNldHVwX3NpZwAAAAAAA+4AAABAAAAAAQAAA+kAAAATAAAH0AAAAAxGYWN0b3J5RXJyb3I=",
         "AAAAAAAAAKJIYXZlIGBjcmVhdGVfYW5kX2Vucm9sbGAgb3BlbiBlbnRyaWVzIGluIGBmZWVfYnVkZ2V0YCwgYSBkZXBsb3llZApgcGVyY2gtZmVlLWJ1ZGdldGAsIGFuZCBhcHByb3ZlIGl0IGFzIHNwZW5kZXIsIGZvciBldmVyeSBhY2NvdW50CmNyZWF0ZWQgYWZ0ZXJ3YXJkcy4gQWRtaW4gb25seS4AAAAAAA5waW5fZmVlX2J1ZGdldAAAAAAAAQAAAAAAAAAKZmVlX2J1ZGdldAAAAAAAEwAAAAA=",
         "AAAABQAAAEpgY3JlYXRlX2FuZF9lbnJvbGxgIG9wZW5zIGVudHJpZXMgaW4gdGhpcyBmZWUtYnVkZ2V0IGNvbnRyYWN0IGZyb20gbm93IG9uLgAAAAAAAAAAAA9GZWVCdWRnZXRQaW5uZWQAAAAAAQAAABFmZWVfYnVkZ2V0X3Bpbm5lZAAAAAAAAAEAAAAAAAAACmZlZV9idWRnZXQAAAAAABMAAAAAAAAAAg==",
         "AAAAAAAAAGNUaGUgcGlubmVkIGB2ZXJpZmllcmAgYWRkcmVzcyAoYE5vbmVgIG9ubHkgb24gYSBmYWN0b3J5IHVwZ3JhZGVkIGZyb20gYQpyZWxlYXNlIHRoYXQgYWxsb3dlZCBub25lKS4AAAAAD3Bpbm5lZF92ZXJpZmllcgAAAAAAAAAAAQAAA+gAAAAT",
@@ -257,7 +258,7 @@ export class Client extends ContractClient {
         set_manager: this.txFromJSON<null>,
         pin_verifier: this.txFromJSON<null>,
         get_c_address: this.txFromJSON<string>,
-        create_account: this.txFromJSON<string>,
+        create_account: this.txFromJSON<Result<string>>,
         pin_fee_budget: this.txFromJSON<null>,
         pinned_verifier: this.txFromJSON<Option<string>>,
         account_wasm_hash: this.txFromJSON<Buffer>,
