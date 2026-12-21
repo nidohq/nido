@@ -235,6 +235,41 @@ On mainnet the wallet doesn't use the pin yet: mainnet builds don't pay from
 a fee account (`PUBLIC_FEE_ACCOUNT` is testnet-only), so new accounts there
 keep the relayer path until fee accounts ship on mainnet.
 
+#### Rolling out the 0.2.0 factory
+
+Testnet first, so the wallet on test.nido.fyi and every PR preview set
+accounts up in one step, then mainnet. Until step 3, PR previews already
+build against a 0.2.0 test factory through the `PUBLIC_PERCH_DEPLOYMENT_PREVIEW`
+repository variable, which `preview.yml` prefers over `PUBLIC_PERCH_DEPLOYMENT`.
+
+1. **Deploy the testnet factory** with the admin identity (testnet commands
+   above). The script pins the verifier and the fee budget and writes
+   `factory.testnet.json`.
+2. **Point testnet at it.** Set `perch.TESTNET.factory`
+   (`packages/passkey-sdk/src/perch/deployment.ts`) to the printed address,
+   and commit it with the record and DEPLOYED.md (step 8). Once that merges,
+   `deploy-testnet.yml` rebuilds test.nido.fyi with it, and every preview
+   built without an override uses it too. To switch the sites before that
+   merges, set the `PUBLIC_PERCH_DEPLOYMENT` repository variable to the
+   manifest JSON with the new `factory`. Clear it again once the record is
+   on `main`, or it keeps overriding `perch.TESTNET`.
+3. **Retire the preview override.** Once main's testnet build names the new
+   factory, delete the `PUBLIC_PERCH_DEPLOYMENT_PREVIEW` variable
+   (`gh variable delete PUBLIC_PERCH_DEPLOYMENT_PREVIEW --repo nidohq/nido`).
+   Previews then fall back to the same deployment as main. The fallback line
+   in `preview.yml` stays, for the next time a preview needs its own factory.
+4. **Smoke test testnet:** create a hybrid and a passkey-only account on
+   test.nido.fyi. Each takes two passkey prompts, and the explorer shows one
+   `create_and_enroll` call on the new factory. The console line
+   `[nido] setting up in steps, not one call: …` means the build still
+   points elsewhere.
+5. **Mainnet:** deploy with the mainnet commands above. Set
+   `perch.MAINNET.factory` and commit `factory.mainnet.json` (step 8), then
+   run `just check-factory mainnet`. The production build takes its
+   deployment from the `PUBLIC_PERCH_DEPLOYMENT_MAINNET` repository variable,
+   so set that manifest's `factory` to the new address too. Production
+   deploys only through `deploy-production.yml`'s manual dispatch (§2.3).
+
 ### 2.3 Front end
 
 A push to `main` auto-deploys test.nido.fyi (`deploy-testnet.yml`); nido.fyi
