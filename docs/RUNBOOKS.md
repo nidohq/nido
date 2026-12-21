@@ -276,11 +276,9 @@ admin's authorization, then calls the factory's `upgrade`. A dispatch is a
 dry run until `dry_run` is cleared, and it runs in the `testnet-upgrade`
 environment.
 
-**Wallet first.** Before upgrading a factory in place to 0.2.1 or later (or
-serving one by a registry `factory` repoint or a `PUBLIC_PERCH_DEPLOYMENT`
-change), the wallet build that reads `create_and_enroll_version` must be
-live in production: an older wallet sends the five-argument
-`create_and_enroll`, a 0.2.1 factory refuses it, and account creation fails.
+**Wallet first.** Upgrading a factory in place to 0.2.1 or later serves it
+to the wallet too, so the ordering rule in §2.2 step 8 applies before the
+dispatch.
 
 **One-time setup.** Already on chain, from Perch's
 [`scripts/bootstrap-registry.sh`](https://github.com/stellar-registry/perch/blob/main/scripts/bootstrap-registry.sh)
