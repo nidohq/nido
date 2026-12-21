@@ -170,9 +170,10 @@ the record's account and verifier are the manifest's `perch-account` and
 the factory is redeployed (or upgraded, §3) and the record committed with
 it. `just check-factory` (run in CI) reads the factory's instance
 storage (including its fee budget) and simulates its `account_wasm_hash`
-over RPC, and fails unless they match the record and the account hash is the manifest's (a factory
-built at an earlier Perch commit than `vendor/perch` is reported instead,
-since `deployment.test.ts` already holds it).
+over RPC, and fails unless they match the record and the account hash is
+the manifest's (a factory built at an earlier Perch commit than
+`vendor/perch` is reported instead, since `deployment.test.ts` already
+holds it).
 
 Not done by the script:
 

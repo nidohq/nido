@@ -107,8 +107,8 @@ cloudflare-deploy: build-astro
 dev: build-ts
     (cd packages/frontend; PUBLIC_STELLAR_NETWORK=testnet npm run dev)
 
-# Deploy Nido's factory around Perch's deployed account and pin Perch's
-# WebAuthn verifier, and write its record
+# Deploy Nido's factory around Perch's deployed account, pin Perch's
+# WebAuthn verifier and the network's fee budget, and write its record
 # (packages/passkey-sdk/src/perch/factory.<network>.json). Registers no name.
 # See scripts/deploy-factory.sh.
 deploy-factory identity network="testnet":
@@ -116,7 +116,7 @@ deploy-factory identity network="testnet":
 
 # Check the factory record against the chain: the deployed factory's wasm,
 # the account hash it deploys (also against the manifest), its pinned
-# verifier, its admin, and its manager. Read-only.
+# verifier, its admin, its manager, and its fee budget. Read-only.
 # See scripts/check-factory.sh.
 check-factory network="testnet":
     ./scripts/check-factory.sh {{network}}

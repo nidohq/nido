@@ -6,8 +6,9 @@
 # Read-only: no identity, nothing signed.
 #
 # From the factory's instance: its executable wasm hash, its pinned WebAuthn
-# verifier (`PinnedVerifier`), its admin (`ADMIN`), and its manager
-# (`Manager`, none for a record without one). From a simulated
+# verifier (`PinnedVerifier`), its admin (`ADMIN`), its manager (`Manager`,
+# none for a record without one), and its fee budget (`FeeBudget`, likewise
+# none for a record without one). From a simulated
 # `account_wasm_hash` call: the account hash it deploys, pinned when its wasm
 # was built (a factory from before the pin has no such call; its hash is the
 # `Account` cache in its instance). Each must equal the record's.

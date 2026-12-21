@@ -52,10 +52,8 @@ before the passkey.
 
 The record is
 [`packages/passkey-sdk/src/perch/factory.testnet.json`](packages/passkey-sdk/src/perch/factory.testnet.json),
-written by `scripts/deploy-factory.sh` from what it read back: the address, its
-wasm sha256, the account wasm hash it deploys, its pinned WebAuthn verifier, its
-manager, its admin, and the Nido and Perch commits and toolchain that
-built it.
+written by `scripts/deploy-factory.sh` from what it read back
+([docs/RUNBOOKS.md](docs/RUNBOOKS.md) §2.2 step 7 lists its fields).
 `just check-factory` (run in CI) checks the record against the factory's
 instance storage and its `account_wasm_hash`, and that hash against the
 manifest's `perch-account`; `deployment.test.ts` checks the record's account
