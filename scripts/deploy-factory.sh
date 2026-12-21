@@ -201,7 +201,7 @@ else
     deploy_failed() {
         echo "error: the deploy of $REGISTRY_NAME/$CONTRACT_NAME failed. The transaction may still have landed," >&2
         echo "       so the name may be taken. Check:" >&2
-        echo "         stellar registry fetch-contract-id $REGISTRY_NAME/$CONTRACT_NAME --source-account $IDENTITY --network $NETWORK" >&2
+        echo "         stellar registry fetch-contract-id $REGISTRY_NAME/$CONTRACT_NAME --source-account $IDENTITY --rpc-url $RPC --network-passphrase '$(m .network_passphrase)'" >&2
         echo "       and run the same command again: it resumes if the name resolves to $EXPECTED_FACTORY." >&2
     }
     trap deploy_failed ERR

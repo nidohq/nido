@@ -332,6 +332,7 @@ git submodule update --init
 STELLAR_NETWORK=mainnet just perch-infra   # writes the mainnet account pin
 just build-contracts
 W=target/wasm32v1-none/contract/nido_factory.wasm; H=$(shasum -a 256 "$W" | cut -c1-64); echo "$H"
+SA=~/.local/stellar-aha/stellar   # the fork installed above
 M=(--rpc-url <mainnet RPC> --network-passphrase "Public Global Stellar Network ; September 2015")
 read -rs STELLAR_SIGN_WITH_KEY   # GCU2TBV6…'s S… seed
 export STELLAR_SIGN_WITH_KEY STELLAR_ACCOUNT="$STELLAR_SIGN_WITH_KEY"
@@ -353,11 +354,16 @@ budget, and reads both back. To pin either on a factory that already exists,
 the admin signs:
 
 ```sh
-stellar contract invoke --id <factory> --source-account <admin identity> --network <testnet|mainnet> \
+# testnet
+stellar contract invoke --id <factory> --source-account <admin identity> --network testnet \
   -- pin_verifier --verifier <perch-webauthn-verifier>
 stellar contract invoke --id <factory> --source-account <admin identity> --network testnet \
   -- pin_fee_budget --fee_budget CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH
-stellar contract invoke --id <factory> --source-account <admin identity> --network mainnet \
+# mainnet: the CLI's built-in `mainnet` network has no RPC URL, so name one
+M=(--rpc-url <mainnet RPC> --network-passphrase "Public Global Stellar Network ; September 2015")
+stellar contract invoke --id <factory> --source-account <admin identity> "${M[@]}" \
+  -- pin_verifier --verifier <perch-webauthn-verifier>
+stellar contract invoke --id <factory> --source-account <admin identity> "${M[@]}" \
   -- pin_fee_budget --fee_budget CDCSYF3K4P4T7HFKJILNX4D23MYYI6MBJNPNFPYOW2PQRIZQYN7GGFJV
 ```
 
