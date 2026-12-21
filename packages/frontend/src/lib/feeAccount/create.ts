@@ -29,8 +29,9 @@
  * Where the factory takes one-step setup (onestep.ts), step 3 is one
  * transaction that also applies the first document, opens the entry and
  * approves the allowance, one passkey prompt, and step 4 finds both on
- * chain: F grants the account its allowance, then sends it everything above
- * what F keeps, net of the transfer's own fee, with no prompt.
+ * chain: F grants the account its allowance unless that call already made
+ * the grant (onestep.ts), then sends it everything above what F keeps, net
+ * of the transfer's own fee, with no prompt.
  *
  * Every step can run again: F is created once, the starting balance moves
  * only while F holds more than it keeps, and enrollment adopts the entry an
