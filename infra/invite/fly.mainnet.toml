@@ -40,7 +40,7 @@ primary_region = "iad"
   # before a change keep their old expiry.
   CODE_TTL_MS = "7776000000"
   POLL_INTERVAL_MS = "5000"
-  FUND_AMOUNT_XLM = "12"
+  FUND_AMOUNT_XLM = "16"
 
 [http_service]
   internal_port = 8080
