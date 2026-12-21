@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Account, Address, Keypair, SorobanDataBuilder, StrKey, rpc, xdr } from "@stellar/stellar-sdk";
 import { feeAccount, perch } from "@nidohq/passkey-sdk";
-import { BUDGET_DEFAULTS, FEE_BUDGET_CONTRACT, FEE_GRANT_AMOUNT, MAX_ENTRY_TTL } from "./config";
+import { BUDGET_DEFAULTS, FEE_BUDGET_CONTRACT, MAX_ENTRY_TTL } from "./config";
 import {
   onestepEnrollment,
   onestepGrant,
@@ -81,7 +81,9 @@ describe("readFactory", () => {
 
 describe("onestepGrant", () => {
   it("asks a version-2 factory for the grant grantToAccount would make: the full amount, to the last ledger an allowance may live", () => {
-    expect(onestepGrant({ createAndEnrollVersion: 2 }, 1000)).toEqual({ amount: FEE_GRANT_AMOUNT, expires: 1000 + MAX_ENTRY_TTL - 1 });
+    // 2^62, and testnet's maxEntryTtl of 3,110,400 ledgers: at ledger 1000
+    // the latest expiry the token accepts is 1000 + 3,110,400 - 1.
+    expect(onestepGrant({ createAndEnrollVersion: 2 }, 1000)).toEqual({ amount: 4_611_686_018_427_387_904n, expires: 3_111_399 });
     expect(onestepGrant({ createAndEnrollVersion: 1 }, 1000)).toBeUndefined();
   });
 });

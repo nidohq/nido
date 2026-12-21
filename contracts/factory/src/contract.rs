@@ -1540,6 +1540,7 @@ mod test {
         let key = key(&env, 43);
         let fee = Address::generate(&env);
         let terms = enrollment(&env, &fee);
+        let grant = grant(&env);
         let sig = sign_enroll(&env, &setup, &factory, &key);
         let account = client.get_c_address(&pk);
         let this_call = call(
@@ -1551,23 +1552,24 @@ mod test {
                 sig.clone(),
                 None::<Bytes>,
                 terms.clone(),
+                grant.clone(),
             )
                 .into_val(&env),
         );
 
         env.set_auths(&[]);
         assert!(client
-            .try_create_and_enroll(&pk, &key, &sig, &None, &terms, &grant(&env))
+            .try_create_and_enroll(&pk, &key, &sig, &None, &terms, &grant)
             .is_err());
         assert!(account.executable().is_none(), "after no auth");
         assert!(client
             .mock_auths(&by(&stranger, &this_call))
-            .try_create_and_enroll(&pk, &key, &sig, &None, &terms, &grant(&env))
+            .try_create_and_enroll(&pk, &key, &sig, &None, &terms, &grant)
             .is_err());
         assert!(account.executable().is_none(), "after a stranger's auth");
 
         env.mock_all_auths();
-        client.create_and_enroll(&pk, &key, &sig, &None, &terms, &grant(&env));
+        client.create_and_enroll(&pk, &key, &sig, &None, &terms, &grant);
         assert!(env.auths().iter().any(|(a, _)| *a == manager));
     }
 }
