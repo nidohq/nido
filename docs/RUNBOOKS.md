@@ -459,7 +459,8 @@ Only after all six steps does a mainnet relayer actually work.
 
 The factory's wasm is released with
 [stellar-registry/actions](https://github.com/stellar-registry/actions), the
-same reusable workflows Perch releases with. Mainnet isn't covered yet.
+same reusable workflows Perch releases with. The workflows cover testnet
+only.
 
 **Release.** Bump `version` in `contracts/factory/Cargo.toml` in a PR. Once
 Tests passes on `main`, `release.yml` tags `nido-factory-v<version>`, builds
