@@ -219,36 +219,29 @@ must authorize a new name, so run the deploy with that identity.
 ##### Publishing `nido-factory` 0.2.0
 
 `nido-factory` is bound to the Nido author smart account in each `nido`
-registry, so only that account can publish a version of it. The account's
-`ci-publish` rule lets one delegate key sign `publish`/`publish_hash` on that
-registry; the delegate also pays the fee:
+registry, so only that account can publish a version of it. Two of the
+account's rules can authorize a publish on that registry:
 
-| Network | Nido author | `ci-publish` delegate | Rule ends at ledger |
+| Network | Nido author | `admin-registry` (rule 2): `GAMPJROH…` key through the ed25519 verifier | `ci-publish` (rule 1): delegate key, ends at ledger |
 | --- | --- | --- | --- |
-| testnet | `CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY` | `GCYKIEDE4YNEPLSSS5THRX4NOQDWYVZH7U6QL2WLAXQECSDTD7AX2X7C` | 6,999,998 |
-| mainnet | `CAYA6GYN4W2IKNYTUNDVJJNATHJL4NO2OYI2ZWTZGAOL6OEDJHZY2XGP` | `GCU2TBV6HOCGBEOJSXHLI3LQWIMGMN7KFMI6YIH74RMMQB6VQGT6RXHE` | 71,429,999 |
+| testnet | `CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY` | verifier `CBV6XVWKCCQ6QKRB4VKSKKRSNUVPBFWKSBMKDLPXEMKTYH5CJ3N52264` | `GCYKIEDE4YNEPLSSS5THRX4NOQDWYVZH7U6QL2WLAXQECSDTD7AX2X7C`, 6,999,998 |
+| mainnet | `CAYA6GYN4W2IKNYTUNDVJJNATHJL4NO2OYI2ZWTZGAOL6OEDJHZY2XGP` | verifier `CBOMBLOC5AB7YEHCEVMRFUFXV6UBEOP6IZJKA2PIWV32N3SSGS35AS6P` | `GCU2TBV6HOCGBEOJSXHLI3LQWIMGMN7KFMI6YIH74RMMQB6VQGT6RXHE`, 71,429,999 |
 
-Upstream `stellar` can't sign for a smart account. The theahaco fork at
-`v28.0.0-aha.0`, the version `registry-publish.yml` runs, discovers the
-author's rule and signs with `--sign-with-key`/`STELLAR_SIGN_WITH_KEY`. The
-author's `admin` rule (the `GAMPJROH…` key, through an ed25519 verifier) could
-authorize too, but no general-purpose CLI signs for it.
+0.2.0 is published by hand, once, signed with the author's admin key under
+`admin-registry`, as a one-time exception to publishing through the release
+workflow. That's why it has no CI publish receipt; `perch-deploy` writes a
+receipt for the hand publish instead. Every later release publishes through
+`release.yml` under `ci-publish`.
 
-There are two routes: run the publish from your own machine, or have
-`release.yml` do it.
+`perch-deploy` (Perch's deploy tool, `vendor/perch/crates/perch-deploy`)
+signs for an `External` signer: it takes the seed from `PERCH_CI_KEY` (env
+only, never argv) and signs the author's authorization under `--rule-id`
+through `--verifier`. The key's own account pays the fee; `GAMPJROH…` holds
+about 19,277 testnet XLM. A wasm of 48 KiB or less (0.2.0 is 10,779 bytes)
+goes inline in one `publish` call.
 
-**Testnet, from your machine.** Install the fork beside your `stellar`, not
-over it:
-
-```sh
-gh release download v28.0.0-aha.0 --repo theahaco/stellar-cli \
-  --pattern 'stellar-cli-28.0.0-aha.0-aarch64-apple-darwin.tar.gz' --dir ~/Downloads/stellar-aha
-mkdir -p ~/.local/stellar-aha
-tar -xzf ~/Downloads/stellar-aha/stellar-cli-28.0.0-aha.0-aarch64-apple-darwin.tar.gz -C ~/.local/stellar-aha stellar
-SA=~/.local/stellar-aha/stellar; "$SA" --version   # stellar 28.0.0-aha.0
-```
-
-Download the attested release asset and check it:
+**Testnet publish, from your machine.** First download the attested release
+asset and check it:
 
 ```sh
 gh release download nido-factory-v0.2.0 --repo nidohq/nido --pattern nido-factory_v0.2.0.wasm --dir .
@@ -260,38 +253,32 @@ gh api repos/nidohq/nido/releases/tags/nido-factory-v0.2.0 \
 # both: 0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305
 ```
 
-Publish it as the Nido author. The `ci-publish` delegate signs and pays (it
-holds about 9,086 testnet XLM, so it needs no funding):
+Then publish it as the author, signed with the admin key. Run this from the
+nido checkout, after `git submodule update --init`:
 
 ```sh
-read -rs STELLAR_SIGN_WITH_KEY   # paste GCYKIEDE…'s S… seed; nothing echoes
-export STELLAR_SIGN_WITH_KEY STELLAR_ACCOUNT="$STELLAR_SIGN_WITH_KEY"
-"$SA" contract upload --wasm nido-factory_v0.2.0.wasm --network testnet
-# prints 0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305
-"$SA" contract invoke --id CDTMMWLBD2F4OCQXTJYNVUFXOWGAPA3OQBZPPZUINN7VITCKOAVXRG4T --network testnet -- \
-  publish_hash --wasm_name nido-factory --author CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY \
-  --wasm_hash 0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305 --version 0.2.0
-unset STELLAR_SIGN_WITH_KEY STELLAR_ACCOUNT
+cargo build --release --manifest-path vendor/perch/Cargo.toml -p perch-deploy
+PD=vendor/perch/target/release/perch-deploy
+NET=(--rpc-url https://soroban-testnet.stellar.org --network-passphrase "Test SDF Network ; September 2015")
+read -rs PERCH_CI_KEY && export PERCH_CI_KEY   # paste GAMPJROH…'s S… seed; nothing echoes
+"$PD" "${NET[@]}" publish --wasm nido-factory_v0.2.0.wasm --wasm-name nido-factory --binver 0.2.0 \
+  --registry CDTMMWLBD2F4OCQXTJYNVUFXOWGAPA3OQBZPPZUINN7VITCKOAVXRG4T \
+  --author CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY \
+  --verifier CBV6XVWKCCQ6QKRB4VKSKKRSNUVPBFWKSBMKDLPXEMKTYH5CJ3N52264 --rule-id 2 \
+  --receipt nido-factory-v0.2.0-publish-receipt.json --dry-run
+# the dry run simulates with the signed authorization; drop --dry-run to send
+unset PERCH_CI_KEY
+gh release upload nido-factory-v0.2.0 nido-factory-v0.2.0-publish-receipt.json --repo nidohq/nido
 ```
 
-**Testnet, through GitHub.** Instead of the publish above:
-1. Set the repository variable `NIDO_AUTHOR_ADDRESS` to `CA5XA53M…`.
-2. Create the `testnet` environment (it doesn't exist yet) with the secret
-   `NIDO_CI_PUBLISH_SECRET_KEY`, `GCYKIEDE…`'s seed.
-3. Dispatch `release.yml` with `publish_tag: nido-factory-v0.2.0`.
+`perch-deploy publish` first reads `fetch_hash`: it does nothing if 0.2.0 is
+already published with these bytes, and refuses if 0.2.0 is published with
+other bytes.
 
-As built, this route fails for 0.2.0. The pinned `registry-publish.yml`
-refuses an asset whose wasm `binver` meta differs from the version, and the
-0.2.0 asset has no `binver` meta. The local route passes the version
-explicitly, so it isn't affected. To publish 0.2.0 through GitHub, a release
-has to be built with `binver`, which is a change to the release workflow.
-
-**Testnet deploy.** This step is the same after either route. Run it from a
-checkout of `main` with the Perch commit the release pins, as the registry's
-manager (`GAMPJROH…`):
+**Testnet deploy.** Run it from a checkout of `main` with the Perch commit
+the release pins, as the registry's manager (`GAMPJROH…`):
 
 ```sh
-git submodule update --init
 STELLAR_NETWORK=testnet just perch-infra
 stellar registry fetch-hash nido/nido-factory --version 0.2.0 --source-account <GAMPJROH identity> --network testnet
 # 0d621625421f7029790ef9f2f06dad412529e5188b90993e8d2a29d34e382305
@@ -316,32 +303,57 @@ just check-factory testnet   # wasm, verifier, admin, manager, fee budget and ac
 
 Then do step 8 and commit the record.
 
+**Later releases, through CI.** This is one-time setup in the repository
+settings:
+1. Set the repository variable `NIDO_AUTHOR_ADDRESS` to
+   `CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY`.
+2. Create the `testnet` environment, with deployment branches limited to
+   `main`. It holds the secret `NIDO_CI_PUBLISH_SECRET_KEY`, the
+   `GCYKIEDE…` delegate's seed.
+3. Keep the delegate funded: it pays for every publish. It holds about
+   9,086 testnet XLM.
+4. Watch the `ci-publish` rule's expiry, ledger 6,999,998 (about 36 days
+   from ledger 6,371,007).
+   - Renew it by re-applying the author's policy document with a later
+     `not-after-ledger` on `ci-publish`. The admin key signs:
+     `PERCH_ADMIN_KEY=… "$PD" "${NET[@]}" apply --account
+     CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY --doc
+     <author doc>.json` (`--dry-run` first).
+   - The document is the one the Perch registry bootstrap applied
+     (`create-author --project nido`).
+
+Then `release.yml` publishes each new `nido-factory` release on merge, with
+a receipt. As set up today it would refuse every release: the pinned
+`registry-publish.yml` checks the wasm's `binver` meta against the version,
+and the scaffold build (0.2.0's included) embeds no `binver`. CI publishing
+works only once the release build embeds it, through `builder: stellar` in
+`release.yml` or a fix to the shared build workflow. Either is a workflow
+change.
+
 **Mainnet.** The mainnet `nido` registry is ready:
 - `nido-factory` is bound to the mainnet Nido author at `0.0.0`;
-- the author's `ci-publish` delegate holds about 78 XLM, enough for an upload
-  and a publish;
+- the author has the same two rules;
 - `nido/factory` is unregistered.
 
 What's missing is a mainnet build. A testnet release compiles in the testnet
 account pin, and `release.yml` neither builds for mainnet nor publishes there.
 Build from a checkout whose `vendor/perch` carries the mainnet stack the
-factory is for (the 7c635e8 re-pin), publish that build (not attested), then
-deploy it. `ADMIN`/`MANAGER` are set as §3 requires:
+factory is for (the 7c635e8 re-pin), publish that build (not attested) under
+`admin-registry`, then deploy it. `ADMIN`/`MANAGER` are set as §3 requires:
 
 ```sh
-git submodule update --init
 STELLAR_NETWORK=mainnet just perch-infra   # writes the mainnet account pin
 just build-contracts
-W=target/wasm32v1-none/contract/nido_factory.wasm; H=$(shasum -a 256 "$W" | cut -c1-64); echo "$H"
-SA=~/.local/stellar-aha/stellar   # the fork installed above
+W=target/wasm32v1-none/contract/nido_factory.wasm; shasum -a 256 "$W"
+PD=vendor/perch/target/release/perch-deploy
 M=(--rpc-url <mainnet RPC> --network-passphrase "Public Global Stellar Network ; September 2015")
-read -rs STELLAR_SIGN_WITH_KEY   # GCU2TBV6…'s S… seed
-export STELLAR_SIGN_WITH_KEY STELLAR_ACCOUNT="$STELLAR_SIGN_WITH_KEY"
-"$SA" contract upload --wasm "$W" "${M[@]}"   # prints $H
-"$SA" contract invoke --id CDPA3SYNH3V46LYCFM4ORMOUK42AY2N7V7GHPPMQUXCTNWVY2DH4Y5RQ "${M[@]}" -- \
-  publish_hash --wasm_name nido-factory --author CAYA6GYN4W2IKNYTUNDVJJNATHJL4NO2OYI2ZWTZGAOL6OEDJHZY2XGP \
-  --wasm_hash "$H" --version 0.2.0
-unset STELLAR_SIGN_WITH_KEY STELLAR_ACCOUNT
+read -rs PERCH_CI_KEY && export PERCH_CI_KEY   # GAMPJROH…'s S… seed
+"$PD" "${M[@]}" publish --wasm "$W" --wasm-name nido-factory --binver 0.2.0 \
+  --registry CDPA3SYNH3V46LYCFM4ORMOUK42AY2N7V7GHPPMQUXCTNWVY2DH4Y5RQ \
+  --author CAYA6GYN4W2IKNYTUNDVJJNATHJL4NO2OYI2ZWTZGAOL6OEDJHZY2XGP \
+  --verifier CBOMBLOC5AB7YEHCEVMRFUFXV6UBEOP6IZJKA2PIWV32N3SSGS35AS6P --rule-id 2 \
+  --receipt nido-factory-v0.2.0-mainnet-publish-receipt.json --dry-run   # then without --dry-run
+unset PERCH_CI_KEY
 VERSION=0.2.0 ADMIN=<admin account> MANAGER=<manager account, or omit> just deploy-factory <GAMPJROH identity> mainnet
 just check-factory mainnet   # lands at CBLI7MQOMRXPWNHV2I6VG2BUOWHGDARYTYEXQBGTNKTKWZPWDGT5Y7L5
 ```
@@ -489,9 +501,10 @@ mainnet can't promote these bytes.
 
 To publish an existing tag again (a transient RPC failure, or a release that
 merged before the secrets existed), dispatch `release.yml` with
-`publish_tag`. It builds and tags nothing. For 0.2.0 that publish fails as
-built; §2.2 "Publishing `nido-factory` 0.2.0" says why and gives the local
-route.
+`publish_tag`. It builds and tags nothing. 0.2.0 was published by hand
+instead, under a one-time exception, and CI publishing first needs a
+release build that embeds `binver`. §2.2 "Publishing `nido-factory` 0.2.0"
+has both.
 
 **Upgrade.** Dispatch `upgrade-factory.yml` with a published version (empty
 for the latest). It runs `registry-upgrade`: the registry's
