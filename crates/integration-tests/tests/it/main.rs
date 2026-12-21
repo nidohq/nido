@@ -5,6 +5,7 @@ mod auth_digest_dialects;
 mod config_hash_vectors;
 mod contract_verifier;
 mod costs;
+mod create_and_enroll;
 mod factory_governance;
 mod fee_budget;
 mod multisig_recovery;

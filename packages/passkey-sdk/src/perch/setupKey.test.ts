@@ -1,7 +1,13 @@
 import { Buffer } from 'buffer';
 import { Keypair, Networks, StrKey } from '@stellar/stellar-sdk';
 import { describe, expect, it } from 'vitest';
-import { setupBindingDigest, setupPublicKey, signSetupBinding } from './setupKey';
+import {
+  setupBindingDigest,
+  setupEnrollBindingDigest,
+  setupPublicKey,
+  signSetupBinding,
+  signSetupEnrollBinding,
+} from './setupKey';
 
 const FACTORY = StrKey.encodeContract(Buffer.alloc(32, 7));
 const KEY = new Uint8Array(65).fill(4);
@@ -36,5 +42,26 @@ describe('setup key', () => {
     expect(setupBindingDigest(Networks.TESTNET, FACTORY, new Uint8Array(65).fill(5)).toString('hex')).not.toBe(digest);
     expect(setupBindingDigest(Networks.TESTNET, otherFactory, KEY).toString('hex')).not.toBe(digest);
     expect(setupBindingDigest(Networks.PUBLIC, FACTORY, KEY).toString('hex')).not.toBe(digest);
+  });
+
+  // The factory's own computation of `create_and_enroll`'s binding
+  // (contracts/factory `the_enroll_binding_message_is_pinned`), and the
+  // signature it accepts
+  // (`the_wallets_enroll_signature_creates_and_enrolls_the_account`).
+  it("signs create_and_enroll's binding message", () => {
+    const digest = setupEnrollBindingDigest(Networks.TESTNET, FACTORY, KEY);
+    expect(digest.toString('hex')).toBe('efd95bbfa8b4bb3fdf31d62ae4e0c1eba22b2e43b710df3c80e715c9570d358b');
+    const sig = signSetupEnrollBinding(SECRET, Networks.TESTNET, FACTORY, KEY);
+    expect(sig.toString('hex')).toBe(
+      'c2754357abd9b2c8d513f2e89deaede449c28ea22f61d864a3b58ebd976f38e7' +
+        '326c603f94e7a3443449568bcdecd696e25d05fc77247b81dd80e07257e2890a',
+    );
+  });
+
+  // A signature over one entry point's binding is not one over the other's.
+  it("keeps create_account's and create_and_enroll's bindings apart", () => {
+    expect(setupEnrollBindingDigest(Networks.TESTNET, FACTORY, KEY).toString('hex')).not.toBe(
+      setupBindingDigest(Networks.TESTNET, FACTORY, KEY).toString('hex'),
+    );
   });
 });

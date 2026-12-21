@@ -177,7 +177,12 @@ Not done by the script:
    deploys a registry instance and registers names). The wallet uses the
    deployment's factory, so the registry name matters only to builds without
    one and to off-chain discovery.
-9. **Smoke test:** create an account and check its `infra()` and admin rule,
+9. For one-step setup, have the admin pin the network's fee budget:
+   `pin_fee_budget(<perch-fee-budget>)`. The script does not, so until then
+   `fee_budget()` is none, `create_and_enroll` is refused, and the wallet
+   keeps the stepped setup (`packages/frontend/src/lib/feeAccount/onestep.ts`
+   `takesOnestep`, which also needs no manager).
+10. **Smoke test:** create an account and check its `infra()` and admin rule,
    then run §1's testnet specs.
 
 ### 2.3 Front end
@@ -307,9 +312,10 @@ Who can change what Nido's users depend on, at this revision:
 | --- | --- | --- | --- | --- |
 | The account code new accounts get (the `perch-account` whose hash the factory pins) | Factory admin | `upgrade(<factory wasm hash>)`; the new factory wasm brings its own pinned account hash | None in the factory; the admin account's (below) | Factory event `upgraded` |
 | The verifier new accounts' passkeys name | Factory admin | `pin_verifier(<verifier>)` | The admin account's | Factory event `verifier_pinned` |
+| The fee budget `create_and_enroll` enrolls new accounts in | Factory admin | `pin_fee_budget(<perch-fee-budget>)` | The admin account's | Factory event `fee_budget_pinned`; `fee_budget()` |
 | Who may create an account | Factory admin | `set_manager(<manager>)`, or `set_manager(None)` to let anyone | The admin account's | Factory event `manager_changed`; `manager()` |
 | Who the factory admin is | Factory admin | `set_admin` | The admin account's | Factory event `admin_changed` |
-| Which accounts are created | The manager, if one is set | Its authorization of each `create_account` | None | Factory event `account_created` |
+| Which accounts are created | The manager, if one is set | Its authorization of each `create_account` or `create_and_enroll` | None | Factory event `account_created` |
 | Whose passkey an account gets | Only the holder of that account's setup key | The setup key's signature over the passkey (F6) | n/a | `account_created` carries the setup key and passkey |
 | An existing account's code, rules, or verifier | Only that account | Its own `schedule_upgrade` / `execute_upgrade` and `apply_doc` | Seven days for an upgrade (U1) | The account's own events |
 | The registry's `verifier` and `factory` names, and the registry itself | The registry owner key | The registry's own entry points | None in Nido's control | Registry address changes (B2). Off the account-creation path for a pinned factory (F5) |

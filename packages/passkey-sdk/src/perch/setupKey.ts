@@ -11,12 +11,19 @@
  * (the relayer, a mempool watcher, the factory's manager) can't put another
  * passkey at the address; only the holder of the secret can, so the wallet
  * signs once the passkey exists and then forgets the secret.
+ *
+ * `create_and_enroll` (the same account, with its first document and fee
+ * budget in the same call) takes a signature over its own binding,
+ * {@link setupEnrollBindingDigest}: a pending combined call's signature can't
+ * be lifted into a `create_account` that creates the account unenrolled
+ * first.
  */
 
 import { Buffer } from 'buffer';
 import { hash, Keypair, StrKey } from '@stellar/stellar-sdk';
 
 const BIND_DOMAIN = 'nido/bind/v1';
+const ENROLL_BIND_DOMAIN = 'nido/bind-enroll/v1';
 
 function setupKeypair(secret: Uint8Array): Keypair {
   if (secret.length !== 32) throw new Error('A setup secret is 32 bytes');
@@ -34,11 +41,23 @@ export function setupPublicKey(secret: Uint8Array): Buffer {
  * `sha256("nido/bind/v1" || network_id || factory_id || key)`.
  */
 export function setupBindingDigest(networkPassphrase: string, factory: string, key: Uint8Array): Buffer {
+  return bindingDigest(BIND_DOMAIN, networkPassphrase, factory, key);
+}
+
+/**
+ * What the setup key signs for `create_and_enroll`:
+ * `sha256("nido/bind-enroll/v1" || network_id || factory_id || key)`.
+ */
+export function setupEnrollBindingDigest(networkPassphrase: string, factory: string, key: Uint8Array): Buffer {
+  return bindingDigest(ENROLL_BIND_DOMAIN, networkPassphrase, factory, key);
+}
+
+function bindingDigest(domain: string, networkPassphrase: string, factory: string, key: Uint8Array): Buffer {
   if (key.length !== 65) throw new Error('A passkey public key is 65 bytes');
   return Buffer.from(
     hash(
       Buffer.concat([
-        Buffer.from(BIND_DOMAIN),
+        Buffer.from(domain),
         hash(Buffer.from(networkPassphrase)),
         StrKey.decodeContract(factory),
         Buffer.from(key),
@@ -56,4 +75,15 @@ export function signSetupBinding(
   key: Uint8Array,
 ): Buffer {
   return Buffer.from(setupKeypair(secret).sign(setupBindingDigest(networkPassphrase, factory, key)));
+}
+
+/** `create_and_enroll`'s `setup_sig`: the setup key's signature over
+ *  {@link setupEnrollBindingDigest}. */
+export function signSetupEnrollBinding(
+  secret: Uint8Array,
+  networkPassphrase: string,
+  factory: string,
+  key: Uint8Array,
+): Buffer {
+  return Buffer.from(setupKeypair(secret).sign(setupEnrollBindingDigest(networkPassphrase, factory, key)));
 }

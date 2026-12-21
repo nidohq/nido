@@ -83,9 +83,10 @@ Every box here is checked before mainnet.
     (which replaces the pinned account hash and the pin together) or
     repin.
   - **The factory admin is a smart account that enforces a 24-hour delay.**
-    The factory takes `upgrade`, `pin_verifier`, `set_manager`, and
-    `set_admin` from its admin at once and announces each (`upgraded`,
-    `verifier_pinned`, `manager_changed`, `admin_changed`;
+    The factory takes `upgrade`, `pin_verifier`, `pin_fee_budget`,
+    `set_manager`, and `set_admin` from its admin at once and announces each
+    (`upgraded`, `verifier_pinned`, `fee_budget_pinned`, `manager_changed`,
+    `admin_changed`;
     SECURITY_INVARIANTS F4). The delay is the admin account's: every
     factory change is announced at least 24 hours (17,280 ledgers) before
     the admin makes it, its signers can cancel in that window, and no single

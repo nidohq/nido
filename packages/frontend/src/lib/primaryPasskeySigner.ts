@@ -405,6 +405,47 @@ export async function signAndSubmit(args: {
 }
 
 /**
+ * Sign a prepared one-step setup (`feeAccount/onestep.ts`) with the new
+ * account's passkey, one ceremony, and have its fee account `feeKey` submit
+ * and pay it. The account does not exist yet: its auth entry is checked by
+ * the constructor's admin rule, id 0, for each of its `contexts`, in the
+ * account's `addr_oz_v1` digest (Perch account interface 5). `prf` asks the
+ * same ceremony for a PRF output (a hybrid account's second read), handed
+ * to `prf.use` before anything is sent.
+ */
+export async function submitCreateAndEnroll(args: {
+  account: string;
+  prepared: { tx: Transaction; entry: xdr.SorobanAuthorizationEntry; latestLedger: number; contexts: number };
+  webauthnVerifier: string;
+  feeKey: Keypair;
+  prf?: PrfRequest;
+  onProgress?: Progress;
+}): Promise<{ hash: string }> {
+  const cred = loadCredential(args.account);
+  if (!cred) throw new Error(NO_DEVICE_PASSKEY);
+  const { prepared } = args;
+  const offset = signatureExpirationOffset('classic');
+  const ruleIds = new Array<number>(prepared.contexts).fill(0);
+  const payload = buildAuthHash(prepared.entry, NETWORK_PASSPHRASE, prepared.latestLedger, offset);
+  const challenge = computeAuthDigest(args.account, payload, ruleIds, 'addr_oz_v1');
+  args.onProgress?.({ phase: 'sign' });
+  const { signature, prfOutput } = await passkeyCeremony(challenge, cred.credentialId, args.prf?.salt);
+  await args.prf?.use(prfOutput);
+  const signed = injectPasskeySignature(
+    prepared.tx,
+    signature,
+    args.webauthnVerifier,
+    hex2buf(cred.publicKey),
+    prepared.latestLedger,
+    offset,
+    ruleIds,
+  );
+  args.onProgress?.({ phase: 'confirm' });
+  const sent = await classicSubmitAndPoll(signed, args.feeKey, new rpc.Server(RPC_URL));
+  return { hash: sent.hash };
+}
+
+/**
  * Apply `doc` to `account` with this browser's passkey, through perch-js's
  * apply lifecycle (`perch.applyDocument`, stellar-registry/perch#108): one
  * consistent read of the account, the frozen-account and document-limit

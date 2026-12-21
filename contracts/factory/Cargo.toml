@@ -4,7 +4,7 @@ name = "nido-factory"
 # merge, .github/workflows/release.yml tags nido-factory-v<version>, builds it
 # with an attestation and publishes it to the testnet `nido` registry
 # (docs/RUNBOOKS.md §2.5).
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 license.workspace = true
 publish = false
