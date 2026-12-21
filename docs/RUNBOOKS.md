@@ -169,8 +169,11 @@ the 0.2.0 factory are under "Deploying the 0.2.0 factory" below):
    the commits it was deployed from.
 
 If any step after 4 fails, the script stops and names the factory and the
-step. `nido/factory` already names it, so finish the remaining steps by
-hand (the commands below) instead of deploying again.
+step. `nido/factory` already names it, so it can't be deployed again: run
+the same command again. The script sees the name resolve to
+`EXPECTED_FACTORY`, skips the deploy, and does only the steps whose read-back
+differs (fee budget, admin) before writing the record. The same holds when
+the deploy call itself fails after its transaction landed.
 
 Two checks hold the record to the truth. `deployment.test.ts` fails unless
 the record's account and verifier are the manifest's `perch-account` and

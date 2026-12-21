@@ -107,10 +107,12 @@ cloudflare-deploy: build-astro
 dev: build-ts
     (cd packages/frontend; PUBLIC_STELLAR_NETWORK=testnet npm run dev)
 
-# Deploy Nido's factory around Perch's deployed account, pin Perch's
-# WebAuthn verifier and the network's fee budget, and write its record
-# (packages/passkey-sdk/src/perch/factory.<network>.json). Registers no name.
-# See scripts/deploy-factory.sh.
+# Deploy the published nido-factory release VERSION (required env, e.g.
+# VERSION=0.2.0) as `nido/factory` from the network's nido registry, around
+# Perch's deployed account: pin Perch's WebAuthn verifier and the network's
+# fee budget, and write its record
+# (packages/passkey-sdk/src/perch/factory.<network>.json). Rerunning the same
+# command resumes a deploy that stopped. See scripts/deploy-factory.sh.
 deploy-factory identity network="testnet":
     ./scripts/deploy-factory.sh {{identity}} {{network}}
 
