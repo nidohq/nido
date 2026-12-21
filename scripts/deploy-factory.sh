@@ -84,7 +84,7 @@
 #                  the factory without one, so the wallet keeps the stepped
 #                  setup). Pinned before the hand-over, so ADMIN never signs.
 #   VERSION        The published `nido-factory` version to deploy
-#                  (required, e.g. 0.2.0).
+#                  (required, e.g. 0.2.1).
 #   REGISTRY_NAME, CONTRACT_NAME, WASM_NAME, EXPECTED_FACTORY
 #                  For a rehearsal only (default: nido, factory, nido-factory,
 #                  and the network's named-deploy address below). The address
@@ -129,7 +129,7 @@ ADMIN="${ADMIN:-$DEPLOYER}"
 MANAGER="${MANAGER:-}"
 [ -z "$MANAGER" ] || [[ "$MANAGER" =~ ^[GC][A-Z2-7]{55}$ ]] || die "MANAGER '$MANAGER' is not an address"
 VERSION="${VERSION:-}"
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "set VERSION to the published nido-factory version to deploy (e.g. 0.2.0)"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "set VERSION to the published nido-factory version to deploy (e.g. 0.2.1)"
 # Where the factory is deployed from and registered: the network's `nido`
 # registry (root -> nido), as `factory`, from the `nido-factory` releases.
 # EXPECTED_FACTORY is the named deploy's address, from_address(<nido
@@ -208,7 +208,7 @@ else
     trap deploy_failed ERR
     deployed="$(stellar registry deploy --contract-name "$REGISTRY_NAME/$CONTRACT_NAME" \
         --wasm-name "$REGISTRY_NAME/$WASM_NAME" --version "$VERSION" "${NET[@]}" -- \
-        --admin "$DEPLOYER" --verifier "\"$VERIFIER\"" ${MANAGER_ARG[@]+"${MANAGER_ARG[@]}"})"
+        --admin "$DEPLOYER" --verifier "$VERIFIER" ${MANAGER_ARG[@]+"${MANAGER_ARG[@]}"})"
     trap - ERR
     FACTORY="$(grep -oE 'C[A-Z2-7]{55}' <<<"$deployed" | tail -1 || true)"
     [ -n "$FACTORY" ] || die "deploy returned '$deployed'; run the same command again, which resumes if the name is registered"

@@ -118,7 +118,7 @@ publish-factory network version *flags:
     ./scripts/publish-factory.sh {{network}} --version {{version}} {{flags}}
 
 # Deploy the published nido-factory release VERSION (required env, e.g.
-# VERSION=0.2.0) as `nido/factory` from the network's nido registry, around
+# VERSION=0.2.1) as `nido/factory` from the network's nido registry, around
 # Perch's deployed account: pin Perch's WebAuthn verifier and the network's
 # fee budget, and write its record
 # (packages/passkey-sdk/src/perch/factory.<network>.json). Rerunning the same

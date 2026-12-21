@@ -128,7 +128,7 @@ Before using a manifest:
 (or `just deploy-factory`) deploys a published `nido-factory` release from
 the network's `nido` registry as the named contract `nido/factory`, and does
 steps 1–7 and checks each (the commands for
-the 0.2.0 factory are under "Deploying the 0.2.0 factory" below):
+the 0.2.1 factory are under "Deploying the 0.2.1 factory" below):
 
 1. Check that the staged account wasm (from `just perch-infra`) is the
    manifest's `perch-account` (`accountWasmHash`), install it, and read the
@@ -143,7 +143,7 @@ the 0.2.0 factory are under "Deploying the 0.2.0 factory" below):
 3. Know the address in advance. The registry deploys a named contract from
    itself with salt `sha256(<name>)`, so the address is
    `from_address(<nido registry>, sha256("factory"))` on the network, the
-   script's `EXPECTED_FACTORY` (see "Deploying the 0.2.0 factory").
+   script's `EXPECTED_FACTORY` (see "Deploying the 0.2.1 factory").
 4. `stellar registry deploy` the release as `nido/factory` with the paying
    identity as its admin, Perch's WebAuthn verifier pinned, and `MANAGER`,
    if set, as the address that must authorize every `create_account` (none
@@ -202,7 +202,7 @@ Not done by the script:
 10. **Smoke test:** create an account and check its `infra()` and admin rule,
    then run §1's testnet specs.
 
-#### Deploying the 0.2.0 factory
+#### Deploying the 0.2.1 factory
 
 The factory's address is known before the deploy: a named deploy from the
 `nido` registry lands at `from_address(<nido registry>, sha256("factory"))`.
@@ -216,7 +216,7 @@ The same derivation gives the testnet `nido` registry itself from the root
 registry (`CAAXJETK…`) and `"nido"`. Each registry's manager (`GAMPJROH…`)
 must authorize a new name, so run the deploy with that identity.
 
-##### Publishing `nido-factory` 0.2.0
+##### Publishing `nido-factory` 0.2.1
 
 `nido-factory` is bound to the Nido author smart account in each `nido`
 registry, so only that account can publish a version of it. Two of the
@@ -227,11 +227,15 @@ account's rules can authorize a publish on that registry:
 | testnet | `CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY` | verifier `CBV6XVWKCCQ6QKRB4VKSKKRSNUVPBFWKSBMKDLPXEMKTYH5CJ3N52264` | `GCYKIEDE4YNEPLSSS5THRX4NOQDWYVZH7U6QL2WLAXQECSDTD7AX2X7C`, 6,999,998 |
 | mainnet | `CAYA6GYN4W2IKNYTUNDVJJNATHJL4NO2OYI2ZWTZGAOL6OEDJHZY2XGP` | verifier `CBOMBLOC5AB7YEHCEVMRFUFXV6UBEOP6IZJKA2PIWV32N3SSGS35AS6P` | `GCU2TBV6HOCGBEOJSXHLI3LQWIMGMN7KFMI6YIH74RMMQB6VQGT6RXHE`, 71,429,999 |
 
-0.2.0 is published by hand, once, signed with the author's admin key under
+0.2.1 is published by hand, once, signed with the author's admin key under
 `admin-registry`, as a one-time exception to publishing through the release
 workflow. That's why it has no CI publish receipt; the publish script writes a
 receipt for the hand publish instead. Every later release publishes through
-`release.yml` under `ci-publish`.
+`release.yml` under `ci-publish`. 0.2.0 is not published to either registry.
+
+0.2.1 must be merged and released first (tag `nido-factory-v0.2.1`, with its
+attested asset on the GitHub release): the steps below publish and deploy
+that asset.
 
 `scripts/publish-factory.sh` (`just publish-factory <network> <version>`)
 publishes a release this way. It:
@@ -252,28 +256,27 @@ The version is explicit, so the release's `binver` meta plays no part.
 publish --dry-run`). Either run prints a JSON summary; a real publish also
 writes the receipt CI would have attached.
 
-The factory wasm is the same on both networks. Its account hash
-(`284d940a…`) is the account both Perch manifests name, and that code is
-installed on both networks. The only network-specific value compiled in is
-a fallback registry address (testnet's `unverified` registry). The factory
-consults it only to look up a verifier when none is pinned, and every
-deploy pins one as a constructor argument. So the attested 0.2.0 asset is
-published to both `nido` registries.
+The factory wasm is the same on both networks. 0.2.1 compiles in no
+registry or other network-specific address: the verifier is a required
+constructor argument. Its only pin is the account hash (`284d940a…`), the
+account both Perch manifests name, and that code is installed on both
+networks. So the one attested 0.2.1 asset is published to both `nido`
+registries, with no separate mainnet build.
 
 **Testnet.** Run from a checkout of `main`, after `git submodule update
 --init`:
 
 ```sh
-just publish-factory testnet 0.2.0 --plan   # verifies the asset and the rule, prints the fee, sends nothing
-just publish-factory testnet 0.2.0          # prompts for GAMPJROH…'s seed, publishes, reads it back
-gh release upload nido-factory-v0.2.0 nido-factory-v0.2.0-testnet-publish-receipt.json --repo nidohq/nido
+just publish-factory testnet 0.2.1 --plan   # verifies the asset and the rule, prints the fee, sends nothing
+just publish-factory testnet 0.2.1          # prompts for GAMPJROH…'s seed, publishes, reads it back
+gh release upload nido-factory-v0.2.1 nido-factory-v0.2.1-testnet-publish-receipt.json --repo nidohq/nido
 ```
 
 Then deploy it as `nido/factory`, as the registry's manager (`GAMPJROH…`):
 
 ```sh
 STELLAR_NETWORK=testnet just perch-infra
-VERSION=0.2.0 just deploy-factory <GAMPJROH identity> testnet
+VERSION=0.2.1 just deploy-factory <GAMPJROH identity> testnet
 stellar registry fetch-contract-id nido/factory --source-account <GAMPJROH identity> --network testnet
 # CDBBWEHI5EGPOBWUJOCD2HVJVV7ID5GLMDCCO2C3QZX5LWHACAHDAKKI
 just check-factory testnet
@@ -291,11 +294,11 @@ another, and the script refuses the asset against it. `ADMIN`/`MANAGER` are
 set as §3 requires:
 
 ```sh
-just publish-factory mainnet 0.2.0 --plan
-just publish-factory mainnet 0.2.0
-gh release upload nido-factory-v0.2.0 nido-factory-v0.2.0-mainnet-publish-receipt.json --repo nidohq/nido
+just publish-factory mainnet 0.2.1 --plan
+just publish-factory mainnet 0.2.1
+gh release upload nido-factory-v0.2.1 nido-factory-v0.2.1-mainnet-publish-receipt.json --repo nidohq/nido
 STELLAR_NETWORK=mainnet just perch-infra
-VERSION=0.2.0 ADMIN=<admin account> MANAGER=<manager account, or omit> just deploy-factory <GAMPJROH identity> mainnet
+VERSION=0.2.1 ADMIN=<admin account> MANAGER=<manager account, or omit> just deploy-factory <GAMPJROH identity> mainnet
 just check-factory mainnet   # lands at CBLI7MQOMRXPWNHV2I6VG2BUOWHGDARYTYEXQBGTNKTKWZPWDGT5Y7L5, fee budget CDCSYF3K…GFJV
 ```
 
@@ -329,7 +332,7 @@ settings:
 Then `release.yml` publishes each new `nido-factory` release on merge, with
 a receipt. As set up today it would refuse every release: the pinned
 `registry-publish.yml` checks the wasm's `binver` meta against the version,
-and the scaffold build (0.2.0's included) embeds no `binver`. CI publishing
+and the scaffold build (0.2.1's included) embeds no `binver`. CI publishing
 works only once the release build embeds it, through `builder: stellar` in
 `release.yml` or a fix to the shared build workflow. Either is a workflow
 change.
@@ -359,7 +362,7 @@ On mainnet the wallet doesn't use the pin yet: mainnet builds don't pay from
 a fee account (`PUBLIC_FEE_ACCOUNT` is testnet-only), so new accounts there
 keep the relayer path until fee accounts ship on mainnet.
 
-#### Rolling out the 0.2.0 factory
+#### Rolling out the 0.2.1 factory
 
 Testnet first, so the wallet on test.nido.fyi and every PR preview set
 accounts up in one step, then mainnet. Until step 3, PR previews already
@@ -476,9 +479,9 @@ mainnet `nido` registry (§2.2).
 
 To publish an existing tag again (a transient RPC failure, or a release that
 merged before the secrets existed), dispatch `release.yml` with
-`publish_tag`. It builds and tags nothing. 0.2.0 was published by hand
+`publish_tag`. It builds and tags nothing. 0.2.1 is published by hand
 instead, under a one-time exception, and CI publishing first needs a
-release build that embeds `binver`. §2.2 "Publishing `nido-factory` 0.2.0"
+release build that embeds `binver`. §2.2 "Publishing `nido-factory` 0.2.1"
 has both.
 
 **Upgrade.** Dispatch `upgrade-factory.yml` with a published version (empty
@@ -495,7 +498,7 @@ environment.
 - The Nido author, `CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY`
   (`deployer(GAMPJROH…, sha256("nido-author"))`). Its `ci-publish` rule lets
   a delegate sign `publish` and `publish_hash` on the `nido` registry; §2.2
-  "Publishing `nido-factory` 0.2.0" names the delegate, the ledger the rule
+  "Publishing `nido-factory` 0.2.1" names the delegate, the ledger the rule
   ends at, and how to renew it.
 - `nido-factory` bound to that author at version `0.0.0`, so the first
   release needs no manager signature.

@@ -28,7 +28,7 @@
 #      without the key in the build's environment.
 #
 # The version is always explicit: the registry records VERSION, not the wasm's
-# `binver` meta (0.2.0's asset has none).
+# `binver` meta (0.2.1's asset has none).
 #
 # Prints one JSON line on stdout: {network, registry, author, wasm_name,
 # version, sha256, source, status, receipt, txs: [{op, fee_stroops}]}.
