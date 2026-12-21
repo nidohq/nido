@@ -532,7 +532,7 @@ pub fn world() -> World {
     env.register_at(
         &factory,
         FACTORY_WASM,
-        (admin, Some(verifier.clone()), None::<Address>),
+        (admin, verifier.clone(), None::<Address>),
     );
     env.deployer().upload_contract_wasm(PERCH_ACCOUNT_WASM);
 

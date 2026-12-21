@@ -143,8 +143,7 @@ Before using a manifest:
    WebAuthn verifier pinned, and `MANAGER`, if set, as the address that must
    authorize every `create_account` (none by default; testnet keeps none, so
    creation stays permissionless there). All three are constructor
-   arguments. From the first account on, the registry is off the
-   account-creation path (F5).
+   arguments, and the factory consults no registry for any of them (F5).
 5. Read the verifier pin, the manager, and the account hash the factory
    deploys (`account_wasm_hash`) back, and check the hash against the
    manifest.
