@@ -1,8 +1,8 @@
 use admin_sep::Administratable;
 use soroban_sdk::{
     address_payload::AddressPayload, contract, contracterror, contractevent, contractimpl,
-    contracttype, deploy::DeployerWithAddress, panic_with_error, token::TokenClient, Address,
-    Bytes, BytesN, Env, String, Symbol,
+    contracttype, deploy::DeployerWithAddress, token::TokenClient, Address, Bytes, BytesN, Env,
+    String, Symbol,
 };
 use soroban_sdk_tools::{contractstorage, InstanceItem};
 use stellar_accounts::smart_account::Signer;
@@ -351,10 +351,8 @@ impl Contract {
         setup_sig: BytesN<64>,
         doc: Option<Bytes>,
         enrollment: Enrollment,
-    ) -> Address {
-        let Some(fee_budget) = Config::get_fee_budget(e) else {
-            panic_with_error!(e, FactoryError::NoFeeBudget)
-        };
+    ) -> Result<Address, FactoryError> {
+        let fee_budget = Config::get_fee_budget(e).ok_or(FactoryError::NoFeeBudget)?;
         let account = Self::deploy(e, setup_pk, key, &setup_sig, ENROLL_BIND_DOMAIN);
         account.require_auth();
         if let Some(doc) = doc {
@@ -381,7 +379,7 @@ impl Contract {
             &enrollment.cap,
             &enrollment.expires,
         );
-        account
+        Ok(account)
     }
 
     /// The address `create_account` deploys to for `setup_pk`.
