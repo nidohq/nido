@@ -171,7 +171,7 @@ note "release $WASM_NAME@$VERSION from $REGISTRY_NAME"
 RELEASE_HASH="$(stellar registry fetch-hash "$REGISTRY_NAME/$WASM_NAME" --version "$VERSION" "${NET[@]}" | tr -d '"' | tail -1)" || true
 [[ "$RELEASE_HASH" =~ ^[0-9a-f]{64}$ ]] || die "$REGISTRY_NAME/$WASM_NAME $VERSION is not published, or the registry could not be read (fetch-hash: '$RELEASE_HASH')"
 RELEASE_WASM="$(mktemp)"
-trap 'rm -f "$RELEASE_WASM"' EXIT
+trap 'rm -f "$RELEASE_WASM" "$_rpc_state"' EXIT
 stellar registry download "$REGISTRY_NAME/$WASM_NAME" --version "$VERSION" --out-file "$RELEASE_WASM" "${NET[@]}" >/dev/null \
     || die "downloading $REGISTRY_NAME/$WASM_NAME $VERSION from the registry failed"
 [ "$(sha256 "$RELEASE_WASM")" = "$RELEASE_HASH" ] || die "downloaded $WASM_NAME $VERSION does not hash to the published $RELEASE_HASH"
