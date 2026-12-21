@@ -433,10 +433,12 @@ import { NETWORK_LABEL } from "../../lib/network";
   import {
     docBytes,
     onestepEnrollment,
+    onestepGrant,
     onestepPlan,
     prepareOnestep,
     readFactory,
     steppedReason,
+    type FactoryReads,
     type PreparedOnestep,
   } from "../../lib/feeAccount/onestep";
   import { fundFromInvitation, invitationFundProblem, invitationStorageKey } from "../../lib/demo/inviteFund";
@@ -555,6 +557,9 @@ import { NETWORK_LABEL } from "../../lib/network";
   // minimum, from the factory's reads and a simulation of the whole call,
   // before "Fund your Nido". `false` keeps today's steps.
   let onestep = false;
+  // The factory's reads behind that decision: which create_and_enroll it
+  // has, so whether the call also makes F's grant (onestepGrant).
+  let factoryReads: FactoryReads | null = null;
   // What F must hold before setup: SETUP_FUNDING_MINIMUM for today's steps,
   // the simulated total for one-step setup.
   let setupMinimum: bigint = SETUP_FUNDING_MINIMUM;
@@ -1175,6 +1180,7 @@ import { NETWORK_LABEL } from "../../lib/network";
     const server = new rpc.Server(RPC_URL);
     const factory = await fetchFactoryAddress();
     const reads = await readFactory(factory, (c, fn) => simulateRead(server, c, fn, []));
+    factoryReads = reads;
     const stepped = steppedReason(reads, perchDeployment()?.accountWasmHash);
     if (stepped) console.info(`[nido] setting up in steps, not one call: ${stepped} (factory ${factory})`);
     const minimum = await onestepPlan(stepped === null, () => prepareSetupCall(fee, null));
@@ -1200,6 +1206,7 @@ import { NETWORK_LABEL } from "../../lib/network";
           commitment: plan.key.commitment,
         })
       : null;
+    const ledger = await latestLedgerSequence(server);
     return prepareOnestep(
       server,
       {
@@ -1208,7 +1215,8 @@ import { NETWORK_LABEL } from "../../lib/network";
         setupSecret: saltBytes(),
         key: passkeyPublicKey!,
         doc: docBytes(doc),
-        enrollment: onestepEnrollment(contractId!, fee, await latestLedgerSequence(server)),
+        enrollment: onestepEnrollment(contractId!, fee, ledger),
+        grant: factoryReads ? onestepGrant(factoryReads, ledger) : undefined,
       },
       source,
     );

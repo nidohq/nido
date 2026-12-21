@@ -166,6 +166,23 @@ pub struct Enrollment {
     pub expires: u32,
 }
 
+/// The allowance `create_and_enroll` has the fee account (`Enrollment.fee`)
+/// grant the new account over the native token: `approve(fee, account,
+/// amount, expires)`. It lets the account take back what its fee account
+/// holds, as after a recovery replaces the fee account (nido#469). The
+/// wallet asks for more than the fee account will ever hold, until the
+/// latest ledger the network lets an allowance live to.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Grant {
+    pub amount: i128,
+    pub expires: u32,
+}
+
+/// What `create_and_enroll_version` reports: 2 since it also makes the fee
+/// account's `Grant`. Factories from before have no such view.
+pub const CREATE_AND_ENROLL_VERSION: u32 = 2;
+
 /// `perch-fee-budget`'s `Config`, field for field (a `#[contracttype]`
 /// struct is encoded as a map keyed by field name).
 #[contracttype]
@@ -304,18 +321,18 @@ impl Contract {
         Self::deploy(e, setup_pk, key, &setup_sig, BIND_DOMAIN)
     }
 
-    /// `create_account`, then the new account's whole setup in the same
-    /// call: its first document `doc` (none for a passkey-only account), a
-    /// fee-budget entry on `enrollment`'s terms in the pinned fee budget,
-    /// and its allowance to that budget for the entry's cap until it
-    /// expires. All or nothing: any step that fails leaves no account.
+    /// `create_account`, then the new account's whole setup in one call:
+    /// its first document `doc` (none for a passkey-only account), an entry
+    /// on `enrollment`'s terms in the pinned fee budget, its allowance to
+    /// that budget for the entry's cap until it expires, and the fee
+    /// account's allowance to it on `grant`'s terms. All or nothing.
     ///
-    /// The account authorizes it once, right after it is deployed: its
-    /// authorization of this call covers the factory's call into it
-    /// (`apply_doc`) and its role as treasury (`open`) and allowance owner
-    /// (`approve`), so its passkey signs this call, with every argument, in
-    /// one assertion. The constructor's admin rule checks that assertion,
-    /// before `doc` lands.
+    /// The account authorizes this call, with every argument, right after
+    /// it is deployed; that covers `apply_doc`, `open` and its `approve`,
+    /// so its passkey signs once. The fee account authorizes it too, at the
+    /// root, which covers its own `approve`: as the transaction's source it
+    /// needs no signature. Only the fee account can have the factory approve
+    /// from it, only for the account created here, on the terms it signed.
     ///
     /// `setup_sig` is the setup key's signature over
     /// `sha256("nido/bind-enroll/v1" || network_id || factory_id || key)`.
@@ -329,10 +346,12 @@ impl Contract {
         setup_sig: BytesN<64>,
         doc: Option<Bytes>,
         enrollment: Enrollment,
+        grant: Grant,
     ) -> Result<Address, FactoryError> {
         let fee_budget = Config::get_fee_budget(e).ok_or(FactoryError::NoFeeBudget)?;
         let account = Self::deploy(e, setup_pk, key, &setup_sig, ENROLL_BIND_DOMAIN);
         account.require_auth();
+        enrollment.fee.require_auth();
         if let Some(doc) = doc {
             account::AccountClient::new(e, &account).apply_doc(&doc, &0, &Some(0));
         }
@@ -340,24 +359,29 @@ impl Contract {
             .deployer()
             .with_stellar_asset(Bytes::from_array(e, &NATIVE_ASSET_XDR))
             .deployed_address();
+        let fee = enrollment.fee;
         let config = BudgetConfig {
             treasury: account.clone(),
             token: token.clone(),
-            fee: enrollment.fee.clone(),
-            executor: enrollment.fee,
+            fee: fee.clone(),
+            executor: fee.clone(),
             cap: enrollment.cap,
             low: enrollment.low,
             target: enrollment.target,
             expires: enrollment.expires,
         };
         fee_budget::FeeBudgetClient::new(e, &fee_budget).open(&config);
-        TokenClient::new(e, &token).approve(
-            &account,
-            &fee_budget,
-            &enrollment.cap,
-            &enrollment.expires,
-        );
+        let token = TokenClient::new(e, &token);
+        token.approve(&account, &fee_budget, &enrollment.cap, &enrollment.expires);
+        token.approve(&fee, &account, &grant.amount, &grant.expires);
         Ok(account)
+    }
+
+    /// Which `create_and_enroll` this factory has: 2, the one that also
+    /// makes the fee account's `Grant`. A factory without this view has the
+    /// first, and the wallet then has the fee account grant it separately.
+    pub fn create_and_enroll_version(_e: &Env) -> u32 {
+        CREATE_AND_ENROLL_VERSION
     }
 
     /// The address `create_account` deploys to for `setup_pk`.
@@ -770,7 +794,8 @@ mod test {
                 &key(&env, 4),
                 &setup_sig,
                 &None,
-                &enrollment(&env, &fee)
+                &enrollment(&env, &fee),
+                &grant(&env),
             ),
             client.get_c_address(&pk)
         );
@@ -1288,6 +1313,15 @@ mod test {
         }
     }
 
+    /// The wallet's grant: more than a fee account will hold, until the
+    /// latest ledger an allowance may live to.
+    fn grant(env: &Env) -> Grant {
+        Grant {
+            amount: 1 << 62,
+            expires: env.ledger().max_live_until_ledger(),
+        }
+    }
+
     /// `setup`'s signature over `create_and_enroll`'s binding of `key`.
     fn sign_enroll(
         env: &Env,
@@ -1343,6 +1377,7 @@ mod test {
                 &sign_enroll(&env, &setup, &factory, &key),
                 &None,
                 &enrollment(&env, &fee),
+                &grant(&env),
             ),
             Err(Ok(FactoryError::NoFeeBudget))
         );
@@ -1368,7 +1403,7 @@ mod test {
         let terms = enrollment(&env, &fee);
         let sig = sign_enroll(&env, &setup, &factory, &key);
 
-        let account = client.create_and_enroll(&pk, &key, &sig, &None, &terms);
+        let account = client.create_and_enroll(&pk, &key, &sig, &None, &terms, &grant(&env));
         // One authorization by the account: of this call, with the open and
         // the approve beneath it.
         let auths = env.auths();
@@ -1414,7 +1449,7 @@ mod test {
                 treasury: account.clone(),
                 token: token.clone(),
                 fee: fee.clone(),
-                executor: fee,
+                executor: fee.clone(),
                 cap: terms.cap,
                 low: terms.low,
                 target: terms.target,
@@ -1423,6 +1458,44 @@ mod test {
         );
         let native = soroban_sdk::token::TokenClient::new(&env, &token);
         assert_eq!(native.allowance(&account, &budget), terms.cap);
+
+        // The fee account authorizes once too, of this same call, with only
+        // its own grant to the account beneath it, and the grant is on chain.
+        let grant = grant(&env);
+        let fees: std::vec::Vec<_> = auths.iter().filter(|(a, _)| *a == fee).collect();
+        assert_eq!(fees.len(), 1, "the fee account authorizes exactly once");
+        let (_, root) = fees[0];
+        let soroban_sdk::testutils::AuthorizedFunction::Contract((root_contract, root_fn, _)) =
+            &root.function
+        else {
+            panic!("not a contract call")
+        };
+        assert_eq!(
+            (root_contract, root_fn),
+            (&factory, &Symbol::new(&env, "create_and_enroll"))
+        );
+        let [sub] = root.sub_invocations.as_slice() else {
+            panic!("one call beneath the fee account's authorization")
+        };
+        assert_eq!(
+            sub.function,
+            soroban_sdk::testutils::AuthorizedFunction::Contract((
+                token.clone(),
+                Symbol::new(&env, "approve"),
+                soroban_sdk::vec![
+                    &env,
+                    fee.into_val(&env),
+                    account.into_val(&env),
+                    grant.amount.into_val(&env),
+                    grant.expires.into_val(&env),
+                ],
+            ))
+        );
+        assert_eq!(native.allowance(&fee, &account), grant.amount);
+        assert_eq!(
+            client.create_and_enroll_version(),
+            CREATE_AND_ENROLL_VERSION
+        );
     }
 
     /// The two entry points' setup signatures are not interchangeable: a
@@ -1444,10 +1517,10 @@ mod test {
 
         assert!(client.try_create_account(&pk, &key, &enroll_sig).is_err());
         assert!(client
-            .try_create_and_enroll(&pk, &key, &create_sig, &None, &terms)
+            .try_create_and_enroll(&pk, &key, &create_sig, &None, &terms, &grant(&env))
             .is_err());
         assert!(client.get_c_address(&pk).executable().is_none());
-        client.create_and_enroll(&pk, &key, &enroll_sig, &None, &terms);
+        client.create_and_enroll(&pk, &key, &enroll_sig, &None, &terms, &grant(&env));
     }
 
     /// With a manager set, `create_and_enroll` needs the manager's
@@ -1484,17 +1557,17 @@ mod test {
 
         env.set_auths(&[]);
         assert!(client
-            .try_create_and_enroll(&pk, &key, &sig, &None, &terms)
+            .try_create_and_enroll(&pk, &key, &sig, &None, &terms, &grant(&env))
             .is_err());
         assert!(account.executable().is_none(), "after no auth");
         assert!(client
             .mock_auths(&by(&stranger, &this_call))
-            .try_create_and_enroll(&pk, &key, &sig, &None, &terms)
+            .try_create_and_enroll(&pk, &key, &sig, &None, &terms, &grant(&env))
             .is_err());
         assert!(account.executable().is_none(), "after a stranger's auth");
 
         env.mock_all_auths();
-        client.create_and_enroll(&pk, &key, &sig, &None, &terms);
+        client.create_and_enroll(&pk, &key, &sig, &None, &terms, &grant(&env));
         assert!(env.auths().iter().any(|(a, _)| *a == manager));
     }
 }

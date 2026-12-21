@@ -221,9 +221,11 @@ export async function finishNewFeeAccount(
   const fee = kp.publicKey();
 
   if ((await liveEntryFor(account, fee, chain)) >= 0) {
-    // One-step setup opened the entry and approved the allowance: F grants
-    // the account its own, then sends it all F does not keep, net of the
-    // transfer's fee, so F ends at its keep.
+    // One-step setup opened the entry and approved the allowance, and made
+    // F's grant where the factory takes it (create_and_enroll_version 2):
+    // F grants the account its own only where that read finds none, then
+    // sends it all F does not keep, net of the transfer's fee, so F ends at
+    // its keep.
     const record = await openAndApprove(account, passkey, kp, source, { chain, store, onStep: deps.onStep });
     const amount = surplusAbove(await chain.balance(fee), FEE_ACCOUNT_KEEPS + TRANSFER_FEE);
     if (amount > 0n) await chain.invokeAs(kp, transferOperation(fee, account, amount));

@@ -8,9 +8,11 @@ import {
   createAndEnrollOperation,
   enrollmentBudgetConfig,
   enrollmentToScVal,
+  grantToScVal,
   UnexpectedSetupAuth,
   type CreateAndEnrollExpectation,
   type Enrollment,
+  type Grant,
 } from './createAndEnroll';
 import { setupPublicKey, signSetupEnrollBinding } from './setupKey';
 
@@ -125,5 +127,54 @@ describe('create_and_enroll', () => {
         rootInvocation: good().rootInvocation,
       }),
     ]);
+  });
+
+  describe('with the fee account grant (create_and_enroll_version 2)', () => {
+    const GRANT: Grant = { amount: 2n ** 62n, expires: 3_110_400 };
+    const gargs = (grant: Grant = GRANT) =>
+      createAndEnrollArgs({ factory: FACTORY, networkPassphrase: Networks.TESTNET, setupSecret: SECRET, key: KEY, doc: DOC, enrollment: ENROLLMENT, grant });
+    const gwant: CreateAndEnrollExpectation = { ...expectation(), args: gargs(), grant: GRANT };
+    const approve = (grant: Grant = GRANT, from = FEE) =>
+      inv(TOKEN, 'approve', [
+        new Address(from).toScVal(),
+        new Address(ACCOUNT).toScVal(),
+        nativeToScVal(grant.amount, { type: 'i128' }),
+        u32(grant.expires),
+      ]);
+    const account = () => entry(inv(FACTORY, 'create_and_enroll', gargs(), subs()));
+    const sourced = (root = inv(FACTORY, 'create_and_enroll', gargs(), [approve()])) =>
+      new xdr.SorobanAuthorizationEntry({ credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(), rootInvocation: root });
+
+    it('appends the grant as the sixth argument, a map keyed amount then expires', () => {
+      const a = gargs();
+      expect(a).toHaveLength(6);
+      expect(a[5]!.toXdr('base64')).toBe(grantToScVal(GRANT).toXdr('base64'));
+      const keys = (xdr.expectUnionVariant(a[5]!, 'scvMap').map ?? []).map((e) => xdr.expectUnionVariant(e.key, 'scvSymbol').sym.toString());
+      expect(keys).toEqual(['amount', 'expires']);
+      expect(args()).toHaveLength(5);
+    });
+
+    it("accepts the account's entry and then the fee account's, sourced or by address", () => {
+      expect(checkCreateAndEnrollAuth([account(), sourced()], gwant)).toEqual({ contexts: 4 });
+      const byAddress = entry(inv(FACTORY, 'create_and_enroll', gargs(), [approve()]), FEE);
+      expect(checkCreateAndEnrollAuth([account(), byAddress], gwant)).toEqual({ contexts: 4 });
+    });
+
+    it("refuses a missing, moved or different fee-account authorization", () => {
+      const refused = (auth: xdr.SorobanAuthorizationEntry[]) =>
+        expect(() => checkCreateAndEnrollAuth(auth, gwant)).toThrow(UnexpectedSetupAuth);
+      refused([account()]);
+      refused([sourced(), account()]);
+      refused([account(), sourced(), sourced()]);
+      refused([account(), entry(inv(FACTORY, 'create_and_enroll', gargs(), [approve()]), contract(9))]);
+      refused([account(), sourced(inv(FACTORY, 'create_and_enroll', gargs(), [approve({ ...GRANT, amount: GRANT.amount + 1n })]))]);
+      refused([account(), sourced(inv(FACTORY, 'create_and_enroll', gargs(), [approve(GRANT, contract(9))]))]);
+      refused([account(), sourced(inv(FACTORY, 'create_and_enroll', gargs(), []))]);
+      refused([account(), sourced(inv(FACTORY, 'create_and_enroll', gargs(), [approve(), approve()]))]);
+      refused([account(), sourced(inv(FACTORY, 'create_and_enroll', gargs(), [inv(TOKEN, 'approve', approve().function.contractFn.args, [approve()])]))]);
+      refused([account(), sourced(inv(FACTORY, 'create_and_enroll', gargs({ ...GRANT, expires: 1 }), [approve()]))]);
+      // The account's entry over a call without the grant is another call.
+      refused([entry(inv(FACTORY, 'create_and_enroll', args(), subs())), sourced()]);
+    });
   });
 });

@@ -1,8 +1,9 @@
 //! One-step onboarding: the factory's `create_and_enroll` deploys a new
 //! account, applies its first document, opens its fee-budget entry and
 //! approves the budget's allowance in one invocation, which the account's
-//! passkey authorizes with one assertion. Under ENFORCING authorization,
-//! against Perch's account and `perch-fee-budget` 0.2.0 from their wasm.
+//! passkey authorizes with one assertion, and has the fee account grant the
+//! account its allowance. Under ENFORCING authorization, against Perch's
+//! account and `perch-fee-budget` 0.2.0 from their wasm.
 //!
 //! The account's single auth entry is rooted at the factory's call (the
 //! factory requires it right after the deploy), so the assertion signs that
@@ -11,12 +12,15 @@
 //! any-contract admin rule (Perch account interface 5) checks it, once,
 //! before the document lands.
 //!
-//! The fee account is a contract-type address standing in for the wallet's
-//! G account, as in `fee_budget.rs`.
+//! The fee account's single entry is rooted at the same call (the factory
+//! requires it at the root too), with its own `approve(fee, account, ...)`
+//! beneath it. The fee account is a [`FeeAccount`], a contract account
+//! standing in for the wallet's G account, whose source-account credentials
+//! need no signature.
 
 use crate::fee_budget::{BudgetClient, Config, Status};
 use nido_integration_tests::world::{
-    world, Account, Enrollment, FactoryClient, Passkey, SetupKey, World,
+    world, Account, Enrollment, FactoryClient, FeeAccount, Grant, Passkey, SetupKey, World,
 };
 use nido_integration_tests::PERCH_FEE_BUDGET_WASM;
 use soroban_sdk::testutils::Address as _;
@@ -46,7 +50,7 @@ fn setup() -> Setup {
         .deploy();
     FactoryClient::new(&w.env, &w.factory).pin_fee_budget(&budget);
     w.env.set_auths(&[]);
-    let fee = Address::generate(&w.env);
+    let fee = w.env.register(FeeAccount, ());
     Setup {
         w,
         budget,
@@ -61,6 +65,7 @@ struct Attempt {
     owner: Passkey,
     doc: Option<Bytes>,
     terms: Enrollment,
+    grant: Grant,
 }
 
 impl Setup {
@@ -77,6 +82,16 @@ impl Setup {
             owner,
             doc,
             terms: self.terms(&self.fee),
+            grant: self.grant(),
+        }
+    }
+
+    /// The wallet's grant: more than the fee account will hold, until the
+    /// latest ledger an allowance may live to.
+    fn grant(&self) -> Grant {
+        Grant {
+            amount: 1 << 62,
+            expires: self.w.env.ledger().max_live_until_ledger(),
         }
     }
 
@@ -131,20 +146,18 @@ impl Setup {
         }
     }
 
-    /// The account's authorization tree for `create_and_enroll` with `doc`
-    /// and `terms`: the factory's call, and beneath it the calls that
-    /// require the account (`apply_doc` when there is a document, the
-    /// budget's `open`, the token's `approve`).
-    fn tree(
+    /// The factory's `create_and_enroll` call with `doc`, `terms` and
+    /// `grant`, with nothing beneath it.
+    fn call(
         &self,
         a: &Attempt,
         doc: &Option<Bytes>,
         terms: &Enrollment,
+        grant: &Grant,
     ) -> SorobanAuthorizedInvocation {
         let w = &self.w;
-        let account = self.address(a);
         let key = self.key(a);
-        let mut root = w.invocation(
+        w.invocation(
             &w.factory,
             "create_and_enroll",
             std::vec![
@@ -153,8 +166,24 @@ impl Setup {
                 w.sc(a.setup.bind_enroll(&w.env, &w.factory, &key)),
                 w.sc(doc.clone()),
                 w.sc(terms.clone()),
+                w.sc(grant.clone()),
             ],
-        );
+        )
+    }
+
+    /// The account's authorization tree for `create_and_enroll` with `doc`
+    /// and `terms` (and the attempt's grant): the factory's call, and
+    /// beneath it the calls that require the account (`apply_doc` when there
+    /// is a document, the budget's `open`, the token's `approve`).
+    fn tree(
+        &self,
+        a: &Attempt,
+        doc: &Option<Bytes>,
+        terms: &Enrollment,
+    ) -> SorobanAuthorizedInvocation {
+        let w = &self.w;
+        let account = self.address(a);
+        let mut root = self.call(a, doc, terms, &a.grant);
         let mut subs = std::vec::Vec::new();
         if let Some(doc) = doc {
             subs.push(w.invocation(
@@ -200,6 +229,37 @@ impl Setup {
         self.signed(a, &a.owner, self.tree(a, &a.doc, &a.terms))
     }
 
+    /// The fee account's authorization tree for the attempt's call with
+    /// `grant`: the factory's call, and beneath it only its own `approve`
+    /// of the account for `grant`.
+    fn fee_tree(&self, a: &Attempt, grant: &Grant) -> SorobanAuthorizedInvocation {
+        let w = &self.w;
+        let mut root = self.call(a, &a.doc, &a.terms, grant);
+        root.sub_invocations = std::vec![w.invocation(
+            &self.token,
+            "approve",
+            std::vec![
+                w.sc(self.fee.clone()),
+                w.sc(self.address(a)),
+                w.sc(grant.amount),
+                w.sc(grant.expires),
+            ],
+        )]
+        .try_into()
+        .unwrap();
+        root
+    }
+
+    /// The fee account's authorization of exactly this attempt's call.
+    fn fee_approval(&self, a: &Attempt) -> SorobanAuthorizationEntry {
+        self.w.fee_entry(&self.fee, self.fee_tree(a, &a.grant))
+    }
+
+    /// Both authorizations the attempt's call needs.
+    fn both(&self, a: &Attempt) -> [SorobanAuthorizationEntry; 2] {
+        [self.assertion(a), self.fee_approval(a)]
+    }
+
     /// `create_and_enroll` for `a` with exactly `entries` authorized.
     fn run(&self, a: &Attempt, entries: &[SorobanAuthorizationEntry]) -> Result<Address, String> {
         let w = &self.w;
@@ -207,7 +267,14 @@ impl Setup {
         let sig = a.setup.bind_enroll(&w.env, &w.factory, &key);
         w.with_auths(entries, || {
             self.factory()
-                .try_create_and_enroll(&a.setup.public(&w.env), &key, &sig, &a.doc, &a.terms)
+                .try_create_and_enroll(
+                    &a.setup.public(&w.env),
+                    &key,
+                    &sig,
+                    &a.doc,
+                    &a.terms,
+                    &a.grant,
+                )
                 .map(|r| r.unwrap())
                 .map_err(|e| std::format!("{e:?}"))
         })
@@ -223,15 +290,13 @@ impl Setup {
             0,
             "no entry"
         );
-        assert_eq!(
-            TokenClient::new(&self.w.env, &self.token).allowance(&account, &self.budget),
-            0,
-            "no allowance"
-        );
+        let token = TokenClient::new(&self.w.env, &self.token);
+        assert_eq!(token.allowance(&account, &self.budget), 0, "no allowance");
+        assert_eq!(token.allowance(&self.fee, &account), 0, "no grant");
     }
 
-    /// `account` holds exactly one live entry on `terms` and allows the
-    /// budget its cap until it expires.
+    /// `account` holds exactly one live entry on `terms`, allows the budget
+    /// its cap until it expires, and holds the fee account's grant.
     fn assert_enrolled(&self, account: &Address, terms: &Enrollment) {
         let budget = BudgetClient::new(&self.w.env, &self.budget);
         assert_eq!(budget.count(account), 1);
@@ -243,10 +308,9 @@ impl Setup {
                 spent: 0
             }
         );
-        assert_eq!(
-            TokenClient::new(&self.w.env, &self.token).allowance(account, &self.budget),
-            terms.cap
-        );
+        let token = TokenClient::new(&self.w.env, &self.token);
+        assert_eq!(token.allowance(account, &self.budget), terms.cap);
+        assert_eq!(token.allowance(&self.fee, account), self.grant().amount);
     }
 }
 
@@ -258,9 +322,8 @@ impl Setup {
 fn with_a_first_document_one_assertion_sets_up_the_whole_account() {
     let s = setup();
     let a = s.attempt("onestep-hybrid", true);
-    let entry = s.assertion(&a);
     let account = s
-        .run(&a, &[entry])
+        .run(&a, &s.both(&a))
         .expect("one assertion sets up the account");
     assert_eq!(account, s.address(&a));
 
@@ -285,9 +348,8 @@ fn with_a_first_document_one_assertion_sets_up_the_whole_account() {
 fn without_a_document_one_assertion_creates_and_enrolls_the_account() {
     let s = setup();
     let a = s.attempt("onestep-passkey", false);
-    let entry = s.assertion(&a);
     let account = s
-        .run(&a, &[entry])
+        .run(&a, &s.both(&a))
         .expect("one assertion creates and enrolls");
     let reads = s.w.account(&Account {
         address: account.clone(),
@@ -298,23 +360,63 @@ fn without_a_document_one_assertion_creates_and_enrolls_the_account() {
     s.assert_enrolled(&account, &a.terms);
 }
 
-/// All or nothing: a call whose `open` fails after its document applied
-/// (here the entry names the account as its own fee account, which `open`
-/// refuses) leaves no account, no document, no entry and no allowance. The
-/// same setup key then sets the account up.
+/// All or nothing: a call whose last step fails, the fee account's grant
+/// (here it expires before the current ledger, which the token refuses),
+/// after the document applied, the entry opened and the allowance was
+/// approved, leaves no account, no document, no entry, no allowance and no
+/// grant. The same setup key then sets the account up.
 #[test]
-fn a_failure_after_the_document_leaves_nothing() {
+fn a_failure_at_the_last_step_leaves_nothing() {
     let s = setup();
     let mut a = s.attempt("onestep-rollback", true);
-    a.terms = s.terms(&s.address(&a));
-    let entry = s.assertion(&a);
-    assert!(s.run(&a, &[entry]).is_err());
+    a.grant.expires = s.w.ledger() - 1;
+    assert!(s.run(&a, &s.both(&a)).is_err());
     s.assert_nothing(&a);
 
-    a.terms = s.terms(&s.fee);
-    let entry = s.assertion(&a);
-    let account = s.run(&a, &[entry]).expect("the retry sets the account up");
+    a.grant = s.grant();
+    let account = s
+        .run(&a, &s.both(&a))
+        .expect("the retry sets the account up");
     s.assert_enrolled(&account, &a.terms);
+}
+
+/// The fee account must authorize the call: without its authorization
+/// nothing is created, and its authorization binds the grant, so one for
+/// another amount or expiry is refused, as is an account assertion over
+/// another grant. The grant goes only to the account the call creates.
+#[test]
+fn the_fee_account_authorizes_its_grant() {
+    let s = setup();
+    let a = s.attempt("onestep-grant", false);
+    assert!(
+        s.run(&a, &[s.assertion(&a)]).is_err(),
+        "without the fee account"
+    );
+
+    let mut more = a.grant.clone();
+    more.amount += 1;
+    let mut shorter = a.grant.clone();
+    shorter.expires -= 1;
+    for other in [more, shorter] {
+        let fee = s.w.fee_entry(&s.fee, s.fee_tree(&a, &other));
+        assert!(
+            s.run(&a, &[s.assertion(&a), fee]).is_err(),
+            "a fee-account authorization of another grant"
+        );
+        let mut tree = s.tree(&a, &a.doc, &a.terms);
+        tree.function = s.call(&a, &a.doc, &a.terms, &other).function;
+        let entry = s.signed(&a, &a.owner, tree);
+        assert!(
+            s.run(&a, &[entry, s.fee_approval(&a)]).is_err(),
+            "an account assertion over another grant"
+        );
+    }
+    s.assert_nothing(&a);
+
+    let account = s.run(&a, &s.both(&a)).expect("both authorizations");
+    assert_eq!(account, s.address(&a));
+    s.assert_enrolled(&account, &a.terms);
+    assert_eq!(s.factory().create_and_enroll_version(), 2);
 }
 
 /// The assertion signs every argument: one made for another fee account,
@@ -336,13 +438,16 @@ fn the_assertion_binds_every_argument_and_the_passkey() {
     ] {
         let entry = s.signed(&a, &a.owner, s.tree(&a, &doc, &terms));
         assert!(
-            s.run(&a, &[entry]).is_err(),
+            s.run(&a, &[entry, s.fee_approval(&a)]).is_err(),
             "an assertion over other arguments"
         );
     }
     let stranger = Passkey::labelled("onestep-bound/stranger");
     let entry = s.signed(&a, &stranger, s.tree(&a, &a.doc, &a.terms));
-    assert!(s.run(&a, &[entry]).is_err(), "another passkey's assertion");
+    assert!(
+        s.run(&a, &[entry, s.fee_approval(&a)]).is_err(),
+        "another passkey's assertion"
+    );
     assert!(s.run(&a, &[]).is_err(), "no assertion");
     s.assert_nothing(&a);
 }
@@ -362,7 +467,7 @@ fn an_assertion_over_part_of_the_setup_is_refused() {
         partial.sub_invocations = subs.try_into().unwrap();
         let entry = s.signed(&a, &a.owner, partial);
         assert!(
-            s.run(&a, &[entry]).is_err(),
+            s.run(&a, &[entry, s.fee_approval(&a)]).is_err(),
             "a tree without sub-call {drop}"
         );
     }
@@ -385,10 +490,7 @@ fn with_a_manager_its_authorization_is_needed_too() {
     s.w.env.set_auths(&[]);
 
     let a = s.attempt("onestep-managed", false);
-    assert!(
-        s.run(&a, &[s.assertion(&a)]).is_err(),
-        "without the manager"
-    );
+    assert!(s.run(&a, &s.both(&a)).is_err(), "without the manager");
     s.assert_nothing(&a);
 
     let mut call = s.tree(&a, &a.doc, &a.terms);
@@ -396,7 +498,7 @@ fn with_a_manager_its_authorization_is_needed_too() {
     let approval =
         s.w.passkey_entry(&manager.address, &[manager.key("owner")], 0, call);
     let account = s
-        .run(&a, &[s.assertion(&a), approval])
+        .run(&a, &[s.assertion(&a), s.fee_approval(&a), approval])
         .expect("the manager's approval and the account's assertion");
     s.assert_enrolled(&account, &a.terms);
 }
@@ -434,7 +536,7 @@ fn the_combined_call_fits_the_network_limits() {
     let s = setup();
     for (label, doc) in [("costs/doc", true), ("costs/bare", false)] {
         let a = s.attempt(label, doc);
-        s.run(&a, &[s.assertion(&a)]).unwrap();
+        s.run(&a, &s.both(&a)).unwrap();
         let r = s.w.env.cost_estimate().resources();
         std::println!(
             "{{\"case\":\"{label}\",\"instructions\":{},\"mem_bytes\":{},\"read_entries\":{},\"write_entries\":{},\"write_bytes\":{}}}",

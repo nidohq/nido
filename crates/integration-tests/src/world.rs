@@ -85,6 +85,33 @@ impl Target {
     }
 }
 
+/// The wallet's fee account F, standing in for the G account that sources
+/// and pays the one-step transaction. There its authorization comes from
+/// source-account credentials, with no signature of its own; here it is a
+/// contract account whose `__check_auth` accepts any entry it is asked
+/// about. The host still matches each of its entries to the call tree
+/// exactly, which is what the tests of its authorization prove. It is a
+/// test-harness contract, not production code.
+#[contract]
+pub struct FeeAccount;
+
+#[contractimpl]
+impl soroban_sdk::auth::CustomAccountInterface for FeeAccount {
+    type Signature = ();
+    type Error = soroban_sdk::Error;
+
+    #[allow(non_snake_case)]
+    fn __check_auth(
+        e: Env,
+        payload: soroban_sdk::crypto::Hash<32>,
+        signature: (),
+        contexts: Vec<soroban_sdk::auth::Context>,
+    ) -> Result<(), soroban_sdk::Error> {
+        let _ = (e, payload, signature, contexts);
+        Ok(())
+    }
+}
+
 /// Nido's factory: what the world and the factory suites drive (the
 /// factory crate is cdylib-only, so it has no Rust client of its own).
 #[contractclient(name = "FactoryClient")]
@@ -111,7 +138,9 @@ pub trait Factory {
         setup_sig: BytesN<64>,
         doc: Option<Bytes>,
         enrollment: Enrollment,
+        grant: Grant,
     ) -> Address;
+    fn create_and_enroll_version(e: Env) -> u32;
     fn pin_fee_budget(e: Env, fee_budget: Address);
     fn fee_budget(e: Env) -> Option<Address>;
 }
@@ -125,6 +154,15 @@ pub struct Enrollment {
     pub cap: i128,
     pub low: i128,
     pub target: i128,
+    pub expires: u32,
+}
+
+/// The allowance `create_and_enroll` has the fee account grant the new
+/// account, as the factory's spec declares it.
+#[soroban_sdk::contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grant {
+    pub amount: i128,
     pub expires: u32,
 }
 
@@ -863,6 +901,26 @@ impl World {
             self.rule_id(&account.address, rule),
             root,
         )
+    }
+
+    /// `fee`'s authorization of `root`, for a [`FeeAccount`]: no signature,
+    /// as the wallet's fee account gives it through source-account
+    /// credentials.
+    #[must_use]
+    pub fn fee_entry(
+        &self,
+        fee: &Address,
+        root: SorobanAuthorizedInvocation,
+    ) -> SorobanAuthorizationEntry {
+        SorobanAuthorizationEntry {
+            credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+                address: fee.clone().into(),
+                nonce: self.next_nonce(),
+                signature_expiration_ledger: self.ledger() + 1_000,
+                signature: ScVal::Void,
+            }),
+            root_invocation: root,
+        }
     }
 
     /// Anyone's selection of `account`'s zero-signer recovery rule for `root`.

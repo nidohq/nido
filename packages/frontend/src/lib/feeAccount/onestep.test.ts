@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { Account, Address, Keypair, SorobanDataBuilder, StrKey, rpc, xdr } from "@stellar/stellar-sdk";
 import { feeAccount, perch } from "@nidohq/passkey-sdk";
-import { BUDGET_DEFAULTS, FEE_BUDGET_CONTRACT, MAX_ENTRY_TTL } from "./config";
+import { BUDGET_DEFAULTS, FEE_BUDGET_CONTRACT, FEE_GRANT_AMOUNT, MAX_ENTRY_TTL } from "./config";
 import {
   onestepEnrollment,
+  onestepGrant,
   onestepFundingMinimum,
   onestepPlan,
   prepareOnestep,
@@ -20,7 +21,7 @@ const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 2));
 const ACCOUNT_WASM = "ab".repeat(32);
 const FEE = Keypair.random().publicKey();
 const BUDGET = FEE_BUDGET_CONTRACT || StrKey.encodeContract(Buffer.alloc(32, 3));
-const READS: FactoryReads = { feeBudget: BUDGET, manager: null, accountWasmHash: ACCOUNT_WASM };
+const READS: FactoryReads = { feeBudget: BUDGET, manager: null, accountWasmHash: ACCOUNT_WASM, createAndEnrollVersion: 2 };
 
 describe("takesOnestep", () => {
   it("takes one step only where the factory's budget, manager and account are this build's", () => {
@@ -62,11 +63,26 @@ describe("readFactory", () => {
       fee_budget: BUDGET,
       manager: null,
       account_wasm_hash: Buffer.from(ACCOUNT_WASM, "hex"),
+      create_and_enroll_version: 2,
     };
     expect(await readFactory(FACTORY, async (_c, fn) => answers[fn])).toEqual(READS);
     // A factory from before create_and_enroll has no fee_budget: the read is refused.
     const old = await readFactory(FACTORY, async (_c, fn) => (fn === "fee_budget" ? null : answers[fn]));
     expect(old.feeBudget).toBeNull();
+  });
+
+  it("takes a factory without create_and_enroll_version for the first one, without the grant", async () => {
+    const answers: Record<string, unknown> = { fee_budget: BUDGET, manager: null, account_wasm_hash: Buffer.from(ACCOUNT_WASM, "hex") };
+    const reads = await readFactory(FACTORY, async (_c, fn) => answers[fn] ?? null);
+    expect(reads.createAndEnrollVersion).toBe(1);
+    expect(onestepGrant(reads, 1000)).toBeUndefined();
+  });
+});
+
+describe("onestepGrant", () => {
+  it("asks a version-2 factory for the grant grantToAccount would make: the full amount, to the last ledger an allowance may live", () => {
+    expect(onestepGrant({ createAndEnrollVersion: 2 }, 1000)).toEqual({ amount: FEE_GRANT_AMOUNT, expires: 1000 + MAX_ENTRY_TTL - 1 });
+    expect(onestepGrant({ createAndEnrollVersion: 1 }, 1000)).toBeUndefined();
   });
 });
 
@@ -98,6 +114,10 @@ describe("onestepFundingMinimum", () => {
     expect(onestepFundingMinimum(35_000_000n)).toBe(131_350_000n);
   });
 
+  it("leaves out F's grant transaction where the call makes the grant", () => {
+    expect(onestepFundingMinimum(35_000_000n) - onestepFundingMinimum(35_000_000n, true)).toBe(4_000_000n);
+  });
+
   // nido#489: a hybrid setup measured 4.06 XLM in steps against a fixed
   // 3 XLM; the minimum now follows the simulated call, whatever it costs.
   it("grows with the simulated call, so a costlier setup is funded in full", () => {
@@ -110,14 +130,15 @@ describe("onestepPlan", () => {
     let simulated = false;
     const plan = await onestepPlan(false, async () => {
       simulated = true;
-      return { resourceFee: 35_000_000n };
+      return { resourceFee: 35_000_000n, grants: false };
     });
     expect(plan).toBeNull();
     expect(simulated).toBe(false);
   });
 
   it("asks for the simulated call's minimum where the factory takes one step", async () => {
-    expect(await onestepPlan(true, async () => ({ resourceFee: 35_000_000n }))).toBe(131_350_000n);
+    expect(await onestepPlan(true, async () => ({ resourceFee: 35_000_000n, grants: false }))).toBe(131_350_000n);
+    expect(await onestepPlan(true, async () => ({ resourceFee: 35_000_000n, grants: true }))).toBe(127_350_000n);
   });
 
   it("surfaces a failed simulation or a refused auth tree instead of falling back to today's steps", async () => {
@@ -193,6 +214,34 @@ describe("prepareOnestep", () => {
     expect(p.contexts).toBe(3);
     expect(p.resourceFee).toBe(35_000_000n);
     expect(p.latestLedger).toBe(1000);
+  });
+
+  it("with a grant, assembles the call once F's own entry approves exactly the grant", async () => {
+    if (!FEE_BUDGET_CONTRACT) return;
+    const grant = onestepGrant({ createAndEnrollVersion: 2 }, 1000)!;
+    const gcall = { ...call, grant };
+    const root = (subs: xdr.SorobanAuthorizedInvocation[]) => inv(FACTORY, "create_and_enroll", perch.createAndEnrollArgs(gcall), subs);
+    const account = new xdr.SorobanAuthorizationEntry({
+      credentials: entry([]).credentials,
+      rootInvocation: root([inv(BUDGET, "open", [config]), inv(NATIVE_SAC_ID, "approve", approve)]),
+    });
+    const fees = (amount: bigint) =>
+      new xdr.SorobanAuthorizationEntry({
+        credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+        rootInvocation: root([
+          inv(NATIVE_SAC_ID, "approve", [
+            new Address(FEE).toScVal(),
+            new Address(ACCOUNT).toScVal(),
+            xdr.ScVal.scvI128(new xdr.Int128Parts({ hi: 0n, lo: amount })),
+            xdr.ScVal.scvU32(grant.expires),
+          ]),
+        ]),
+      });
+    const p = await prepareOnestep(server([account, fees(grant.amount)]), { ...args, grant }, FEE);
+    expect(p.grants).toBe(true);
+    expect(p.contexts).toBe(3);
+    await expect(prepareOnestep(server([account, fees(grant.amount - 1n)]), { ...args, grant }, FEE)).rejects.toThrow(perch.UnexpectedSetupAuth);
+    await expect(prepareOnestep(server([account]), { ...args, grant }, FEE)).rejects.toThrow(perch.UnexpectedSetupAuth);
   });
 
   it("refuses, before any prompt, a simulation that asks to approve anything else", async () => {
