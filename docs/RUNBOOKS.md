@@ -524,25 +524,21 @@ environment.
 - The Nido author, `CA5XA53MUPHG44ABIGU5F6RG6Y3RCWYO4H6WZHXKMRM7ZL7IGF6LIXCY`
   (`deployer(GAMPJROH…, sha256("nido-author"))`). Its `ci-publish` rule lets
   a delegate sign `publish` and `publish_hash` on the `nido` registry; §2.2
-  "Publishing `nido-factory` 0.2.0" names the delegate and the ledger the
-  rule ends at. Renewing it means re-applying the author's document with
-  its admin key.
+  "Publishing `nido-factory` 0.2.0" names the delegate, the ledger the rule
+  ends at, and how to renew it.
 - `nido-factory` bound to that author at version `0.0.0`, so the first
   release needs no manager signature.
 
 Still to do, in the repository settings and on chain:
 
-1. Repository variable `NIDO_AUTHOR_ADDRESS` = the Nido author. The publish
-   leg is skipped until it is set.
-2. Environment `testnet` (deployment branch `main` only), holding the secret
-   `NIDO_CI_PUBLISH_SECRET_KEY`: the delegate's seed. The delegate's account
-   pays the publish fees, so keep it funded.
-3. For upgrades, the testnet factory must be `factory` in the `nido`
+1. For publishing, the setup in §2.2 "Later releases, through CI". The
+   publish leg is skipped until `NIDO_AUTHOR_ADDRESS` is set.
+2. For upgrades, the testnet factory must be `factory` in the `nido`
    registry. A factory deployed by `scripts/deploy-factory.sh` (§2.2) is
    registered by its deploy; an older one needs the registry's manager
    (`GAMPJROH…`) to sign `register_contract --contract_name factory
    --contract_address <factory> --owner <owner>`.
-4. Environment `testnet-upgrade` (`main` only, a required reviewer), holding
+3. Environment `testnet-upgrade` (`main` only, a required reviewer), holding
    `NIDO_CI_UPGRADE_SECRET_KEY`: a key that signs for the factory's admin.
    The testnet factory's admin is the Aha deploy key `GAMPJROH…`, which
    doesn't belong in GitHub. Either hand the factory (`set_admin`) to the
