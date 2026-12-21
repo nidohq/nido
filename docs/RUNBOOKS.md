@@ -231,6 +231,9 @@ stellar contract invoke --id <factory> --source-account <admin identity> --netwo
   -- pin_fee_budget --fee_budget CDCSYF3K4P4T7HFKJILNX4D23MYYI6MBJNPNFPYOW2PQRIZQYN7GGFJV
 ```
 
+Then update the factory record to match (§3 step 5): `just check-factory`
+fails while the record and the chain disagree.
+
 On mainnet the wallet doesn't use the pin yet: mainnet builds don't pay from
 a fee account (`PUBLIC_FEE_ACCOUNT` is testnet-only), so new accounts there
 keep the relayer path until fee accounts ship on mainnet.
@@ -482,13 +485,13 @@ A factory change, before mainnet and after:
    before it lands.
 4. The admin account makes the call. From the next invocation, accounts
    are deployed from the account hash the new wasm pins.
-5. Verify the factory's wasm hash, `pinned_verifier()`, `manager()`, and
-   `account_wasm_hash()`, then mint one account and check its code and admin
-   rule. Update the factory record
+5. Verify the factory's wasm hash, `pinned_verifier()`, `manager()`,
+   `fee_budget()`, and `account_wasm_hash()`, then mint one account and
+   check its code and admin rule. Update the factory record
    (`packages/passkey-sdk/src/perch/factory.<network>.json`: `wasm_hash`,
-   `account_wasm_hash`, `pinned_verifier`, `manager`) and DEPLOYED.md, and
-   run `just check-factory`, which checks the account hash against the
-   record and the manifest.
+   `account_wasm_hash`, `pinned_verifier`, `manager`, `fee_budget`) and
+   DEPLOYED.md, and run `just check-factory`, which checks the account hash
+   against the record and the manifest.
 
 Nido can't upgrade a user's account. Only its owner can, through the
 seven-day `schedule_upgrade` path (plus the recovery condition under
