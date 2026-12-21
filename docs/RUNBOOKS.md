@@ -305,9 +305,6 @@ The mainnet nido registry is ready:
 - `nido/factory` is unregistered;
 - `GAMPJROH…` pays.
 
-`--wasm <file>` publishes another file, such as a local build. Nothing
-attests that file, so compare its printed sha256 with a reproduced build.
-
 **Later releases, through CI.** This is one-time setup in the repository
 settings:
 1. Set the repository variable `NIDO_AUTHOR_ADDRESS` to

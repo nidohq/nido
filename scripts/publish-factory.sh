@@ -4,12 +4,10 @@
 # (root -> nido), authored by the Nido author smart account and signed with
 # that account's admin key (RUNBOOKS §2.2 "Publishing nido-factory").
 #
-#   1. Get the wasm. By default the attested release asset
-#      nido-factory_v<VERSION>.wasm of tag nido-factory-v<VERSION>: download
-#      it, `gh attestation verify` it against the reusable build workflow, and
-#      check its sha256 is the release's asset digest. `--wasm <file>`
-#      publishes a file instead (its sha256 is printed for comparison; nothing
-#      vouches for it). Either way the wasm must carry the account hash Perch's
+#   1. Get the wasm: the attested release asset nido-factory_v<VERSION>.wasm
+#      of tag nido-factory-v<VERSION>. Download it, `gh attestation verify` it
+#      against the reusable build workflow, and check its sha256 is the
+#      release's asset digest. The wasm must carry the account hash Perch's
 #      manifest names (`perch-account`), the hash the factory deploys.
 #   2. Read the author's admin rule back from the chain and check it: rule
 #      ADMIN_RULE_ID is `admin-registry`, scoped to this registry, with one
@@ -25,7 +23,9 @@
 #      simulates it again with the signed authorization. Without --plan:
 #      `perch-deploy publish`, which signs the author's authorization with
 #      PERCH_CI_KEY under ADMIN_RULE_ID through the verifier and writes a
-#      publish receipt, then read `fetch_hash` back.
+#      publish receipt (nido-factory-v<VERSION>-<network>-publish-receipt.json),
+#      then read `fetch_hash` back. perch-deploy is built from vendor/perch,
+#      without the key in the build's environment.
 #
 # The version is always explicit: the registry records VERSION, not the wasm's
 # `binver` meta (0.2.0's asset has none).
@@ -34,19 +34,16 @@
 # version, sha256, source, status, receipt, txs: [{op, fee_stroops}]}.
 #
 # Usage:
-#   scripts/publish-factory.sh <testnet|mainnet> --version <x.y.z> [--plan] [--wasm <file>]
+#   scripts/publish-factory.sh <testnet|mainnet> --version <x.y.z> [--plan]
 #
 # Env:
 #   PERCH_CI_KEY   The author's admin key (S… seed), for a real publish. Read
 #                  from the environment only; when unset on a terminal the
 #                  script prompts for it without echo. Never pass it as an
 #                  argument.
-#   PERCH_DEPLOY   perch-deploy binary (default: build vendor/perch's).
 #   RPC_URL / STELLAR_RPC_URL
 #                  Endpoint (default: the Perch manifest's rpc_url, through
 #                  scripts/stellar-rpc.sh).
-#   RECEIPT        Where the publish receipt goes
-#                  (default: nido-factory-v<VERSION>-<network>-publish-receipt.json).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -57,15 +54,18 @@ log() { printf '\033[1;34m→\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
+for arg in "$@"; do
+    case "$arg" in
+        -h|--help) awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0"; exit 0 ;;
+    esac
+done
 NETWORK="${1:-}"
 [ $# -gt 0 ] && shift
-VERSION="" PLAN=false WASM=""
+VERSION="" PLAN=false
 while [ $# -gt 0 ]; do
     case "$1" in
-        --version) VERSION="${2:-}"; shift 2 ;;
+        --version) VERSION="${2:-}"; shift; [ $# -eq 0 ] || shift ;;
         --plan) PLAN=true; shift ;;
-        --wasm) WASM="${2:-}"; shift 2 ;;
-        -h|--help) awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0"; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
 done
@@ -86,7 +86,7 @@ case "$NETWORK" in
         REGISTRY=CDPA3SYNH3V46LYCFM4ORMOUK42AY2N7V7GHPPMQUXCTNWVY2DH4Y5RQ
         AUTHOR=CAYA6GYN4W2IKNYTUNDVJJNATHJL4NO2OYI2ZWTZGAOL6OEDJHZY2XGP
         ADMIN_VERIFIER=CBOMBLOC5AB7YEHCEVMRFUFXV6UBEOP6IZJKA2PIWV32N3SSGS35AS6P ;;
-    *) die "usage: $0 <testnet|mainnet> --version <x.y.z> [--plan] [--wasm <file>]" ;;
+    *) die "usage: $0 <testnet|mainnet> --version <x.y.z> [--plan]" ;;
 esac
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version x.y.z is required (got '$VERSION')"
 
@@ -106,23 +106,17 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"; rm -f "${_rpc_state:-}"' EXIT
 
 # 1. The wasm.
-if [ -n "$WASM" ]; then
-    [ -s "$WASM" ] || die "--wasm '$WASM' is missing or empty"
-    SOURCE="file $WASM"
-    log "wasm: $WASM (not attested; compare its sha256 with a reproduced build)"
-else
-    TAG="$WASM_NAME-v$VERSION"
-    ASSET="${WASM_NAME}_v$VERSION.wasm"
-    log "wasm: release $TAG asset $ASSET"
-    gh release download "$TAG" --repo "$REPO" --pattern "$ASSET" --dir "$TMP" >/dev/null \
-        || die "could not download $ASSET from release $TAG"
-    WASM="$TMP/$ASSET"
-    gh attestation verify "$WASM" --repo "$REPO" --signer-workflow "$SIGNER_WORKFLOW" >/dev/null \
-        || die "$ASSET has no build attestation from $SIGNER_WORKFLOW"
-    digest="$(gh api "repos/$REPO/releases/tags/$TAG" --jq ".assets[] | select(.name == \"$ASSET\") | .digest")"
-    [ "$digest" = "sha256:$(sha256 "$WASM")" ] || die "$ASSET hashes to $(sha256 "$WASM"), the release says '$digest'"
-    SOURCE="release $TAG (attested)"
-fi
+TAG="$WASM_NAME-v$VERSION"
+ASSET="${WASM_NAME}_v$VERSION.wasm"
+log "wasm: release $TAG asset $ASSET"
+gh release download "$TAG" --repo "$REPO" --pattern "$ASSET" --dir "$TMP" >/dev/null \
+    || die "could not download $ASSET from release $TAG"
+WASM="$TMP/$ASSET"
+gh attestation verify "$WASM" --repo "$REPO" --signer-workflow "$SIGNER_WORKFLOW" >/dev/null \
+    || die "$ASSET has no build attestation from $SIGNER_WORKFLOW"
+digest="$(gh api "repos/$REPO/releases/tags/$TAG" --jq ".assets[] | select(.name == \"$ASSET\") | .digest")"
+[ "$digest" = "sha256:$(sha256 "$WASM")" ] || die "$ASSET hashes to $(sha256 "$WASM"), the release says '$digest'"
+SOURCE="release $TAG (attested)"
 HASH="$(sha256 "$WASM")"
 od -An -v -tx1 "$WASM" | tr -d ' \n' | grep -q "$ACCOUNT_HASH" \
     || die "the wasm does not carry the manifest's perch-account $ACCOUNT_HASH"
@@ -159,7 +153,7 @@ print(base64.b32encode(raw + crc16(raw).to_bytes(2, "little")).decode())' "$ADMI
 log "author $AUTHOR: rule $ADMIN_RULE_ID admin-registry, key $ADMIN_G through $ADMIN_VERIFIER (that account pays)"
 
 # 3. Preflight.
-STATUS="" TXS='[]' RECEIPT="${RECEIPT:-$WASM_NAME-v$VERSION-$NETWORK-publish-receipt.json}"
+STATUS="" TXS='[]' RECEIPT="$WASM_NAME-v$VERSION-$NETWORK-publish-receipt.json"
 if onchain="$(read_view "$REGISTRY" fetch_hash --wasm_name "$WASM_NAME" --version "\"$VERSION\"" 2>"$TMP/preflight.err")"; then
     onchain="${onchain//\"/}"
     [ "$onchain" = "$HASH" ] || die "$WASM_NAME $VERSION is already published with hash $onchain, not $HASH"
@@ -170,14 +164,13 @@ elif ! grep -qE 'Error\(Contract, #(1|2)\)' "$TMP/preflight.err"; then
     die "$WASM_NAME $VERSION: unexpected preflight failure"
 fi
 
+build_perch_deploy() {
+    log "build perch-deploy (vendor/perch)"
+    env -u PERCH_CI_KEY cargo build -q --release --manifest-path "$ROOT/vendor/perch/Cargo.toml" -p perch-deploy >&2 \
+        || die "could not build perch-deploy"
+}
 perch_deploy() {
-    local pd="${PERCH_DEPLOY:-}"
-    if [ -z "$pd" ]; then
-        log "build perch-deploy (vendor/perch)"
-        cargo build -q --release --manifest-path "$ROOT/vendor/perch/Cargo.toml" -p perch-deploy >&2
-        pd="$ROOT/vendor/perch/target/release/perch-deploy"
-    fi
-    "$pd" "${NET[@]}" publish --wasm "$WASM" --wasm-name "$WASM_NAME" --binver "$VERSION" \
+    "$ROOT/vendor/perch/target/release/perch-deploy" "${NET[@]}" publish --wasm "$WASM" --wasm-name "$WASM_NAME" --binver "$VERSION" \
         --registry "$REGISTRY" --author "$AUTHOR" --verifier "$ADMIN_VERIFIER" \
         --rule-id "$ADMIN_RULE_ID" --receipt "$RECEIPT" "$@" >&2
 }
@@ -194,10 +187,12 @@ if [ -z "$STATUS" ]; then
         TXS="$(jq -c --argjson fee "$fee" '. + [{op: "publish", fee_stroops: $fee}]' <<<"$TXS")"
         if [ -n "${PERCH_CI_KEY:-}" ]; then
             log "PERCH_CI_KEY is set: simulate again with the signed authorization"
+            build_perch_deploy
             perch_deploy --dry-run
         fi
         STATUS="would publish"
     else
+        build_perch_deploy
         if [ -z "${PERCH_CI_KEY:-}" ]; then
             [ -t 0 ] || die "PERCH_CI_KEY (the author's admin key, $ADMIN_G) is not set"
             read -rs -p "S… seed of $ADMIN_G (not echoed): " PERCH_CI_KEY; echo >&2
