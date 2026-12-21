@@ -1420,7 +1420,7 @@ mod test {
                 &None,
                 &enrollment(&env, &fee),
             ),
-            Err(Ok(FactoryError::NoFeeBudget.into()))
+            Err(Ok(FactoryError::NoFeeBudget))
         );
         assert!(client.get_c_address(&pk).executable().is_none());
         client.create_account(&pk, &key, &sign(&env, &setup, &factory, &key));
