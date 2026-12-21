@@ -1061,12 +1061,12 @@ mod test {
     #[test]
     fn a_verifier_pin_applies_to_accounts_created_afterwards() {
         let env = Env::default();
-        let (factory, registry_verifier, _) = setup(&env);
+        let (factory, first_verifier, _) = setup(&env);
         let client = ContractClient::new(&env, &factory);
         let pinned = perch_testkit::verifiers::deploy(&env, StubVerifier);
 
         let before = mint(&env, &factory, 20);
-        assert_eq!(verifier_of(&env, &before), registry_verifier);
+        assert_eq!(verifier_of(&env, &before), first_verifier);
 
         client.pin_verifier(&pinned);
         assert_eq!(
@@ -1080,7 +1080,7 @@ mod test {
         assert_eq!(verifier_of(&env, &mint(&env, &factory, 21)), pinned);
         assert_eq!(
             verifier_of(&env, &before),
-            registry_verifier,
+            first_verifier,
             "an existing account keeps its verifier"
         );
     }
