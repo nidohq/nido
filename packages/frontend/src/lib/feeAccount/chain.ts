@@ -23,6 +23,7 @@ import { FRIENDBOT_URL, signAndSubmit, type SubmitterOverride } from '../primary
 import { classicSubmitAndPoll } from '../signing/submit';
 import { FEE_ACCOUNT_INCLUSION_FEE, FEE_BUDGET_CONTRACT } from './config';
 import { read } from './submit';
+import { readBack } from './readBack';
 
 /** Who pays for an account call: the account's own submit path (its
  *  enrolled fee account), or a `SubmitterOverride`. */
@@ -187,7 +188,13 @@ export function rpcFeeChain(server = new rpc.Server(RPC_URL)): NewAccountChain {
         operation: executeOperation(account, call),
         submitter: payer === 'fee-account' ? undefined : payer,
       });
-      const landed = await server.getTransaction(sent.hash);
+      // signAndSubmit saw it land, but this read can reach an RPC node that
+      // hasn't yet: wait for it rather than read "not found" as no result.
+      let landed = await server.getTransaction(sent.hash);
+      for (let i = 1; landed.status === rpc.Api.GetTransactionStatus.NOT_FOUND && i < readBack.attempts; i++) {
+        await new Promise((r) => setTimeout(r, readBack.delayMs));
+        landed = await server.getTransaction(sent.hash);
+      }
       return landed.status === rpc.Api.GetTransactionStatus.SUCCESS ? landed.returnValue : undefined;
     },
 
