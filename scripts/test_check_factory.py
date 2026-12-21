@@ -21,6 +21,7 @@ TESTNET = "Test SDF Network ; September 2015"
 FACTORY = "C" + "A" * 55
 VERIFIER = "C" + "B" * 55
 ADMIN = "G" + "C" * 55
+BUDGET = "C" + "D" * 55
 WASM = "f" * 64
 PINNED = "a" * 64
 OTHER = "b" * 64
@@ -43,7 +44,7 @@ def git(cwd, *args):
 
 class CheckFactory(unittest.TestCase):
     def run_check(self, manifest_account, record_account, chain_account=None, cached=None,
-                  built_at_head=True):
+                  built_at_head=True, record_budget=None, chain_budget=None):
         """`chain_account` is what `account_wasm_hash` returns (None: the
         factory has no such call); `cached` is an `Account` in its instance."""
         d = tempfile.mkdtemp()
@@ -70,10 +71,13 @@ class CheckFactory(unittest.TestCase):
             json.dump({"network": "testnet", "network_passphrase": TESTNET, "factory": FACTORY,
                        "wasm_hash": WASM, "account_wasm_hash": record_account,
                        "pinned_verifier": VERIFIER, "admin": ADMIN, "manager": None,
+                       **({"fee_budget": record_budget} if record_budget else {}),
                        "source": {"perch_commit": head if built_at_head else "0" * 40}}, f)
 
         storage = [{"key": {"symbol": "PinnedVerifier"}, "val": {"address": VERIFIER}},
                    {"key": {"symbol": "ADMIN"}, "val": {"address": ADMIN}}]
+        if chain_budget:
+            storage.append({"key": {"symbol": "FeeBudget"}, "val": {"address": chain_budget}})
         if cached:
             storage.append({"key": {"symbol": "Account"}, "val": {"bytes": cached}})
         instance = f"{d}/instance.json"
@@ -123,6 +127,21 @@ class CheckFactory(unittest.TestCase):
         r = self.run_check(PINNED, OTHER, cached=OTHER, built_at_head=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("redeploy it (just deploy-factory)", r.stdout)
+
+    def test_a_pinned_fee_budget_the_record_names_passes(self):
+        r = self.run_check(PINNED, PINNED, chain_account=PINNED, record_budget=BUDGET, chain_budget=BUDGET)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"fee budget: {BUDGET}", r.stdout)
+
+    def test_a_fee_budget_the_record_does_not_name_fails(self):
+        r = self.run_check(PINNED, PINNED, chain_account=PINNED, chain_budget=BUDGET)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"fee budget is {BUDGET} on chain", r.stderr)
+
+    def test_a_record_naming_a_fee_budget_the_factory_lacks_fails(self):
+        r = self.run_check(PINNED, PINNED, chain_account=PINNED, record_budget=BUDGET)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"fee budget is <none> on chain, {BUDGET} in the record", r.stderr)
 
     def test_a_factory_whose_account_cannot_be_read_fails(self):
         r = self.run_check(PINNED, PINNED)

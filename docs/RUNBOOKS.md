@@ -125,7 +125,8 @@ Before using a manifest:
 ### 2.2 Nido's factory
 
 `ADMIN=<admin account> MANAGER=<manager account> scripts/deploy-factory.sh <identity> [network]`
-(or `just deploy-factory`) does steps 1–7 and checks each:
+(or `just deploy-factory`) does steps 1–7 and checks each (the commands for
+the 0.2.0 factory are under "Deploying the 0.2.0 factory" below):
 
 1. Check that the staged account wasm (from `just perch-infra`) is the
    manifest's `perch-account` (`accountWasmHash`), install it, and read the
@@ -147,15 +148,18 @@ Before using a manifest:
    account-creation path (F5).
 5. Read the verifier pin, the manager, and the account hash the factory
    deploys (`account_wasm_hash`) back, and check the hash against the
-   manifest.
+   manifest. Then pin the network's fee budget (`pin_fee_budget`; `FEE_BUDGET`,
+   default testnet's `CBZB3ZGE…ZUOH` or mainnet's `CDCSYF3K…GFJV`, `none` to
+   skip) while the paying identity is still admin, and read it back
+   (`fee_budget`), so `create_and_enroll` works from the first account.
 6. Hand the factory to `ADMIN` (`set_admin` needs only the current admin, so
    the multisig doesn't sign during the deploy) and read the admin back.
    Without `ADMIN` the paying identity stays admin, which is fine only on
    testnet.
 7. Write the factory record,
    `packages/passkey-sdk/src/perch/factory.<network>.json`: the address,
-   wasm hash, the pin, manager, and account hash read back in step 5, the
-   admin, and the commits and toolchain it was built from.
+   wasm hash, the pin, manager, fee budget, and account hash read back in
+   step 5, the admin, and the commits and toolchain it was built from.
 
 If any step after 4 fails, the script stops and names the factory and the
 step: don't register or use that factory; deploy a fresh one.
@@ -165,8 +169,8 @@ the record's account and verifier are the manifest's `perch-account` and
 `perch-webauthn-verifier`, so a re-pin that moves either can't merge until
 the factory is redeployed (or upgraded, §3) and the record committed with
 it. `just check-factory` (run in CI) reads the factory's instance
-storage and simulates its `account_wasm_hash` over RPC, and fails unless
-they match the record and the account hash is the manifest's (a factory
+storage (including its fee budget) and simulates its `account_wasm_hash`
+over RPC, and fails unless they match the record and the account hash is the manifest's (a factory
 built at an earlier Perch commit than `vendor/perch` is reported instead,
 since `deployment.test.ts` already holds it).
 
@@ -177,13 +181,58 @@ Not done by the script:
    deploys a registry instance and registers names). The wallet uses the
    deployment's factory, so the registry name matters only to builds without
    one and to off-chain discovery.
-9. For one-step setup, have the admin pin the network's fee budget:
-   `pin_fee_budget(<perch-fee-budget>)`. The script does not, so until then
-   `fee_budget()` is none, `create_and_enroll` is refused, and the wallet
-   keeps the stepped setup (`packages/frontend/src/lib/feeAccount/onestep.ts`
-   `takesOnestep`, which also needs no manager).
+9. A factory deployed with `FEE_BUDGET=none`, or one from before the script
+   pinned it, has no fee budget: `create_and_enroll` is refused and the
+   wallet keeps the stepped setup (`packages/frontend/src/lib/feeAccount/onestep.ts`
+   `steppedReason`, which also needs no manager) until the admin pins one
+   (`pin_fee_budget`, below).
 10. **Smoke test:** create an account and check its `infra()` and admin rule,
    then run §1's testnet specs.
+
+#### Deploying the 0.2.0 factory
+
+The factory address can't be known before the deploy: `stellar contract
+deploy` runs without `--salt`, so the CLI picks a random one. The address
+printed in step 7 is the one remaining input for the record and
+`perch.<NETWORK>.factory` (step 8). Run these from a checkout of `main` with
+the 0.2.0 factory and the Perch commit it pins merged. The admin runs them,
+with the admin identity; nothing here needs a second signer.
+
+Testnet (fee budget `CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH`):
+
+```sh
+git submodule update --init
+STELLAR_NETWORK=testnet just perch-infra
+just deploy-factory <admin identity> testnet
+just check-factory testnet   # after committing the record (step 8)
+```
+
+Mainnet (fee budget `CDCSYF3K4P4T7HFKJILNX4D23MYYI6MBJNPNFPYOW2PQRIZQYN7GGFJV`;
+`ADMIN`/`MANAGER` as §3 requires):
+
+```sh
+git submodule update --init
+STELLAR_NETWORK=mainnet just perch-infra
+ADMIN=<admin account> MANAGER=<manager account, or omit> just deploy-factory <admin identity> mainnet
+just check-factory mainnet   # after committing the record (step 8)
+```
+
+The script pins the verifier (a constructor argument, as today) and the fee
+budget, and reads both back. To pin either on a factory that already exists,
+the admin signs:
+
+```sh
+stellar contract invoke --id <factory> --source-account <admin identity> --network <testnet|mainnet> \
+  -- pin_verifier --verifier <perch-webauthn-verifier>
+stellar contract invoke --id <factory> --source-account <admin identity> --network testnet \
+  -- pin_fee_budget --fee_budget CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH
+stellar contract invoke --id <factory> --source-account <admin identity> --network mainnet \
+  -- pin_fee_budget --fee_budget CDCSYF3K4P4T7HFKJILNX4D23MYYI6MBJNPNFPYOW2PQRIZQYN7GGFJV
+```
+
+On mainnet the wallet doesn't use the pin yet: mainnet builds don't pay from
+a fee account (`PUBLIC_FEE_ACCOUNT` is testnet-only), so new accounts there
+keep the relayer path until fee accounts ship on mainnet.
 
 ### 2.3 Front end
 

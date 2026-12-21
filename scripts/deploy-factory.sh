@@ -23,12 +23,17 @@
 #   5. Read the verifier pin, the manager, and the account hash the factory
 #      deploys (`account_wasm_hash`) back, and check the hash against the
 #      manifest.
+#   5b. Pin the network's fee budget (`pin_fee_budget`, FEE_BUDGET) while the
+#      paying identity is still admin, and read it back (`fee_budget`), so
+#      `create_and_enroll` works from the first account. FEE_BUDGET=none
+#      leaves it unpinned.
 #   6. Hand the factory to ADMIN (`set_admin`, which needs only the current
 #      admin's signature) and read the admin back. Last, so a multisig ADMIN
 #      never has to sign during the deploy.
 #   7. Write the factory record, packages/passkey-sdk/src/perch/
 #      factory.<network>.json: the address, its wasm hash, the account hash,
-#      verifier, and manager read back in step 5, the admin, and the Nido and
+#      verifier, and manager read back in step 5, the fee budget read back in
+#      step 5b, the admin, and the Nido and
 #      Perch commits and toolchain it was built from. deployment.test.ts
 #      checks the record's account and verifier against the manifest, and
 #      scripts/check-factory.sh checks the record and the manifest against
@@ -63,6 +68,10 @@
 #   MANAGER        The address that must authorize every `create_account`
 #                  (default: none, so anyone may create an account; testnet
 #                  keeps none). On mainnet, the manager smart account.
+#   FEE_BUDGET     The perch-fee-budget `create_and_enroll` enrolls new
+#                  accounts in (default: the network's, below; `none` leaves
+#                  the factory without one, so the wallet keeps the stepped
+#                  setup). Pinned before the hand-over, so ADMIN never signs.
 #   SKIP_BUILD     Skip `just build-contracts`. The record's toolchain is then
 #                  null: this script did not see what built the wasm.
 #
@@ -104,6 +113,15 @@ ADMIN="${ADMIN:-$DEPLOYER}"
 [[ "$ADMIN" =~ ^[GC][A-Z2-7]{55}$ ]] || die "ADMIN '$ADMIN' is not an address"
 MANAGER="${MANAGER:-}"
 [ -z "$MANAGER" ] || [[ "$MANAGER" =~ ^[GC][A-Z2-7]{55}$ ]] || die "MANAGER '$MANAGER' is not an address"
+# The fee budget each network's wallet build opens entries in
+# (packages/frontend/src/lib/feeAccount/config.ts names testnet's).
+case "$NETWORK" in
+    testnet) DEFAULT_FEE_BUDGET=CBZB3ZGEFD3VFXPNKVNUIDUHQXHR7HJFAI3XSPMSUXRAEXX2LHWZZUOH ;;
+    mainnet) DEFAULT_FEE_BUDGET=CDCSYF3K4P4T7HFKJILNX4D23MYYI6MBJNPNFPYOW2PQRIZQYN7GGFJV ;;
+    *) DEFAULT_FEE_BUDGET=none ;;
+esac
+FEE_BUDGET="${FEE_BUDGET:-$DEFAULT_FEE_BUDGET}"
+[ "$FEE_BUDGET" = none ] || [[ "$FEE_BUDGET" =~ ^C[A-Z2-7]{55}$ ]] || die "FEE_BUDGET '$FEE_BUDGET' is not a contract address (or none)"
 # shellcheck source=scripts/stellar-rpc.sh
 . scripts/stellar-rpc.sh
 rpc_select "$(m .rpc_url)" "$(m .network_passphrase)" || die "no usable RPC endpoint for $NETWORK"
@@ -166,6 +184,13 @@ manager="$(stellar contract invoke --id "$FACTORY" "${NET[@]}" --send=no -- mana
 deploys="$(stellar contract invoke --id "$FACTORY" "${NET[@]}" --send=no -- account_wasm_hash | tr -d '"')"
 [ "$deploys" = "$ACCOUNT_HASH" ] || fail "factory deploys $deploys, manifest says $ACCOUNT_HASH"
 
+if [ "$FEE_BUDGET" != none ]; then
+    step="pin the fee budget $FEE_BUDGET"; note "$step"
+    stellar contract invoke --id "$FACTORY" "${NET[@]}" -- pin_fee_budget --fee_budget "$FEE_BUDGET" >/dev/null
+fi
+budget="$(stellar contract invoke --id "$FACTORY" "${NET[@]}" --send=no -- fee_budget | tr -d '"')"
+[ "$budget" = "$FEE_BUDGET" ] || [ "$FEE_BUDGET:$budget" = none:null ] || fail "fee budget reads back as '$budget'"
+
 if [ "$ADMIN" != "$DEPLOYER" ]; then
     step="hand the factory to $ADMIN"; note "$step"
     stellar contract invoke --id "$FACTORY" "${NET[@]}" -- set_admin --new_admin "$ADMIN" >/dev/null
@@ -186,6 +211,7 @@ jq -n \
     --arg account "$deploys" \
     --arg verifier "$pinned" \
     --arg manager "$MANAGER" \
+    --arg budget "$budget" \
     --arg admin "$admin" \
     --arg commit "$(git rev-parse HEAD)" \
     --argjson dirty "$dirty" \
@@ -194,7 +220,8 @@ jq -n \
     --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     '{schema: 1, network: $network, network_passphrase: $passphrase, factory: $factory,
       wasm_hash: $wasm, account_wasm_hash: $account, pinned_verifier: $verifier,
-      manager: (if $manager == "" then null else $manager end), admin: $admin,
+      manager: (if $manager == "" then null else $manager end),
+      fee_budget: (if $budget == "null" then null else $budget end), admin: $admin,
       source: {commit: $commit, dirty: $dirty, perch_commit: $perch},
       toolchain: $toolchain, deployed_at: $at}' > "$RECORD" \
     || die "factory $FACTORY is deployed and checked, but writing $RECORD failed"

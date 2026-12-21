@@ -88,6 +88,8 @@ check "pinned verifier" "$(stored PinnedVerifier)" "$(r .pinned_verifier)"
 check "admin" "$(stored ADMIN)" "$(r .admin)"
 # Factories from before the manager have none, and neither do their records.
 check "manager" "$(stored Manager)" "$(r '.manager // empty')"
+# Neither do factories from before create_and_enroll, or ones never pinned.
+check "fee budget" "$(stored FeeBudget)" "$(r '.fee_budget // empty')"
 [ "$problems" -eq 0 ] || die "$RECORD does not describe the deployed factory ($problems mismatches)"
 
 manifest_account="$(jq -r '.contracts["perch-account"].sha256 // empty' "$MANIFEST")"
