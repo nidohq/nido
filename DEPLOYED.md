@@ -55,7 +55,7 @@ The record is
 written by `scripts/deploy-factory.sh` from what it read back
 ([docs/RUNBOOKS.md](docs/RUNBOOKS.md) §2.2 step 7 lists its fields).
 `just check-factory` (run in CI) checks the record against the factory's
-instance storage and its `account_wasm_hash`, and that hash against the
+instance storage, its `account_wasm_hash` and its `create_and_enroll_version`, and that hash against the
 manifest's `perch-account`; `deployment.test.ts` checks the record's account
 and verifier against the manifest's `perch-account` and
 `perch-webauthn-verifier`.
@@ -72,6 +72,14 @@ and verifier against the manifest's `perch-account` and
 | Manager | None |
 | Deployed | 2026-12-18 by `scripts/deploy-factory.sh` (Nido `a5c45c3d`, Perch `ac7b9e2`) |
 | Registry name | None |
+| `create_and_enroll` version | 1: no `create_and_enroll` and no `create_and_enroll_version` view, so the wallet uses the stepped setup here |
+
+**The 0.2.1 factory (not deployed yet).** `nido-factory` 0.2.1 differs from the factory above in three ways:
+- the verifier is a required constructor argument, with no registry fallback;
+- `create_and_enroll` also has the fee account approve the new account over the native token (`grant { amount, expires }`, authorized by the fee account as the transaction's source, SECURITY_INVARIANTS F9);
+- `create_and_enroll_version()` returns 2.
+
+`scripts/deploy-factory.sh` deploys it as `nido/factory` (RUNBOOKS §2.2, "Deploying the 0.2.1 factory") and records the version it reads back; `just check-factory` checks it. It is served to the wallet only after the wallet build that reads the version is live (RUNBOOKS §2.2 step 8).
 
 **Previous factories.** `CCBKEFAW7MB7G7IRKZD4MM3HTRLXLFJO547VP76RCFCYX6BYJCSYJ3SZ` (wasm `fd1f8ed4…`, deploys the 8672ecc account `b7cbceb2…`, verifier pin `CB5OHHMF…`, admin `GAMPJROH…`, deployed 2026-12-07) has the same interface and remains on chain; accounts it minted keep working but lack the any-contract admin rule. `CDDIW3F63PB6ZKMJN7CCGJSCYXTAVAVEEYNS36K2YFEJH7GQ3ADVZSVS` (wasm `02482b9a…`, deploys the c135aca account `2c976bfd…`, verifier pin `CDEV5YPS…`, admin `GAWIDMB5…`, deployed 2026-10-22) has the same interface and remains on chain; accounts it minted keep working on the earlier Perch stack. `CAE33LHBXQGBI6QLDHBUOSCLPUD267NRJXANHO65PQ6PU2BMGHOKF6QV` (wasm `218ed001…`, deploys the 603f7d5 account `d99d56fc…`, verifier pin `CDRYDB7O…`, admin `GDR4OGZX…`, deployed 2026-10-21) has the same interface and remains on chain; accounts it minted keep working on the earlier Perch stack. `CBJRCUECFC2FSJBSVOVYHWC73A2SN7LIKSLWJBQUNEOWPE4PXG33M54H` (wasm `c858f314…`, deploys the 845c49a account `d3d4c28a…`, verifier pin `CAL7IEAJ…`, admin `GA2MQ7MB…`, deployed 2026-10-12) remains on chain. It has the old interface, `create_account(salt, key)` with a caller-chosen salt, which the wallet in this tree no longer calls. Accounts it minted keep working; new accounts come from the factory above.
 

@@ -11,7 +11,11 @@
 # none for a record without one). From a simulated
 # `account_wasm_hash` call: the account hash it deploys, pinned when its wasm
 # was built (a factory from before the pin has no such call; its hash is the
-# `Account` cache in its instance). Each must equal the record's.
+# `Account` cache in its instance). From a simulated
+# `create_and_enroll_version`: which `create_and_enroll` the factory takes, 2
+# from 0.2.1 on (it carries the fee account's grant), 1 for a factory without
+# the view, as the wallet reads it; a record without the field means 1. Each
+# must equal the record's.
 #
 # The account hash must also equal the manifest's `perch-account`
 # (vendor/perch/deployments/<network>.json) when the record says the factory
@@ -72,6 +76,14 @@ else
     cat "$err" >&2
     die "cannot read the account hash $FACTORY deploys"
 fi
+# No such function in the factory's spec is version 1; any other failure is
+# an error, not a version.
+if ! onestep="$(rpc_stellar contract invoke --id "$FACTORY" --source-account "$SIMULATE_AS" --send=no \
+        -- create_and_enroll_version 2>"$err" | tr -d '"')"; then
+    grep -q "unrecognized subcommand 'create_and_enroll_version'" "$err" \
+        || { cat "$err" >&2; die "cannot read create_and_enroll_version from $FACTORY"; }
+    onestep=1
+fi
 rm -f "$err"
 problems=0
 check() {
@@ -92,6 +104,7 @@ check "admin" "$(stored ADMIN)" "$(r .admin)"
 check "manager" "$(stored Manager)" "$(r '.manager // empty')"
 # Neither do factories from before create_and_enroll, or ones never pinned.
 check "fee budget" "$(stored FeeBudget)" "$(r '.fee_budget // empty')"
+check "create_and_enroll version" "$onestep" "$(r '.create_and_enroll_version // 1')"
 [ "$problems" -eq 0 ] || die "$RECORD does not describe the deployed factory ($problems mismatches)"
 
 manifest_account="$(jq -r '.contracts["perch-account"].sha256 // empty' "$MANIFEST")"

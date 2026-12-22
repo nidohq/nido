@@ -32,6 +32,12 @@ case "$*" in
     "contract invoke"*" -- account_wasm_hash")
         [ -n "$FAKE_ACCOUNT" ] || { echo "error: HostError: Error(WasmVm, MissingValue)" >&2; exit 1; }
         echo "\"$FAKE_ACCOUNT\"" ;;
+    "contract invoke"*" -- create_and_enroll_version")
+        case "$FAKE_ONESTEP" in
+            "") echo "error: unrecognized subcommand 'create_and_enroll_version'" >&2; exit 2 ;;
+            down) echo "error: client error (Connect)" >&2; exit 1 ;;
+            *) echo "$FAKE_ONESTEP" ;;
+        esac ;;
     *) echo "fake stellar: unexpected: $*" >&2; exit 2 ;;
 esac
 """
@@ -44,9 +50,13 @@ def git(cwd, *args):
 
 class CheckFactory(unittest.TestCase):
     def run_check(self, manifest_account, record_account, chain_account=None, cached=None,
-                  built_at_head=True, record_budget=None, chain_budget=None):
+                  built_at_head=True, record_budget=None, chain_budget=None,
+                  record_onestep=None, chain_onestep=None):
         """`chain_account` is what `account_wasm_hash` returns (None: the
-        factory has no such call); `cached` is an `Account` in its instance."""
+        factory has no such call); `cached` is an `Account` in its instance;
+        `chain_onestep` is what `create_and_enroll_version` returns (None:
+        the factory has no such view; "down": the read fails),
+        `record_onestep` the record's field (None: absent)."""
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         os.makedirs(f"{d}/scripts")
@@ -72,6 +82,7 @@ class CheckFactory(unittest.TestCase):
                        "wasm_hash": WASM, "account_wasm_hash": record_account,
                        "pinned_verifier": VERIFIER, "admin": ADMIN, "manager": None,
                        **({"fee_budget": record_budget} if record_budget else {}),
+                       **({"create_and_enroll_version": record_onestep} if record_onestep else {}),
                        "source": {"perch_commit": head if built_at_head else "0" * 40}}, f)
 
         storage = [{"key": {"symbol": "PinnedVerifier"}, "val": {"address": VERIFIER}},
@@ -92,7 +103,8 @@ class CheckFactory(unittest.TestCase):
 
         env = {k: v for k, v in os.environ.items() if k != "STELLAR_RPC_URL" and not k.startswith("PERCH_")}
         env.update(PATH=f"{d}/bin:{env['PATH']}", RPC_URL="http://127.0.0.1:9",
-                   FAKE_INSTANCE=instance, FAKE_ACCOUNT=chain_account or "")
+                   FAKE_INSTANCE=instance, FAKE_ACCOUNT=chain_account or "",
+                   FAKE_ONESTEP=str(chain_onestep or ""))
         return subprocess.run(["bash", f"{d}/scripts/check-factory.sh", "testnet"],
                               capture_output=True, text=True, env=env)
 
@@ -142,6 +154,31 @@ class CheckFactory(unittest.TestCase):
         r = self.run_check(PINNED, PINNED, chain_account=PINNED, record_budget=BUDGET)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(f"fee budget is <none> on chain, {BUDGET} in the record", r.stderr)
+
+    def test_a_factory_without_the_version_view_matches_a_record_without_the_field(self):
+        r = self.run_check(PINNED, PINNED, chain_account=PINNED)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("create_and_enroll version: 1", r.stdout)
+
+    def test_a_0_2_1_factory_the_record_names_as_version_2_passes(self):
+        r = self.run_check(PINNED, PINNED, chain_account=PINNED, record_onestep=2, chain_onestep=2)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("create_and_enroll version: 2", r.stdout)
+
+    def test_a_record_claiming_version_2_for_a_factory_without_the_view_fails(self):
+        r = self.run_check(PINNED, PINNED, chain_account=PINNED, record_onestep=2)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("create_and_enroll version is 1 on chain, 2 in the record", r.stderr)
+
+    def test_a_version_2_factory_whose_record_omits_it_fails(self):
+        r = self.run_check(PINNED, PINNED, chain_account=PINNED, chain_onestep=2)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("create_and_enroll version is 2 on chain, 1 in the record", r.stderr)
+
+    def test_a_failed_version_read_is_an_error_not_version_1(self):
+        r = self.run_check(PINNED, PINNED, chain_account=PINNED, chain_onestep="down")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("cannot read create_and_enroll_version", r.stderr)
 
     def test_a_factory_whose_account_cannot_be_read_fails(self):
         r = self.run_check(PINNED, PINNED)

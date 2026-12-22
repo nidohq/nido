@@ -27,7 +27,9 @@
 #      deploy returns is EXPECTED_FACTORY and is what the name resolves to.
 #   5. Read the verifier pin, the manager, and the account hash the factory
 #      deploys (`account_wasm_hash`) back, and check the hash against the
-#      manifest.
+#      manifest. Read `create_and_enroll_version` too: 2 from 0.2.1 on (the
+#      call carries the fee account's grant), 1 for a release without the
+#      view. The wallet reads the same view to choose the call it makes.
 #   5b. Pin the network's fee budget (`pin_fee_budget`, FEE_BUDGET) while the
 #      paying identity is still admin, and read it back (`fee_budget`), so
 #      `create_and_enroll` works from the first account. FEE_BUDGET=none
@@ -38,8 +40,9 @@
 #   7. Write the factory record, packages/passkey-sdk/src/perch/
 #      factory.<network>.json: the address, its registry name and release
 #      (registry, name, version, wasm hash), the account hash, verifier, and
-#      manager read back in step 5, the fee budget read back in step 5b, the
-#      admin, and the Nido and Perch commits it was deployed from.
+#      manager and `create_and_enroll` version read back in step 5, the fee
+#      budget read back in step 5b, the admin, and the Nido and Perch commits
+#      it was deployed from.
 #      deployment.test.ts checks the record's account and verifier against
 #      the manifest, and scripts/check-factory.sh checks the record and the
 #      manifest against the chain.
@@ -241,6 +244,17 @@ manager="$(stellar contract invoke --id "$FACTORY" "${NET[@]}" --send=no -- mana
 [ "$manager" = "${MANAGER:-null}" ] || fail "manager reads back as '$manager'"
 deploys="$(stellar contract invoke --id "$FACTORY" "${NET[@]}" --send=no -- account_wasm_hash | tr -d '"')"
 [ "$deploys" = "$ACCOUNT_HASH" ] || fail "factory deploys $deploys, manifest says $ACCOUNT_HASH"
+# A release without the view is version 1, as the wallet reads it: the CLI
+# finds no such function in its spec. Any other failure stops the run.
+onestep_err="$(mktemp)"
+if ! onestep="$(stellar contract invoke --id "$FACTORY" "${NET[@]}" --send=no -- create_and_enroll_version 2>"$onestep_err" | tr -d '"')"; then
+    grep -q "unrecognized subcommand 'create_and_enroll_version'" "$onestep_err" \
+        || { cat "$onestep_err" >&2; rm -f "$onestep_err"; fail "cannot read create_and_enroll_version"; }
+    onestep=1
+fi
+rm -f "$onestep_err"
+[[ "$onestep" =~ ^[0-9]+$ ]] || fail "create_and_enroll_version reads back as '$onestep'"
+echo "  create_and_enroll version $onestep" >&2
 
 step="pin the fee budget ($FEE_BUDGET)"; note "$step"
 budget="$(stellar contract invoke --id "$FACTORY" "${NET[@]}" --send=no -- fee_budget | tr -d '"')"
@@ -277,6 +291,7 @@ jq -n \
     --arg verifier "$pinned" \
     --arg manager "$MANAGER" \
     --arg budget "$budget" \
+    --argjson onestep "$onestep" \
     --arg admin "$admin" \
     --arg commit "$(git rev-parse HEAD)" \
     --argjson dirty "$dirty" \
@@ -287,7 +302,8 @@ jq -n \
       release: {registry: $registry, contract_name: $name, wasm_name: $wasm_name, version: $version},
       account_wasm_hash: $account, pinned_verifier: $verifier,
       manager: (if $manager == "" then null else $manager end),
-      fee_budget: (if $budget == "null" then null else $budget end), admin: $admin,
+      fee_budget: (if $budget == "null" then null else $budget end),
+      create_and_enroll_version: $onestep, admin: $admin,
       source: {commit: $commit, dirty: $dirty, perch_commit: $perch},
       deployed_at: $at}' > "$RECORD" \
     || die "factory $FACTORY is deployed and checked, but writing $RECORD failed"

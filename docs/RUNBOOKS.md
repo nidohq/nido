@@ -154,7 +154,9 @@ the 0.2.1 factory are under "Deploying the 0.2.1 factory" below):
    `EXPECTED_FACTORY` and that `nido/factory` resolves to it.
 5. Read the verifier pin, the manager, and the account hash the factory
    deploys (`account_wasm_hash`) back, and check the hash against the
-   manifest. Then pin the network's fee budget (`pin_fee_budget`; `FEE_BUDGET`,
+   manifest. Read `create_and_enroll_version` too: 2 from 0.2.1 on, where
+   `create_and_enroll` carries the fee account's grant; 1 for a release
+   without the view. Then pin the network's fee budget (`pin_fee_budget`; `FEE_BUDGET`,
    default testnet's `CBZB3ZGE…ZUOH` or mainnet's `CDCSYF3K…GFJV`, `none` to
    skip) while the paying identity is still admin, and read it back
    (`fee_budget`), so `create_and_enroll` works from the first account.
@@ -165,8 +167,8 @@ the 0.2.1 factory are under "Deploying the 0.2.1 factory" below):
 7. Write the factory record,
    `packages/passkey-sdk/src/perch/factory.<network>.json`: the address, the
    release (registry, name, `nido-factory` version, wasm hash), the pin,
-   manager, fee budget, and account hash read back in step 5, the admin, and
-   the commits it was deployed from.
+   manager, fee budget, `create_and_enroll` version, and account hash read
+   back in step 5, the admin, and the commits it was deployed from.
 
 If any step after 4 fails, the script stops and names the factory and the
 step. `nido/factory` already names it, so it can't be deployed again: run
@@ -183,7 +185,7 @@ the factory is upgraded to a `nido-factory` release with the new pin (§2.5,
 be redeployed: `just deploy-factory` deploys the name once, and stops if the
 name already runs another release. `just check-factory` (run in CI) reads
 the factory's instance storage (including its fee budget) and simulates its
-`account_wasm_hash` over RPC, and fails unless they match the record and the
+`account_wasm_hash` and `create_and_enroll_version` over RPC, and fails unless they match the record and the
 account hash is
 the manifest's (a factory built at an earlier Perch commit than
 `vendor/perch` is reported instead, since `deployment.test.ts` already
@@ -207,7 +209,10 @@ Not done by the script:
    `steppedReason`, which also needs no manager) until the admin pins one
    (`pin_fee_budget`, below).
 10. **Smoke test:** create an account and check its `infra()` and admin rule,
-   then run §1's testnet specs.
+   then run §1's testnet specs. On a version 2 factory with a fee budget, a
+   one-step setup is one transaction from the fee account. Afterwards the
+   native token's `allowance(<fee account>, <account>)` is the grant
+   (`2^62`), set in the same transaction as `create_and_enroll`.
 
 #### Deploying the 0.2.1 factory
 
@@ -365,9 +370,9 @@ stellar contract invoke --id <factory> --source-account <admin identity> "${M[@]
 Then update the factory record to match (§3 step 5): `just check-factory`
 fails while the record and the chain disagree.
 
-On mainnet the wallet doesn't use the pin yet: mainnet builds don't pay from
-a fee account (`PUBLIC_FEE_ACCOUNT` is testnet-only), so new accounts there
-keep the relayer path until fee accounts ship on mainnet.
+Production builds pay from a fee account too (`deploy-production.yml` sets
+`PUBLIC_FEE_ACCOUNT=true`), so the mainnet pin is used as soon as the
+production build names a factory that has it.
 
 #### Rolling out the 0.2.1 factory
 
@@ -394,7 +399,9 @@ repository variable, which `preview.yml` prefers over `PUBLIC_PERCH_DEPLOYMENT`.
    in `preview.yml` stays, for the next time a preview needs its own factory.
 4. **Smoke test testnet:** create a hybrid and a passkey-only account on
    test.nido.fyi. Each takes two passkey prompts, and the explorer shows one
-   `create_and_enroll` call on the new factory. The console line
+   transaction from the fee account: `create_and_enroll` on the new factory,
+   with the fee account's `approve` of the new account (the grant) inside it
+   and no separate grant transaction after it. The console line
    `[nido] setting up in steps, not one call: …` means the build still
    points elsewhere.
 5. **Mainnet:** publish and deploy with the mainnet commands above; the
@@ -403,7 +410,12 @@ repository variable, which `preview.yml` prefers over `PUBLIC_PERCH_DEPLOYMENT`.
    run `just check-factory mainnet`. The production build takes its
    deployment from the `PUBLIC_PERCH_DEPLOYMENT_MAINNET` repository variable,
    so set that manifest's `factory` to the new address too. Production
-   deploys only through `deploy-production.yml`'s manual dispatch (§2.3).
+   deploys only through `deploy-production.yml`'s manual dispatch (§2.3),
+   which reads the variable at build time. Dispatch it from a `main` that
+   includes the 0.2.1 wallet (#495): that build switches the wallet and the
+   factory together, as §2.2 step 8 requires. A dispatch from an older ref
+   after the variable changes would serve 0.2.1 to a wallet that can't call
+   it.
 
 ### 2.3 Front end
 
