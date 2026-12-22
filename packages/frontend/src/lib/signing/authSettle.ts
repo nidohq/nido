@@ -221,31 +221,39 @@ export function rpcSettleChain(server = new rpc.Server(RPC_URL)): SettleChain {
   };
 }
 
-const PENDING_KEY = (reqId: string) => `nido:sign-pending-auth:${reqId}`;
+const PENDING_KEY = (account: string) => `nido:sign-pending-auth:${account}`;
 
-/** Remember, for the sign request `reqId`, a signed authorization whose
- *  submit failed, so a reload of the page waits for it as well. */
+/** Remember, for `auth`'s account, a signed authorization that was sent and
+ *  whose outcome is not yet known to be final, so that any sign request for
+ *  the account waits for it. `reqId` is the sign request it was made for. */
 export function stashPendingAuth(
-  reqId: string,
+  reqId: string | null,
   auth: SignedAuth,
   hash: string | null,
   store: Storage = sessionStorage,
 ): void {
   store.setItem(
-    PENDING_KEY(reqId),
-    JSON.stringify({ account: auth.account, nonce: auth.nonce.toString(), expirationLedger: auth.expirationLedger, hash }),
+    PENDING_KEY(auth.account),
+    JSON.stringify({ reqId, account: auth.account, nonce: auth.nonce.toString(), expirationLedger: auth.expirationLedger, hash }),
   );
 }
 
 export function loadPendingAuth(
-  reqId: string,
+  account: string,
   store: Storage = sessionStorage,
-): { auth: SignedAuth; hash: string | null } | null {
-  const raw = store.getItem(PENDING_KEY(reqId));
+): { reqId: string | null; auth: SignedAuth; hash: string | null } | null {
+  const raw = store.getItem(PENDING_KEY(account));
   if (!raw) return null;
   try {
-    const v = JSON.parse(raw) as { account: string; nonce: string; expirationLedger: number; hash: string | null };
+    const v = JSON.parse(raw) as {
+      reqId: string | null;
+      account: string;
+      nonce: string;
+      expirationLedger: number;
+      hash: string | null;
+    };
     return {
+      reqId: v.reqId ?? null,
       auth: { account: v.account, nonce: BigInt(v.nonce), expirationLedger: Number(v.expirationLedger) },
       hash: v.hash ?? null,
     };
@@ -254,6 +262,6 @@ export function loadPendingAuth(
   }
 }
 
-export function clearPendingAuth(reqId: string, store: Storage = sessionStorage): void {
-  store.removeItem(PENDING_KEY(reqId));
+export function clearPendingAuth(account: string, store: Storage = sessionStorage): void {
+  store.removeItem(PENDING_KEY(account));
 }

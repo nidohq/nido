@@ -149,9 +149,12 @@ describe('signature expiration offset', () => {
     );
   });
 
-  it('refuses an offset that is not a positive whole number', () => {
-    for (const bad of [0, -1, 1.5, Number.NaN]) {
-      expect(() => expirationOffset(bad)).toThrow(/positive whole number/);
+  it('uses the 20-ledger default for an offset that is not a positive whole number', () => {
+    for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(expirationOffset(bad)).toBe(20);
     }
+    const signed = injectAuthPayloadXdr(txWith(unsignedEntry()), payload.toXdr(), 1_000, 0);
+    const creds = xdr.expectUnionVariant(wireEntry(signed).credentials, 'sorobanCredentialsAddress').address;
+    expect(creds.signatureExpirationLedger).toBe(1_020);
   });
 });

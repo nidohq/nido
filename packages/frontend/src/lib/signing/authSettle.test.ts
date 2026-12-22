@@ -207,12 +207,22 @@ describe("pending authorization across a reload", () => {
     };
   }
 
-  it("keeps the authorization and hash per sign request until cleared", () => {
+  it("keeps the authorization, its request and hash per account until cleared", () => {
     const store = memoryStore();
+    stashPendingAuth("req1", AUTH, null, store);
+    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ reqId: "req1", auth: AUTH, hash: null });
     stashPendingAuth("req1", AUTH, HASH, store);
-    expect(loadPendingAuth("req1", store)).toEqual({ auth: AUTH, hash: HASH });
-    expect(loadPendingAuth("req2", store)).toBeNull();
-    clearPendingAuth("req1", store);
-    expect(loadPendingAuth("req1", store)).toBeNull();
+    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ reqId: "req1", auth: AUTH, hash: HASH });
+    expect(loadPendingAuth(OTHER, store)).toBeNull();
+    clearPendingAuth(OTHER, store);
+    expect(loadPendingAuth(ACCOUNT, store)).not.toBeNull();
+    clearPendingAuth(ACCOUNT, store);
+    expect(loadPendingAuth(ACCOUNT, store)).toBeNull();
+  });
+
+  it("keeps an authorization made for a request without an id", () => {
+    const store = memoryStore();
+    stashPendingAuth(null, AUTH, HASH, store);
+    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ reqId: null, auth: AUTH, hash: HASH });
   });
 });

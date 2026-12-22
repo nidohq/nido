@@ -1154,6 +1154,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     // so back/forward to `/sign/?req=<id>` can't reload and re-submit it.
     // Only on success — a failed attempt must stay retryable.
     if (reqId) clearSignRequest(reqId);
+    clearPendingAuth(req.account);
     if (req.returnTarget.type === 'dapp') {
       // A dApp return can override the success query (e.g. the session-grant
       // caller sets `?delegation=ok` for delegationHandover.readDelegationReturn).
@@ -1200,8 +1201,16 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
    * it. Keep Approve off and wait (lib/signing/authSettle.ts) until it has
    * expired with its nonce unused, then let the user approve again; if it was
    * used meanwhile, the request went through, so report that instead.
+   * `earlier` is given when `auth` was signed for another sign request than
+   * this page's: this request then waits the same way, and is not reported
+   * as done when that one went through.
    */
-  async function settleBeforeRetry(auth: SignedAuth, hash: string | null, failure: string): Promise<void> {
+  async function settleBeforeRetry(
+    auth: SignedAuth,
+    hash: string | null,
+    failure: string,
+    earlier?: { reqId: string | null },
+  ): Promise<void> {
     settling = true;
     approve.disabled = true;
     $status.textContent = '';
@@ -1224,7 +1233,18 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       showNotice(`${why} Check whether this went through before trying again — retrying could run it twice.`, hash);
       return;
     }
-    if (reqId) clearPendingAuth(reqId);
+    clearPendingAuth(auth.account);
+    if (outcome.outcome === 'succeeded' && earlier) {
+      if (earlier.reqId) clearSignRequest(earlier.reqId);
+      settling = false;
+      exitProgressView();
+      showNotice(
+        'An earlier request from this account went through. Make sure you still want this one before approving.',
+        outcome.hash,
+      );
+      approve.disabled = Boolean(reviewPending || reviewRefusal || validate());
+      return;
+    }
     if (outcome.outcome === 'succeeded') {
       $err.style.display = 'none';
       if (outcome.hash || req?.returnTarget.type !== 'dapp' || req.returnTarget.successQuery) {
@@ -1245,12 +1265,22 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     approve.disabled = Boolean(reviewPending || reviewRefusal || validate());
   }
 
-  // A reload after a failed attempt waits for that attempt's approval too.
+  // Any request for this account waits for an earlier attempt's approval
+  // too: this request reloaded, or another one.
   {
-    const pending = reqId && req ? loadPendingAuth(reqId) : null;
+    const pending = req ? loadPendingAuth(req.account) : null;
     if (pending) {
       enterProgressView();
-      void settleBeforeRetry(pending.auth, pending.hash, 'An earlier attempt at this did not go through.');
+      if (pending.reqId !== null && pending.reqId === reqId) {
+        void settleBeforeRetry(pending.auth, pending.hash, 'An earlier attempt at this was not confirmed.');
+      } else {
+        void settleBeforeRetry(
+          pending.auth,
+          pending.hash,
+          'An earlier request from this account was not confirmed.',
+          { reqId: pending.reqId },
+        );
+      }
     }
   }
 
@@ -1295,7 +1325,10 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
         const result = await runSign(req!, {
           onProgress,
           reviewedInvocationXdr,
-          onSigned: (auth) => { signedAuth = auth; },
+          onSigned: (auth) => {
+            signedAuth = auth;
+            stashPendingAuth(reqId, auth, null);
+          },
         });
         returnSuccess(result);
       } catch (err) {
@@ -1304,18 +1337,27 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
         // The transaction failed on the ledger, or its outcome is unknown,
         // after the signed authorization left this page: it may still be
         // used, so approving again could run this twice. Wait until it is
-        // dead (or turns out used). Name claims reconcile on-chain below.
+        // dead (or turns out used).
         const reusable = signedAuth as SignedAuth | null;
-        if (reusable && !claimName && signedAuthMayBeReused(err)) {
+        if (reusable && signedAuthMayBeReused(err)) {
           const hash = e.details?.hash ?? null;
-          if (reqId) stashPendingAuth(reqId, reusable, hash);
+          stashPendingAuth(reqId, reusable, hash);
           closePasskeySheet();
+          if (claimName && account) {
+            const verdict = await classifyClaim(account, claimName);
+            if (verdict.kind === 'own') {
+              clearPendingAuth(reusable.account);
+              settleAlreadyClaimed(verdict.existing);
+              return;
+            }
+          }
           const failure = e?.name === 'SubmitFailed'
             ? 'This transaction failed on the network.'
             : "Nido couldn't confirm whether this transaction went through.";
           await settleBeforeRetry(reusable, hash, failure);
           return;
         }
+        if (reusable) clearPendingAuth(reusable.account);
         // A relayer-reported terminal failure is NOT trusted chain evidence, so
         // for a payment it leaves the outcome uncertain and must not re-enable a
         // fresh-payment retry (a lying/faulty relayer could induce a duplicate

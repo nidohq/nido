@@ -16,7 +16,10 @@ import type { PasskeySignature } from "./types.js";
 /** How many ledgers a signed account authorization stays valid after the
  *  ledger it is built at (20 ledgers, about 100 seconds): long enough for the
  *  passkey prompt, the enforce simulation and the submit, and short enough
- *  that a copy of the signed entry is soon useless. This is the single source
+ *  that a copy of the signed entry is soon useless. The window counts from
+ *  the simulation the signature is built from, so it must also cover the
+ *  passkey prompt, whose WebAuthn timeout is 60 s (about 12 ledgers at ~5 s
+ *  per ledger). This is the single source
  *  of truth: `buildAuthHash` and every injector below default to it, and it
  *  is exported so callers pass the SAME value to the hash builder and the
  *  injector — a mismatch makes `__check_auth` recompute a different digest
@@ -28,13 +31,12 @@ export const DEFAULT_EXPIRATION_OFFSET = 20;
 export const MAX_EXPIRATION_OFFSET = 120;
 
 /** The offset a signature is actually given for `requested` ledgers
- *  (default {@link DEFAULT_EXPIRATION_OFFSET}), clamped to at most
+ *  (default {@link DEFAULT_EXPIRATION_OFFSET}, also used when `requested` is
+ *  not a positive whole number), clamped to at most
  *  {@link MAX_EXPIRATION_OFFSET}. `buildAuthHash` and the injectors both
  *  apply it, so they always agree on the expiration they bind. */
 export function expirationOffset(requested: number = DEFAULT_EXPIRATION_OFFSET): number {
-  if (!Number.isInteger(requested) || requested < 1) {
-    throw new Error(`A signature expiration offset must be a positive whole number of ledgers, not ${requested}`);
-  }
+  if (!Number.isInteger(requested) || requested < 1) return DEFAULT_EXPIRATION_OFFSET;
   return Math.min(requested, MAX_EXPIRATION_OFFSET);
 }
 

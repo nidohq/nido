@@ -5,7 +5,8 @@ import { StrKey, xdr } from '@stellar/stellar-sdk';
 // After a submit that failed on the ledger (or whose outcome is unknown),
 // /sign/ keeps Approve off until the earlier signed authorization has expired
 // with its nonce unused (lib/signing/authSettle.ts). A reload of the request
-// waits too. The RPC is answered here: the chain tip moves when the test says.
+// waits too, and so does another request for the same account. The RPC is
+// answered here: the chain tip moves when the test says.
 
 const PORT = Number(process.env.E2E_PORT || 4399);
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 7));
@@ -69,17 +70,22 @@ async function fakeRpc(page: import('@playwright/test').Page, chain: { tip: numb
   });
 }
 
-async function openAfterFailedAttempt(page: import('@playwright/test').Page) {
+/** Open `/sign/?req=req1` with an earlier signed authorization of the
+ *  account still pending, made for the sign request `earlierReqId`. */
+async function openAfterFailedAttempt(page: import('@playwright/test').Page, earlierReqId = 'req1') {
   await page.goto(`${ORIGIN}/account/`, { waitUntil: 'load' });
   await seedCredential(page, ACCOUNT, SEED_HEX, 'default');
   await page.evaluate(
-    ([req, pending]) => {
+    ([req, pending, account, earlier]) => {
       sessionStorage.setItem('nido:signreq:req1', req);
-      sessionStorage.setItem('nido:sign-pending-auth:req1', pending);
+      sessionStorage.setItem(`nido:signreq:${earlier}`, req);
+      sessionStorage.setItem(`nido:sign-pending-auth:${account}`, pending);
     },
     [
       JSON.stringify(REQUEST),
-      JSON.stringify({ account: ACCOUNT, nonce: '42', expirationLedger: EXPIRES, hash: null }),
+      JSON.stringify({ reqId: earlierReqId, account: ACCOUNT, nonce: '42', expirationLedger: EXPIRES, hash: null }),
+      ACCOUNT,
+      earlierReqId,
     ],
   );
   await page.goto(`${ORIGIN}/sign/?req=req1`, { waitUntil: 'load' });
@@ -100,7 +106,7 @@ test.describe('@fast sign: approving again after a failed attempt', () => {
     chain.tip = EXPIRES + 1;
     await expect(page.locator('#error-box')).toContainText('expired unused, so you can approve again', { timeout: 10_000 });
     await expect(page.locator('#approve')).toBeEnabled();
-    expect(await page.evaluate(() => sessionStorage.getItem('nido:sign-pending-auth:req1'))).toBeNull();
+    expect(await page.evaluate((a) => sessionStorage.getItem(`nido:sign-pending-auth:${a}`), ACCOUNT)).toBeNull();
   });
 
   test('an earlier approval that was used meanwhile reports the request as done', async ({ page }) => {
@@ -112,5 +118,32 @@ test.describe('@fast sign: approving again after a failed attempt', () => {
     chain.consumed = true;
     await page.waitForURL('**/account/?txhash=*', { timeout: 10_000 });
     expect(await page.evaluate(() => sessionStorage.getItem('nido:signreq:req1'))).toBeNull();
+  });
+
+  test('a new request for the account waits for an earlier request\'s approval', async ({ page }) => {
+    const chain = { tip: 1_010, consumed: false };
+    await fakeRpc(page, chain);
+    await openAfterFailedAttempt(page, 'req0');
+
+    await expect(page.locator('#error-box')).toContainText(`can still be used until ledger ${EXPIRES}`);
+    await expect(page.locator('#approve')).toBeDisabled();
+
+    chain.tip = EXPIRES + 1;
+    await expect(page.locator('#error-box')).toContainText('expired unused, so you can approve again', { timeout: 10_000 });
+    await expect(page.locator('#approve')).toBeEnabled();
+  });
+
+  test('an earlier request that went through meanwhile is reported, and this request is not returned as done', async ({ page }) => {
+    const chain = { tip: 1_010, consumed: false };
+    await fakeRpc(page, chain);
+    await openAfterFailedAttempt(page, 'req0');
+    await expect(page.locator('#approve')).toBeDisabled();
+
+    chain.consumed = true;
+    await expect(page.locator('#error-box')).toContainText('An earlier request from this account went through', { timeout: 10_000 });
+    await expect(page.locator('#approve')).toBeEnabled();
+    expect(new URL(page.url()).pathname).toBe('/sign/');
+    expect(await page.evaluate(() => sessionStorage.getItem('nido:signreq:req0'))).toBeNull();
+    expect(await page.evaluate(() => sessionStorage.getItem('nido:signreq:req1'))).not.toBeNull();
   });
 });
