@@ -7,6 +7,7 @@ import NidoLayout from '../../../layouts/NidoLayout.astro';
 import Toast from '../../../components/Toast.astro';
 import PasskeySheet from '../../../components/PasskeySheet.astro';
 import Icon from '../../../components/Icon.astro';
+import RecoveryWarning from '../../../components/RecoveryWarning.astro';
 ---
 <NidoLayout title="Policy">
   <div class="col-scroll scroll-hide screen-in">
@@ -22,6 +23,7 @@ import Icon from '../../../components/Icon.astro';
       <p class="mut" style="font-size:13.5px;margin:0 0 4px;line-height:1.5;">
         Every rule that decides who may do what on this account.
       </p>
+      <RecoveryWarning style="margin-top:10px;" />
 
       <div id="pol-account-missing" class="alert" role="note" hidden style="margin-top:12px;">
         Open this page from one of your accounts to see its policy.

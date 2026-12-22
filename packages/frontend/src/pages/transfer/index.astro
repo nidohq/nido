@@ -14,6 +14,7 @@ import Toast from "../../components/Toast.astro";
 import PasskeySheet from "../../components/PasskeySheet.astro";
 import Avatar from "../../components/Avatar.astro";
 import Icon from "../../components/Icon.astro";
+import RecoveryWarning from "../../components/RecoveryWarning.astro";
 ---
 
 <NidoLayout title="Send">
@@ -26,6 +27,7 @@ import Icon from "../../components/Icon.astro";
       <span style="width:40px;"></span>
     </div>
 
+    <RecoveryWarning style="margin:8px 22px;" />
     <div id="error-box" role="alert" class="alert danger" style="display:none;margin:8px 22px;"></div>
 
     <!-- ===================== STEP 1 · FORM ===================== -->
