@@ -53,7 +53,6 @@ vi.mock('@stellar/stellar-sdk', async (orig) => {
 import { Account, Address, Asset, Keypair, Operation, StrKey, nativeToScVal, rpc, xdr } from '@stellar/stellar-sdk';
 import { ErrorCode, HandoverUnconfirmed, MAX_TRANSACTION_FEE, errorReason, type Handover } from '@nidohq/wallet-sdk';
 import {
-  EarlierAuthPending,
   OperationsRefused,
   checkOperationsParams,
   endsRequest,
@@ -366,7 +365,6 @@ describe('runSubmitOperations', () => {
     h.signError = new OperationsRefused({ code: -5, message: 'fee', ext: ['nido:fee-limit'] });
     const refused = await runSubmitOperations(ACCOUNT, preview, deps().d);
     expect(refused.kind === 'refused' && refused.final && errorReason(refused.error)).toBe('fee-limit');
-    expect(EarlierAuthPending).toBeDefined();
   });
 
   it('keeps the pending approval when the sent transaction failed on the ledger', async () => {

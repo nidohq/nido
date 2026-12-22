@@ -98,9 +98,6 @@ export interface NidoWalletParams {
   base: string;
   /** The network the dApp works on. Defaults to testnet. */
   networkPassphrase?: string;
-  /** The Soroban RPC `getOperationsStatus` reads. Defaults to the one the
-   *  wallet named when it handed the request over. */
-  rpcUrl?: string;
   /** For tests: the browser, and the chain reads for a status. */
   env?: BrowserEnv;
   settleChain?: (rpcUrl: string, networkPassphrase: string) => SettleChain;
@@ -127,7 +124,6 @@ const NETWORK_NAMES: Record<string, string> = {
 export class NidoWallet {
   private readonly base: string;
   private readonly networkPassphrase: string;
-  private readonly rpcUrl?: string;
   private readonly env: BrowserEnv;
   private readonly store: OperationsStore;
   private readonly settleChain: (rpcUrl: string, networkPassphrase: string) => SettleChain;
@@ -136,7 +132,6 @@ export class NidoWallet {
     if (!params?.base) throw new Error('NidoWallet needs the Nido deployment `base` domain, e.g. "nido.fyi".');
     this.base = params.base;
     this.networkPassphrase = params.networkPassphrase ?? Networks.TESTNET;
-    this.rpcUrl = params.rpcUrl;
     this.env = params.env ?? browserEnv();
     this.store = new OperationsStore(this.env.storage, () => this.env.now());
     this.settleChain =
@@ -288,9 +283,14 @@ export class NidoWallet {
       if (handedOver) return { requestId };
       if (outcome.kind !== 'result') return { error: transportError(outcome.kind) };
       const r = parseWindowResult(outcome.search);
-      // Never turn the window's requestId into an error: an error tells the
-      // dApp nothing was submitted.
-      if (r?.kind === 'request' && r.requestId === requestId) return { requestId };
+      // The window answers with the requestId, and no hand-over, when an
+      // earlier window holds an approval of this same request. That counts
+      // only with this request's hand-over in this app's record: without
+      // it nothing of the request was sent (the window hands a request over
+      // before any of it leaves), and that approval expires unused.
+      if (r?.kind === 'request' && r.requestId === requestId) {
+        return this.store.get(requestId) ? { requestId } : { error: approvalPending() };
+      }
       if (r?.kind === 'switch-account') {
         this.env.storage.removeItem(ADDRESS_KEY);
         return { error: switchRequested() };
@@ -312,7 +312,14 @@ export class NidoWallet {
     if (!record) {
       return { error: walletError(ErrorCode.UNKNOWN_REQUEST, 'unknown-request', 'Nido has no request with this requestId from this app.') };
     }
-    const answer = await operationsStatus(record, this.settleChain(this.rpcUrl ?? record.rpcUrl, record.networkPassphrase));
+    // The RPC the wallet named in its hand-over (checked by `isRpcUrl`).
+    let chain: SettleChain;
+    try {
+      chain = this.settleChain(record.rpcUrl, record.networkPassphrase);
+    } catch (e) {
+      return { error: rpcUnavailable(e) };
+    }
+    const answer = await operationsStatus(record, chain);
     if (!answer.ok) return { error: answer.error };
     if (answer.checkedThrough !== undefined) this.store.noteChecked(requestId, answer.checkedThrough);
     const status = answer.status;
@@ -399,6 +406,21 @@ function switchRequested(): WalletError {
     'account-switch-requested',
     'The user wants to use a different Nido account. Call getAddress to let them pick one, then try again.',
   );
+}
+
+function approvalPending(): WalletError {
+  return walletError(
+    ErrorCode.INVALID_REQUEST,
+    'approval-pending',
+    'An earlier Nido window already approved a request with this requestId, and it never reached this app, so ' +
+      'nothing of it was sent. That approval expires unused within a few minutes: try again then, or with a new requestId.',
+  );
+}
+
+function rpcUnavailable(e: unknown): WalletError {
+  return walletError(ErrorCode.EXTERNAL_SERVICE, 'rpc-unavailable', 'The Stellar RPC server could not be read. Try again in a moment.', [
+    e instanceof Error ? e.message : String(e),
+  ]);
 }
 
 function unexpectedAnswer(): WalletError {

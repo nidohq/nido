@@ -275,7 +275,8 @@ and infrastructure bring.
       the account's own rooted at that call, one that needs a separate
       restore, and a fee above a fixed cap, checked again on the final fee
       before the fee account signs (`packages/wallet-sdk/src/operations.ts`,
-      `packages/frontend/src/lib/signing/operations.ts`). The signed
+      `packages/frontend/src/lib/signing/operations.ts`; the error codes a
+      dApp gets are in `packages/wallet-sdk/README.md`). The signed
       authorization expires about 20 ledgers after signing, or before the
       request's own ledger bound, and the request is handed over to the dApp
       before the signature leaves the page, so the dApp can tell when it can

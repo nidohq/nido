@@ -272,6 +272,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     releasePendingAuth,
     undeterminedAuthReleases,
     waitForAuthToSettle,
+    type PendingAuth,
     type SignedAuth,
   } from '../../lib/signing/authSettle';
   import { mountSteps } from '../../lib/progressSteps';
@@ -1373,16 +1374,38 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   // The account whose pending authorization a request waits for.
   const pendingAccount = req?.account ?? (kind === 'ops' ? account : null);
 
+  /** Release `pending`'s record once its authorization is dead or proven
+   *  used, as settleBeforeRetry does, without offering Approve again. */
+  async function releaseWhenSettled(pending: PendingAuth): Promise<void> {
+    try {
+      await waitForAuthToSettle(pending.auth, { hash: pending.hash });
+    } catch (e) {
+      const released =
+        e instanceof AuthSettleUndetermined &&
+        undeterminedAuthReleases({ expired: e.expired, sameRequest: true, createdAt: pending.createdAt });
+      if (!released) return;
+    }
+    await releasePendingAuth(pending.auth);
+  }
+
   function waitForStoredAuth(): boolean {
     const pending = pendingAccount && !settling ? loadPendingAuth(pendingAccount) : null;
     if (!pending) return false;
     enterProgressView();
     if (pending.request === requestIdentity && kind === 'ops') {
-      // This request was approved already (the window reloaded): the app
-      // holds it and follows its outcome. Its id is not approved twice.
+      // An earlier window approved this request (a reload, or the app asked
+      // again with the same requestId). The app's SDK takes this answer only
+      // if it holds the request's hand-over; otherwise nothing of it was
+      // sent and the approval expires unused. Either way its id is not
+      // approved twice here: this window only settles the record.
       approve.disabled = true;
       answerOps(requestQuery(params.get('request') ?? ''));
-      showNotice('This request was already approved and sent. The app follows its outcome; you can close this window.', pending.hash);
+      showNotice(
+        'This request was already approved in an earlier window. If it reached the app, the app follows its ' +
+          'outcome; if not, that approval expires unused within a few minutes. You can close this window.',
+        pending.hash,
+      );
+      void releaseWhenSettled(pending);
       return true;
     }
     if (pending.request === requestIdentity) {

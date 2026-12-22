@@ -56,6 +56,7 @@ export type ErrorReason =
   | 'preconditions-expired'
   | 'invalid-request-id'
   | 'duplicate-request-id'
+  | 'approval-pending'
   | 'not-connected'
   // submitOperations: what the wallet's simulation of the call found
   | 'no-account-authorization'

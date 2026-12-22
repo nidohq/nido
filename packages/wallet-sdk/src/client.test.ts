@@ -80,11 +80,10 @@ function fakeEnv(opts: { block?: boolean } = {}) {
   };
 }
 
-function wallet(env: BrowserEnv, chain?: Partial<SettleChain>, seen: string[] = [], rpcUrl?: string) {
+function wallet(env: BrowserEnv, chain?: Partial<SettleChain>, seen: string[] = []) {
   const w = new NidoWallet({
     base: 'test.nido.fyi',
     networkPassphrase: Networks.TESTNET,
-    ...(rpcUrl ? { rpcUrl } : {}),
     env,
     settleChain: (url) => {
       seen.push(url);
@@ -302,18 +301,49 @@ describe('NidoWallet.submitOperations', () => {
     expect((await w.getAddress({ skipRequestAccess: true })).error).toBeDefined();
   });
 
-  it('accepts the window answering the requestId even without a hand-over it stored', async () => {
+  it("refuses the window's requestId without the request's hand-over (-3), and frees the id", async () => {
     const t = fakeEnv();
-    const p = wallet(t.env).submitOperations([OP]);
+    const w = wallet(t.env);
+    const p = w.submitOperations([OP]);
     t.result(requestQuery('uuid-1'));
-    expect(await p).toEqual({ requestId: 'uuid-1' });
+    const r = await p;
+    expect(r.error?.code).toBe(ErrorCode.INVALID_REQUEST);
+    expect(errorReason(r.error!)).toBe('approval-pending');
+    expect((await w.getOperationsStatus('uuid-1')).error?.code).toBe(ErrorCode.UNKNOWN_REQUEST);
+    // Nothing is recorded for the id, so it can be used again.
+    const again = w.submitOperations([OP], { requestId: 'uuid-1' });
+    t.send(handoverMessage(handover()));
+    t.result(requestQuery('uuid-1'));
+    expect(await again).toEqual({ requestId: 'uuid-1' });
+  });
+
+  it('a window closed before the hand-over reached the app: the retry is refused until that approval is gone', async () => {
+    const t = fakeEnv();
+    const w = wallet(t.env);
+    // The user approves, and the window closes before its hand-over reaches
+    // this app (the dApp page was reloading): no record, an error, the id freed.
+    const first = w.submitOperations([OP], { requestId: 'r' });
+    t.closeWindow();
+    expect((await first).error?.code).toBe(ErrorCode.USER_REJECTED);
+    // The dApp asks again with the same id; the new window finds the earlier
+    // approval of this request and answers the id without a hand-over.
+    const retry = w.submitOperations([OP], { requestId: 'r' });
+    t.result(requestQuery('r'));
+    expect(errorReason((await retry).error!)).toBe('approval-pending');
+    expect((await w.getOperationsStatus('r')).error?.code).toBe(ErrorCode.UNKNOWN_REQUEST);
+    // Once that approval expired unused, the window takes the request.
+    const later = w.submitOperations([OP], { requestId: 'r' });
+    t.send(handoverMessage(handover({ requestId: 'r' })));
+    t.result(requestQuery('r'));
+    expect(await later).toEqual({ requestId: 'r' });
+    expect(await w.getOperationsStatus('r')).toEqual({ status: 'pending' });
   });
 });
 
 describe('NidoWallet.getOperationsStatus', () => {
-  async function submitted(chain?: Partial<SettleChain>, seen?: string[], rpcUrl?: string) {
+  async function submitted(chain?: Partial<SettleChain>, seen?: string[]) {
     const t = fakeEnv();
-    const w = wallet(t.env, chain, seen, rpcUrl);
+    const w = wallet(t.env, chain, seen);
     const p = w.submitOperations([OP]);
     t.send(handoverMessage(handover({ txHash: 'f'.repeat(64) })));
     t.result(requestQuery('uuid-1'));
@@ -353,14 +383,30 @@ describe('NidoWallet.getOperationsStatus', () => {
     expect(await w.getOperationsStatus('uuid-1')).toEqual({ status: 'failed', txHash: 'f'.repeat(64) });
   });
 
-  it('reads the RPC the wallet named, unless the dApp configured its own', async () => {
+  it('reads the RPC the wallet named in its hand-over', async () => {
     const seen: string[] = [];
     const w = await submitted({}, seen);
     await w.getOperationsStatus('uuid-1');
     expect(seen).toEqual(['https://soroban-testnet.stellar.org']);
-    const own: string[] = [];
-    const w2 = await submitted({}, own, 'https://rpc.dapp.example');
-    await w2.getOperationsStatus('uuid-1');
-    expect(own).toEqual(['https://rpc.dapp.example']);
+  });
+
+  it('answers -2, not a rejection, when the RPC cannot be set up', async () => {
+    const t = fakeEnv();
+    const w = new NidoWallet({
+      base: 'test.nido.fyi',
+      networkPassphrase: Networks.TESTNET,
+      env: t.env,
+      settleChain: () => {
+        throw new Error('bad url');
+      },
+    });
+    t.env.storage.setItem('nido:wallet-sdk:address', ACCOUNT);
+    const p = w.submitOperations([OP]);
+    t.send(handoverMessage(handover()));
+    t.result(requestQuery('uuid-1'));
+    await p;
+    const r = await w.getOperationsStatus('uuid-1');
+    expect(r.error?.code).toBe(ErrorCode.EXTERNAL_SERVICE);
+    expect(errorReason(r.error!)).toBe('rpc-unavailable');
   });
 });
