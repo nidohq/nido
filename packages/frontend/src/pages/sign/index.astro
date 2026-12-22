@@ -279,6 +279,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   import { EXPLORER_BASE, latestLedgerSequence } from '../../lib/network.js';
   import { browserOpenerLink, confirmHandover, errorQuery, postResult, requestQuery, type WalletError } from '@nidohq/wallet-sdk';
   import {
+    EarlierAuthPending,
     operationsParams,
     operationsPreviewError,
     previewOperations,
@@ -341,7 +342,8 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   }
   function passReview() {
     reviewPending = false;
-    if (!reviewRefusal && !settling && !validate()) approve.disabled = false;
+    // A dApp request this window already answered is not approved again.
+    if (!reviewRefusal && !settling && !opsAnswered && !validate()) approve.disabled = false;
   }
   const $authTree = document.getElementById('auth-tree')!;
   // The authorization tree once it renders, and the transaction summary's
@@ -1360,10 +1362,6 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     }
     release(`${failure} Your earlier approval expired unused, so you can approve again.`, null);
   }
-
-  /** Raised by this page when its signed authorization is not sent because
-   *  the account has another one pending. */
-  class EarlierAuthPending extends Error {}
 
   /**
    * Any request for this account waits for an earlier attempt's approval

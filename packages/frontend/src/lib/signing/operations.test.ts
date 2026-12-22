@@ -378,7 +378,9 @@ describe('runSubmitOperations', () => {
   it('lets the user approve again after a dismissed prompt, and ends it on a refusal', async () => {
     h.signError = new Error('NotAllowedError');
     const dismissed = await runSubmitOperations(ACCOUNT, preview, deps().d);
-    expect(dismissed.kind === 'refused' && dismissed.final).toBe(false);
+    expect(dismissed).toMatchObject({ kind: 'refused', final: false });
+    expect(dismissed.kind === 'refused' && dismissed.error.code).toBe(ErrorCode.INTERNAL);
+    expect(dismissed.kind === 'refused' && errorReason(dismissed.error)).toBe('wallet-error');
     h.signError = new OperationsRefused({ code: -5, message: 'fee', ext: ['nido:fee-limit'] });
     const refused = await runSubmitOperations(ACCOUNT, preview, deps().d);
     expect(refused.kind === 'refused' && refused.final && errorReason(refused.error)).toBe('fee-limit');

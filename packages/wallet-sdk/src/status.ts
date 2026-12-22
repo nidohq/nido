@@ -58,9 +58,8 @@ export async function operationsStatus(record: OperationsRecord, chain: SettleCh
     const s = settlement(auth, minTtl, [...earlier, read]);
     switch (s.kind) {
       case 'pending':
-        return read.ledger <= record.expirationLedger
-          ? { ok: true, status: { status: 'pending' }, checkedThrough: read.ledger }
-          : { ok: true, status: { status: 'pending' } };
+        // `pending` means no read is past the expiration, this one included.
+        return { ok: true, status: { status: 'pending' }, checkedThrough: read.ledger };
       case 'consumed': {
         const found = s.ledger === undefined ? null : await chain.findTransaction(auth, s.ledger).catch(() => null);
         return { ok: true, status: found ? { status: 'success', txHash: found } : { status: 'success' } };

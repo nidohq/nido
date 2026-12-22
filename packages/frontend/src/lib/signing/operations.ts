@@ -59,8 +59,9 @@ export class OperationsRefused extends Error {
   }
 }
 
-/** The account has another signed authorization pending: this request waits
- *  for it before anything of its own is handed over. */
+/** The account has another signed authorization pending, so this one is not
+ *  sent (nor, for a dApp's operations, handed over): the request waits for it.
+ *  Shared by every sign request on the signing page. */
 export class EarlierAuthPending extends Error {
   constructor() {
     super('An earlier approval from this account may still be used.');

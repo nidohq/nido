@@ -175,8 +175,7 @@ export interface Handover {
    *  hand-over, before the signed authorization first leaves the window
    *  (for the final simulation), has none. */
   txHash?: string;
-  /** The Soroban RPC the wallet uses, for status reads when the dApp
-   *  configured none. */
+  /** The Soroban RPC the wallet uses; the dApp's status reads use it too. */
   rpcUrl: string;
 }
 

@@ -18,7 +18,7 @@ import {
 afterEach(() => vi.restoreAllMocks());
 
 // Minimal single-op invoke tx so extractFuncAndAuth() succeeds.
-function fakeSignedTx(opts: { fee?: string; resourceFee?: string } = {}) {
+function fakeSignedTx(opts: { fee?: string; resourceFee?: string; maxLedger?: number } = {}) {
   const src = new Account(
     "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
     "1",
@@ -40,6 +40,7 @@ function fakeSignedTx(opts: { fee?: string; resourceFee?: string } = {}) {
     networkPassphrase: Networks.TESTNET,
   });
   if (opts.resourceFee) builder.setSorobanData(new SorobanDataBuilder().setResourceFee(opts.resourceFee).build());
+  if (opts.maxLedger !== undefined) builder.setLedgerbounds(0, opts.maxLedger);
   return builder.addOperation(op).setTimeout(0).build();
 }
 
@@ -371,6 +372,19 @@ describe("classicSubmitAndPoll: send hooks", () => {
       }),
     ).rejects.toThrow("no ack");
     expect(s.events).toEqual([]);
+  });
+
+  it("keeps the transaction's ledger bound through the refit and a sequence bump", async () => {
+    const s = server();
+    const sent: Transaction[] = [];
+    const send = s.sendTransaction;
+    s.sendTransaction = async (tx: Transaction) => (sent.push(tx), send(tx));
+    // The second send reuses the sequence the first one took, so it is bumped.
+    await classicSubmitAndPoll(fakeSignedTx({ maxLedger: 5_000 }), submitter, s as unknown as rpc.Server);
+    await classicSubmitAndPoll(fakeSignedTx({ maxLedger: 5_000 }), submitter, s as unknown as rpc.Server);
+    expect(sent).toHaveLength(2);
+    expect(BigInt(sent[1]!.sequence)).toBeGreaterThan(BigInt(sent[0]!.sequence));
+    for (const tx of sent) expect(tx.ledgerBounds).toEqual({ minLedger: 0, maxLedger: 5_000 });
   });
 
   it("does not tell onSent about a transaction the network refused", async () => {

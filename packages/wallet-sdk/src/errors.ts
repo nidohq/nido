@@ -34,7 +34,7 @@ export const DEVELOPER_GUIDE_URL = 'https://nido.fyi/developers';
 
 /** Every reason a Nido answer can carry, as `ext[0]` (`nido:<reason>`). */
 export type ErrorReason =
-  // signTransaction / signMessage on a contract account (decisions 11, 12)
+  // signTransaction / signMessage on a contract account
   | 'contract-account-source'
   | 'sign-message-unsupported'
   // submitOperations: the request itself
@@ -92,8 +92,8 @@ export function errorReason(error: WalletError): string | undefined {
   return first?.startsWith('nido:') ? first.slice('nido:'.length) : undefined;
 }
 
-/** Decision 11: a Nido account is a contract, so it is never a transaction's
- *  source and never signs an envelope. */
+/** A Nido account is a contract, so it is never a transaction's source and
+ *  never signs an envelope; the error links to the developer guide. */
 export function contractAccountSourceError(): WalletError {
   return walletError(
     ErrorCode.UNSUPPORTED,
@@ -105,8 +105,8 @@ export function contractAccountSourceError(): WalletError {
   );
 }
 
-/** Decision 12: message signing is not defined for contract accounts; a dApp
- *  logs in with SEP-45 through `signAuthEntry`. */
+/** Message signing is not defined for contract accounts; a dApp logs in
+ *  with SEP-45 through `signAuthEntry`. */
 export function signMessageUnsupportedError(): WalletError {
   return walletError(
     ErrorCode.UNSUPPORTED,
