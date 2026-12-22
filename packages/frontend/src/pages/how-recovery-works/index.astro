@@ -165,7 +165,6 @@ const faq = offered([
   { q: "If anyone can open a recovery, can a stranger lock me out?", a: "No. Opening a recovery changes nothing and freezes nothing. Only an approved recovery restricts your Nido, and approval takes " + pick("your helpers or your kit.", "enough of your friends.") },
   { q: "What if my passkey is stolen, not lost?", a: "Choose the stolen-passkey profile. Then changing recovery, upgrading, or cancelling needs your helpers too, and with a saved restore point a recovery can undo whatever the thief changed." },
   { q: "Do I need funds or a working key to recover?", a: pick("No. Opening, approving with a kit, and completing are all permissionless, so a relayer can pay for them.", "No. Opening and completing a recovery are permissionless, so a relayer can pay for them, and your friends approve from their own Nidos.") },
-  ...(zk ? [] : [{ q: "I set up a recovery kit before. Does it still work?", a: "Yes. A kit already enrolled keeps working: you can recover with it, cancel with it, and switch to friends-only recovery in your recovery settings." }]),
   { kit: true, q: "What proving system is this, and does it need a trusted setup?", a: "UltraHonk over BN254 with a universal reference string, so there is no per-circuit ceremony. Verification costs about 87M of the network's 400M instruction limit per transaction." },
 ]);
 
@@ -877,8 +876,10 @@ const demoLedger = offered<{ kit?: boolean; from: number; altFrom?: number; icon
 
     if (N && fill && btnPrev && btnNext && btnPlay) {
       const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      // Proof (index 3) and timer (index 5) dwell longer so their motion resolves.
-      const dwell = (i: number) => (i === 3 ? 3900 : i === 5 ? 4400 : 3300);
+      // The proof and timer scenes dwell longer so their motion resolves. By
+      // flourish, not index: the scene list depends on ZK_RECOVERY_OFFERED.
+      const dwell = (i: number) =>
+        scenes[i]!.classList.contains("rx-scene--proof") ? 3900 : scenes[i]!.classList.contains("rx-scene--timer") ? 4400 : 3300;
       let idx = 0;
       let playing = false;
       let timer: number | undefined;
