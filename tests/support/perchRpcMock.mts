@@ -169,6 +169,10 @@ export interface ChainOptions {
   deployedContracts?: string[];
   /** Filled with the invocation of every transaction sent; each lands. */
   submitted?: Invocation[];
+  /** Enforce-mode simulations (the first requests that carry a signed
+   *  authorization): `received` counts those that reach the chain, and
+   *  while `loseAnswer` is set each one's answer is lost on the way back. */
+  enforce?: { received: number; loseAnswer: boolean };
 }
 
 /**
@@ -249,6 +253,10 @@ export async function mockPerchChain(
         });
       }
       if (body.method !== 'simulateTransaction') return fail(`unmocked ${body.method}`);
+      if (chain.enforce && body.params.authMode === 'enforce') {
+        chain.enforce.received++;
+        if (chain.enforce.loseAnswer) return route.abort('connectionreset');
+      }
       const call = invocationOf(body.params.transaction as string);
       seen.push(call);
       const view = views[`${call.contract}:${call.fn}`];

@@ -105,9 +105,11 @@ export interface SettleChain {
   minTemporaryTtl(): Promise<number>;
   /** The status `getTransaction` reports for `hash`. */
   transactionStatus(hash: string): Promise<string>;
-  /** Whether `hash` is a successful transaction whose envelope carries
-   *  `auth`. A reported status alone may come from an untrusted relayer. */
-  transactionCarries(hash: string, auth: SignedAuth): Promise<boolean>;
+  /** The ledger of `hash` when it is a successful transaction whose
+   *  envelope carries `auth`, else `null`. Carrying an authorization does not
+   *  prove it was used (a transaction may carry unused entries): this only
+   *  names the transaction once the nonce read shows the nonce consumed. */
+  carryingLedger(hash: string, auth: SignedAuth): Promise<number | null>;
   /** The hash of the successful transaction in ledger `ledger` that carries
    *  `auth`, or `null` when none is found. */
   findTransaction(auth: SignedAuth, ledger: number): Promise<string | null>;
@@ -132,12 +134,14 @@ export class AuthSettleUndetermined extends Error {
 }
 
 /**
- * Read the chain until `auth` is dead or proven used. `hash`, the failed or
- * unknown submit's own transaction, is checked too, as a hint only: it
- * settles as succeeded only when that transaction succeeded and its envelope
- * carries `auth`, since the hash may come from the relayer. The nonce read is
- * made on every attempt, whatever happens to that check. `onWait` is told
- * the ledger each read saw. Throws {@link AuthSettleUndetermined} when the reads cannot tell
+ * Read the chain until `auth` is dead or proven used. Only the account's
+ * nonce entry proves use: the host writes it when the authorization is
+ * consumed, and a transaction can carry an authorization without using it.
+ * `hash`, the failed or unknown submit's own transaction (possibly reported
+ * by the relayer), is a hint only: it is the hash reported for a consumed
+ * nonce when it succeeded, carries `auth` and landed in the ledger the nonce
+ * was consumed in. The nonce read is made on every attempt, whatever happens
+ * to that check. `onWait` is told the ledger each read saw. Throws {@link AuthSettleUndetermined} when the reads cannot tell
  * (they came too late, or kept failing).
  */
 export async function waitForAuthToSettle(
@@ -158,6 +162,8 @@ export async function waitForAuthToSettle(
   const maxAttempts = opts.maxAttempts ?? 600;
   // The original transaction, checked until it is found in either final state.
   let hash = opts.hash && /^[0-9a-f]{64}$/i.test(opts.hash) ? opts.hash.toLowerCase() : null;
+  // That transaction, once it succeeded carrying `auth`, and its ledger.
+  let candidate: { hash: string; ledger: number } | null = null;
   const reads: NonceRead[] = [];
   let minTtl: number | null = null;
 
@@ -167,8 +173,9 @@ export async function waitForAuthToSettle(
       try {
         const status = await chain.transactionStatus(hash);
         if (status === "SUCCESS") {
-          if (await chain.transactionCarries(hash, auth)) return { outcome: "succeeded", hash };
-          hash = null; // succeeded, but not with this authorization
+          const ledger = await chain.carryingLedger(hash, auth);
+          if (ledger !== null) candidate = { hash, ledger };
+          hash = null;
         } else if (status === "FAILED") {
           hash = null;
         }
@@ -187,6 +194,7 @@ export async function waitForAuthToSettle(
     const s = settlement(auth, minTtl, reads);
     if (s.kind === "unused") return { outcome: "unused" };
     if (s.kind === "consumed") {
+      if (candidate && candidate.ledger === s.ledger) return { outcome: "succeeded", hash: candidate.hash };
       const found = s.ledger === undefined ? null : await chain.findTransaction(auth, s.ledger).catch(() => null);
       return { outcome: "succeeded", hash: found ?? null };
     }
@@ -224,9 +232,9 @@ export function rpcSettleChain(server = new rpc.Server(RPC_URL)): SettleChain {
     async transactionStatus(hash) {
       return (await server.getTransaction(hash)).status;
     },
-    async transactionCarries(hash, auth) {
+    async carryingLedger(hash, auth) {
       const res = await server.getTransaction(hash);
-      return res.status === rpc.Api.GetTransactionStatus.SUCCESS && carries(res.envelopeXdr, auth);
+      return res.status === rpc.Api.GetTransactionStatus.SUCCESS && carries(res.envelopeXdr, auth) ? res.ledger : null;
     },
     async findTransaction(auth, ledger) {
       let page = await server.getTransactions({ startLedger: ledger, pagination: { limit: 200 } });
@@ -261,23 +269,29 @@ export interface PendingAuth {
   createdAt: number;
 }
 
-/** Remember, for `auth`'s account, a signed authorization that was sent and
- *  whose outcome is not yet known to be final, so that any sign request for
- *  the account waits for it, in any window: the store is the account
- *  origin's `localStorage`. Storing the same authorization again (to add its
- *  transaction's hash) keeps its `createdAt`. An account has one pending
- *  authorization at a time: while another one is stored, nothing is written
- *  and the result is `false`. */
-export function stashPendingAuth(
-  request: string,
-  auth: SignedAuth,
-  hash: string | null,
-  store: Storage = localStorage,
-  now: number = Date.now(),
-): boolean {
-  const stored = loadPendingAuth(auth.account, store);
-  if (stored && stored.auth.nonce !== auth.nonce) return false;
-  const createdAt = stored ? stored.createdAt : now;
+/** Runs `fn` holding the lock named `name`, exclusively across this
+ *  origin's windows. */
+export type LockRunner = <T>(name: string, fn: () => T | Promise<T>) => Promise<T>;
+
+/** {@link LockRunner} over the Web Locks API (`navigator.locks`), which
+ *  serializes holders of one name across every window and worker of the
+ *  origin. Without it (a browser that predates it), `fn` runs unlocked. */
+export function webLocks(locks: LockManager | undefined = globalThis.navigator?.locks): LockRunner {
+  if (!locks) return async (_name, fn) => fn();
+  return (name, fn) => locks.request(name, { mode: "exclusive" }, async () => fn());
+}
+
+/** Where the pending-authorization helpers read, write and lock. */
+export interface PendingAuthStore {
+  store?: Storage;
+  lock?: LockRunner;
+  now?: number;
+}
+
+/** The lock that serializes changes to `account`'s pending authorization. */
+const pendingAuthLock = (account: string) => `nido:sign-pending-auth:${account}`;
+
+function writePendingAuth(store: Storage, request: string, auth: SignedAuth, hash: string | null, createdAt: number) {
   store.setItem(
     pendingAuthKey(auth.account),
     JSON.stringify({
@@ -289,7 +303,42 @@ export function stashPendingAuth(
       createdAt,
     }),
   );
-  return true;
+}
+
+/**
+ * Claim `auth`'s account for `auth`: record it as the account's pending
+ * authorization before it is first sent anywhere, so that any sign request
+ * for the account waits for it, in any window (the record is the account
+ * origin's `localStorage`). An account has one pending authorization at a
+ * time: while another one is recorded, nothing is written and the result is
+ * `false`, and `auth` must not be sent. The read and the write run under the
+ * account's lock ({@link webLocks}), so two windows cannot both claim.
+ * Claiming the same authorization again keeps its record.
+ */
+export async function claimPendingAuth(
+  request: string,
+  auth: SignedAuth,
+  { store = localStorage, lock = webLocks(), now = Date.now() }: PendingAuthStore = {},
+): Promise<boolean> {
+  return lock(pendingAuthLock(auth.account), () => {
+    const stored = loadPendingAuth(auth.account, store);
+    if (stored) return stored.auth.nonce === auth.nonce;
+    writePendingAuth(store, request, auth, null, now);
+    return true;
+  });
+}
+
+/** Add the hash of the transaction that carried `auth` to its record. Does
+ *  nothing when the account's record is not `auth`'s. */
+export async function notePendingAuthHash(
+  auth: SignedAuth,
+  hash: string | null,
+  { store = localStorage, lock = webLocks() }: PendingAuthStore = {},
+): Promise<void> {
+  await lock(pendingAuthLock(auth.account), () => {
+    const stored = loadPendingAuth(auth.account, store);
+    if (stored?.auth.nonce === auth.nonce) writePendingAuth(store, stored.request, auth, hash, stored.createdAt);
+  });
 }
 
 export function loadPendingAuth(account: string, store: Storage = localStorage): PendingAuth | null {
@@ -316,9 +365,15 @@ export function loadPendingAuth(account: string, store: Storage = localStorage):
 }
 
 /** Forget `auth` as its account's pending authorization. Another
- *  authorization stored for the account is left in place. */
-export function clearPendingAuth(auth: SignedAuth, store: Storage = localStorage): void {
-  if (loadPendingAuth(auth.account, store)?.auth.nonce === auth.nonce) store.removeItem(pendingAuthKey(auth.account));
+ *  authorization recorded for the account is left in place: the check and
+ *  the removal run under the account's lock. */
+export async function releasePendingAuth(
+  auth: SignedAuth,
+  { store = localStorage, lock = webLocks() }: PendingAuthStore = {},
+): Promise<void> {
+  await lock(pendingAuthLock(auth.account), () => {
+    if (loadPendingAuth(auth.account, store)?.auth.nonce === auth.nonce) store.removeItem(pendingAuthKey(auth.account));
+  });
 }
 
 /**

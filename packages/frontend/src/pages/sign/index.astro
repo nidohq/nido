@@ -265,10 +265,11 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   import { signedAuthMayBeReused, submitOutcomeBlocksRetry } from '../../lib/signing/submit';
   import {
     AuthSettleUndetermined,
-    clearPendingAuth,
+    claimPendingAuth,
     loadPendingAuth,
+    notePendingAuthHash,
     pendingAuthKey,
-    stashPendingAuth,
+    releasePendingAuth,
     undeterminedAuthReleases,
     waitForAuthToSettle,
     type SignedAuth,
@@ -1252,7 +1253,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
         e instanceof AuthSettleUndetermined &&
         undeterminedAuthReleases({ expired: e.expired, sameRequest, createdAt })
       ) {
-        clearPendingAuth(auth);
+        await releasePendingAuth(auth);
         if (earlierRequest !== undefined) clearSignRequest(earlierRequest);
         release(
           "An earlier attempt's outcome could not be confirmed. Check your account's history to see whether it went through.",
@@ -1265,7 +1266,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       showNotice(`${why} Check your account's history before trying again — retrying could run it twice.`, hash);
       return;
     }
-    clearPendingAuth(auth);
+    await releasePendingAuth(auth);
     if (outcome.outcome === 'succeeded' && earlierRequest !== undefined) {
       clearSignRequest(earlierRequest);
       release(
@@ -1360,19 +1361,21 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       // multi-passkey ceremonies, so waiting for 'sign' in onProgress would leave
       // the sheet closed for the most common dApp-tx case.
       openPasskeySheet({ title: "Confirm it's you", sub: `Confirm with ${passkey.label}.` });
-      // The account's signed authorization, once the ceremony made it.
+      // The account's signed authorization, once it is recorded as pending:
+      // from then on it may have left this page (the first request that
+      // carries it follows at once), so any failure waits for it to settle.
       let signedAuth: SignedAuth | null = null;
       try {
         const result = await runSign(req!, {
           onProgress,
           reviewedInvocationXdr,
-          onSigned: (auth) => {
-            if (!stashPendingAuth(requestIdentity, auth, null)) throw new EarlierAuthPending();
+          onSigned: async (auth) => {
+            if (!(await claimPendingAuth(requestIdentity, auth))) throw new EarlierAuthPending();
             signedAuth = auth;
           },
         });
         const sent = signedAuth as SignedAuth | null;
-        if (sent) clearPendingAuth(sent);
+        if (sent) await releasePendingAuth(sent);
         returnSuccess(result);
       } catch (err) {
         if (err instanceof EarlierAuthPending) {
@@ -1383,30 +1386,31 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
         }
         const e = err as { name?: string; message?: string; code?: string; details?: { hash?: string | null } };
         const msg = e?.message ?? String(err);
-        // The transaction failed on the ledger, or its outcome is unknown,
-        // after the signed authorization left this page: it may still be
-        // used, so approving again could run this twice. Wait until it is
-        // dead (or turns out used).
+        // Any failure after the signed authorization was recorded: it may
+        // have reached the network (a simulation, a submit, a lost answer),
+        // so approving again could run this twice. Wait until it is dead (or
+        // turns out used), whatever the error was.
         const reusable = signedAuth as SignedAuth | null;
-        if (reusable && signedAuthMayBeReused(err)) {
+        if (reusable) {
           const hash = e.details?.hash ?? null;
-          stashPendingAuth(requestIdentity, reusable, hash);
+          await notePendingAuthHash(reusable, hash);
           closePasskeySheet();
           if (claimName && account) {
             const verdict = await classifyClaim(account, claimName);
             if (verdict.kind === 'own') {
-              clearPendingAuth(reusable);
+              await releasePendingAuth(reusable);
               settleAlreadyClaimed(verdict.existing);
               return;
             }
           }
           const failure = e?.name === 'SubmitFailed'
             ? 'This transaction failed on the network.'
-            : "Nido couldn't confirm whether this transaction went through.";
+            : signedAuthMayBeReused(err)
+              ? "Nido couldn't confirm whether this transaction went through."
+              : `This attempt stopped after your approval was signed: ${msg}`;
           await settleBeforeRetry(reusable, hash, failure);
           return;
         }
-        if (reusable) clearPendingAuth(reusable);
         // A relayer-reported terminal failure is NOT trusted chain evidence, so
         // for a payment it leaves the outcome uncertain and must not re-enable a
         // fresh-payment retry (a lying/faulty relayer could induce a duplicate

@@ -55,6 +55,7 @@ import { NO_DEVICE_PASSKEY } from './devicePasskey.js';
 import { mainKeyCosigner, otherDeviceHint } from './pqKey/cosign';
 import { prfEvalExtension, prfResult } from './pqKey/prf';
 import { deriveMessageChallenge } from './messageSigning.js';
+import { signedAccountAuth, type SignedAuth } from './signing/authSettle';
 import { RPC_URL, NETWORK_PASSPHRASE, latestLedgerSequence } from './network.js';
 import {
   accountAuthEntry,
@@ -205,6 +206,12 @@ export async function signTransactionXdr(args: {
    *  output (`null` where there is none) before anything is submitted. `use`
    *  may throw to stop there. */
   fee?: { salt?: Uint8Array; use(prfOutput: Uint8Array | null): void };
+  /** Handed the account's signed authorization before it is first sent
+   *  anywhere (the enforce simulation below is the first request that
+   *  carries it), and awaited: it records the authorization so that a
+   *  failure from then on waits for it to settle (`authSettle.ts`). Throw to
+   *  stop before anything is sent. */
+  onSigned?: (auth: SignedAuth) => void | Promise<void>;
 }): Promise<string> {
   const networkPassphrase = args.networkPassphrase ?? NETWORK_PASSPHRASE;
   const cred = loadCredential(args.account);
@@ -364,6 +371,9 @@ export async function signTransactionXdr(args: {
   // A multi-passkey ceremony asks for no PRF output: the fee account then
   // signs only with a key this browser keeps.
   args.fee?.use(feePrfOutput);
+
+  const signedAuth = signedAccountAuth(assembledTx, args.account);
+  if (signedAuth) await args.onSigned?.(signedAuth);
 
   // Re-simulate in enforce mode to recompute the footprint that __check_auth
   // touches, then splice the fresh sorobanData in (see signAndSubmit notes).
