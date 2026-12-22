@@ -12,6 +12,7 @@ import {
   computeAuthDigest,
   getAuthEntry,
   injectAuthPayloadXdr,
+  DEFAULT_EXPIRATION_OFFSET,
   overLimitsMessage,
   injectPasskeySignature,
   operationWithoutAuth,
@@ -28,23 +29,22 @@ import { resolveSignerRule, signerRuleRef } from './policyChainFetch.js';
 import { NO_DEVICE_PASSKEY } from './devicePasskey.js';
 import { mainKeyCosigner, otherDeviceHint } from './pqKey/cosign';
 import { prfEvalExtension, prfResult } from './pqKey/prf';
-import { signatureExpirationOffset } from './relayerClient';
 import { submitPathFor, type SubmitPath } from './submitPath';
 import { enrolledFeeAccount, feeKeypairFor, feePrfSalt, type EnrolledFeeAccount } from './feeAccount/account';
 import { feeAccountSubmitAndPoll } from './feeAccount/submit';
 import { FEE_ACCOUNT_INCLUSION_FEE } from './feeAccount/config';
 import { RELAYER_SIM_SOURCE, RPC_URL, NETWORK_PASSPHRASE } from './network';
 import { relayerSubmitAndConfirm, classicSubmitAndPoll } from './signing/submit';
+import { signedAccountAuth, type SignedAuth } from './signing/authSettle';
 
 // Friendbot has no mainnet equivalent (testnet-only faucet) -- not migrated
 // to network.ts. getSubmitter() below is only reached on the classic submit
 // path, which mainnet account creation doesn't use yet (see docs/TODO_meridian.md).
 export const FRIENDBOT_URL = 'https://friendbot.stellar.org';
 
-// The expiration offset (the relayer path's auth-entry validity window) is
-// computed by `signatureExpirationOffset(path)` in ./relayerClient so every
-// signing path (here + walletSign) shares ONE source of truth, passed
-// identically to buildAuthHash and the injector.
+// Every signature here expires DEFAULT_EXPIRATION_OFFSET ledgers after the
+// simulation it is built from, whatever the submit path: the same offset is
+// passed to buildAuthHash and the injector, or the digest won't verify.
 
 /** One stored submitter keypair, so we don't proliferate ephemeral
  *  submitter accounts. */
@@ -84,7 +84,6 @@ interface PreparedInvocation {
   assembledTx: Transaction;
   signaturePayload: Uint8Array;
   lastLedger: number;
-  expirationOffset: number;
   /** Resource fee the simulation asked for, in stroops. */
   fee: bigint;
   path: SubmitPath;
@@ -169,8 +168,7 @@ async function prepareInvocation(
   //    expiration the injected payload will carry.
   const authEntry = getAuthEntry(successSim);
   const lastLedger = successSim.latestLedger;
-  const expirationOffset = signatureExpirationOffset(path);
-  const signaturePayload = buildAuthHash(authEntry, NETWORK_PASSPHRASE, lastLedger, expirationOffset);
+  const signaturePayload = buildAuthHash(authEntry, NETWORK_PASSPHRASE, lastLedger, DEFAULT_EXPIRATION_OFFSET);
 
   // 4. Assemble so auth entries are baked into the tx XDR before signing.
   const assembledTx = rpc.assembleTransaction(simTx, successSim).build();
@@ -178,7 +176,6 @@ async function prepareInvocation(
     assembledTx,
     signaturePayload,
     lastLedger,
-    expirationOffset,
     fee: BigInt(successSim.minResourceFee ?? '0'),
     path,
     submitter,
@@ -331,6 +328,9 @@ export async function signAndSubmit(args: {
   /** Submit and pay from this key, or from this browser's Friendbot-funded
    *  submitter (`'classic'`), instead of the account's submit path. */
   submitter?: SubmitterOverride;
+  /** Handed the account's signed authorization before it is first sent
+   *  anywhere, and awaited. Throw to stop before anything is sent. */
+  onSigned?: (auth: SignedAuth) => void | Promise<void>;
 }): Promise<rpc.Api.SendTransactionResponse & { authHashHex: string }> {
   const cred = loadCredential(args.account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
@@ -388,7 +388,7 @@ export async function signAndSubmit(args: {
           cosigner.sign(args.account, prfOutput, new Uint8Array(challengeBytes)),
         ]),
         prepared.lastLedger,
-        prepared.expirationOffset,
+        DEFAULT_EXPIRATION_OFFSET,
       )
     : injectPasskeySignature(
         prepared.assembledTx,
@@ -396,10 +396,12 @@ export async function signAndSubmit(args: {
         verifierAddress,
         hex2buf(cred.publicKey),
         prepared.lastLedger,
-        prepared.expirationOffset,
+        DEFAULT_EXPIRATION_OFFSET,
         contextRuleIds,
       );
 
+  const auth = signedAccountAuth(assembledTx, args.account);
+  if (auth) await args.onSigned?.(auth);
   const sent = await submitPrepared({ ...prepared, assembledTx }, args.onProgress, feeKey);
   return { ...sent, authHashHex };
 }
@@ -424,7 +426,7 @@ export async function submitCreateAndEnroll(args: {
   const cred = loadCredential(args.account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
   const { prepared } = args;
-  const offset = signatureExpirationOffset('classic');
+  const offset = DEFAULT_EXPIRATION_OFFSET;
   const ruleIds = new Array<number>(prepared.contexts).fill(0);
   const payload = buildAuthHash(prepared.entry, NETWORK_PASSPHRASE, prepared.latestLedger, offset);
   const challenge = computeAuthDigest(args.account, payload, ruleIds, 'addr_oz_v1');
@@ -511,7 +513,7 @@ export async function applyDocWithPasskey(args: {
             prepared.assembledTx,
             authPayload,
             prepared.lastLedger,
-            prepared.expirationOffset,
+            DEFAULT_EXPIRATION_OFFSET,
           );
           const sent = await submitPrepared({ ...prepared, assembledTx }, args.onProgress, feeKey);
           hash = sent.hash;

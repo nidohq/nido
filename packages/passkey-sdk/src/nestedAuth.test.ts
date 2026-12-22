@@ -146,7 +146,7 @@ describe('parent auth-digest determinism (BLOCKER 2)', () => {
   it('buildAuthHash(offset) and buildAuthHashAt(absolute) agree when offset resolves to the same ledger', () => {
     const entry = syntheticParentEntry('5', 1);
     const lastLedger = 1000;
-    const offset = 10000;
+    const offset = 50;
     const viaOffset = buildAuthHash(entry, TESTNET, lastLedger, offset);
     const viaAbsolute = buildAuthHashAt(entry, TESTNET, lastLedger + offset);
     expect(Buffer.from(viaOffset).toString('hex')).toBe(

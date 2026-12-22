@@ -13,12 +13,46 @@ import { buildAuthPayloadScVal } from "./multiSigner.js";
 import type { SignerSignature } from "./multiSigner.js";
 import type { PasskeySignature } from "./types.js";
 
-/** Default ledger offset for signature expiration (~14h). This is the single
- *  source of truth: `buildAuthHash` and BOTH injectors below default to it, and
- *  it is exported so callers (e.g. the frontend's `signatureExpirationOffset`)
- *  pass the SAME value to the hash builder and the injector — a mismatch makes
- *  `__check_auth` recompute a different digest and reject the signature. */
-export const DEFAULT_EXPIRATION_OFFSET = 10000;
+/** How many ledgers a signed account authorization stays valid after the
+ *  ledger it is built at (20 ledgers, about 100 seconds): long enough for the
+ *  passkey prompt, the enforce simulation and the submit, and short enough
+ *  that a copy of the signed entry is soon useless. The window counts from
+ *  the simulation the signature is built from, so it must also cover the
+ *  passkey prompt, whose WebAuthn timeout is 60 s (about 12 ledgers at ~5 s
+ *  per ledger). A ceremony with more than one prompt gets 12 more ledgers
+ *  for each further prompt (`ceremonyExpirationOffset`). This is the single source
+ *  of truth: `buildAuthHash` and every injector below default to it, and it
+ *  is exported so callers pass the SAME value to the hash builder and the
+ *  injector — a mismatch makes `__check_auth` recompute a different digest
+ *  and reject the signature. */
+export const DEFAULT_EXPIRATION_OFFSET = 20;
+
+/** The longest validity any caller may ask for: 120 ledgers, about ten
+ *  minutes. A larger offset is clamped to it (`expirationOffset`). */
+export const MAX_EXPIRATION_OFFSET = 120;
+
+/** The offset a signature is actually given for `requested` ledgers
+ *  (default {@link DEFAULT_EXPIRATION_OFFSET}, also used when `requested` is
+ *  not a positive whole number), clamped to at most
+ *  {@link MAX_EXPIRATION_OFFSET}. `buildAuthHash` and the injectors both
+ *  apply it, so they always agree on the expiration they bind. */
+export function expirationOffset(requested: number = DEFAULT_EXPIRATION_OFFSET): number {
+  if (!Number.isInteger(requested) || requested < 1) return DEFAULT_EXPIRATION_OFFSET;
+  return Math.min(requested, MAX_EXPIRATION_OFFSET);
+}
+
+/** One passkey prompt's WebAuthn timeout (60 s) in ledgers of about 5 s. */
+const PROMPT_TIMEOUT_LEDGERS = 12;
+
+/** The offset for a ceremony of `prompts` passkey prompts in a row, all
+ *  counted from the same simulation: {@link DEFAULT_EXPIRATION_OFFSET} for
+ *  one prompt, plus one prompt timeout for each further prompt, clamped to
+ *  {@link MAX_EXPIRATION_OFFSET}. A count that is not a number of at least 1
+ *  is taken as 1. */
+export function ceremonyExpirationOffset(prompts: number): number {
+  const further = Number.isFinite(prompts) && prompts >= 1 ? Math.floor(prompts) - 1 : 0;
+  return expirationOffset(DEFAULT_EXPIRATION_OFFSET + PROMPT_TIMEOUT_LEDGERS * further);
+}
 
 /**
  * Compute the Soroban signature_payload — sha256 of the HashIdPreimage that
@@ -31,15 +65,16 @@ export const DEFAULT_EXPIRATION_OFFSET = 10000;
  * @param authEntry - The SorobanAuthorizationEntry from simulation
  * @param networkPassphrase - Stellar network passphrase
  * @param lastLedger - Current ledger sequence number
- * @param expirationLedgerOffset - How many ledgers the signature is valid for (default 10000 ≈ 14h)
+ * @param expirationLedgerOffset - How many ledgers the signature is valid for
+ *                                 (default 20 ≈ 100s, at most 120: `expirationOffset`)
  */
 export function buildAuthHash(
   authEntry: xdr.SorobanAuthorizationEntry,
   networkPassphrase: string,
   lastLedger: number,
-  expirationLedgerOffset: number = DEFAULT_EXPIRATION_OFFSET,
+  expirationLedgerOffset?: number,
 ): Buffer {
-  const expirationLedger = lastLedger + expirationLedgerOffset;
+  const expirationLedger = lastLedger + expirationOffset(expirationLedgerOffset);
   return buildAuthHashAt(authEntry, networkPassphrase, expirationLedger);
 }
 
@@ -171,7 +206,7 @@ export function parseAssertionResponse(assertionResponse: {
  * @param publicKey - 65-byte uncompressed P-256 public key
  * @param lastLedger - Current ledger sequence number
  * @param expirationLedgerOffset - How many ledgers the signature is valid for
- *                                 (`undefined`: 10000 ≈ 14h)
+ *                                 (`undefined`: 20 ≈ 100s; at most 120)
  * @param contextRuleIds - Context-rule IDs authorizing each auth context (index-aligned),
  *                        as selected for this account (no default: ids move).
  */
@@ -252,7 +287,7 @@ function setAuthPayload(
   const original = op.auth[0]!;
   const credentials = withSignature(
     original.credentials,
-    lastLedger + (expirationLedgerOffset ?? DEFAULT_EXPIRATION_OFFSET),
+    lastLedger + expirationOffset(expirationLedgerOffset),
     payload,
   );
   return withFirstAuthEntry(

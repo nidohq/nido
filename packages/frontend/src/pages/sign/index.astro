@@ -262,7 +262,18 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   } from '../../lib/spendingLimitParams';
   import { stroopsToXlm } from '../../lib/money.js';
   import { runSign } from '../../lib/signing/runSign';
-  import { submitOutcomeBlocksRetry } from '../../lib/signing/submit';
+  import { signedAuthMayBeReused, submitOutcomeBlocksRetry } from '../../lib/signing/submit';
+  import {
+    AuthSettleUndetermined,
+    claimPendingAuth,
+    loadPendingAuth,
+    notePendingAuthHash,
+    pendingAuthKey,
+    releasePendingAuth,
+    undeterminedAuthReleases,
+    waitForAuthToSettle,
+    type SignedAuth,
+  } from '../../lib/signing/authSettle';
   import { mountSteps } from '../../lib/progressSteps';
   import { EXPLORER_BASE, latestLedgerSequence } from '../../lib/network.js';
 
@@ -279,6 +290,9 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   const reqId = params.get('req');
   const req: SignRequest | null =
     (reqId ? loadSignRequest(reqId) : null) ?? signRequestFromParams(params, account);
+  // What tells this request from another one for the same account: its id,
+  // or its query string when it was opened through URL parameters.
+  const requestIdentity = reqId ?? window.location.search;
 
   // When the request was loaded from sessionStorage, pull the dapp origin and
   // return URL into the variables validatedOrigin() reads below, so the existing
@@ -301,6 +315,9 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   let reviewPending = false;
   let reviewRefusal: string | null = null;
   let reviewedInvocationXdr: string | undefined;
+  // Set while an earlier attempt's signed authorization may still be used
+  // (settleBeforeRetry): Approve stays off until it is dead.
+  let settling = false;
   function refuseReview(reason: string) {
     reviewRefusal = reason;
     reviewPending = false;
@@ -309,7 +326,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   }
   function passReview() {
     reviewPending = false;
-    if (!reviewRefusal && !validate()) approve.disabled = false;
+    if (!reviewRefusal && !settling && !validate()) approve.disabled = false;
   }
   const $authTree = document.getElementById('auth-tree')!;
   // The authorization tree once it renders, and the transaction summary's
@@ -993,7 +1010,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       $err.style.display = 'none';
       const stillWrong = validate();
       if (stillWrong) showError(stillWrong);
-      else if (!reviewPending && !reviewRefusal) approve.disabled = false;
+      else if (!reviewPending && !reviewRefusal && !settling) approve.disabled = false;
     });
   }
 
@@ -1132,8 +1149,185 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     setTimeout(() => { window.location.href = base; }, 1200);
   }
 
+  /** Leave the page after a request went through: back to the dApp with its
+   *  hash (or, in sign-only mode, the signed transaction), or on to the
+   *  own-action's route. */
+  function returnSuccess(result: { hash?: string; signedXdr?: string }): void {
+    if (!req) return;
+    steps.finish();
+    $status.textContent = 'Done — returning…';
+    // F3: drop the stashed SignRequest now that it submitted successfully,
+    // so back/forward to `/sign/?req=<id>` can't reload and re-submit it.
+    // Only on success — a failed attempt must stay retryable.
+    if (reqId) clearSignRequest(reqId);
+    if (req.returnTarget.type === 'dapp') {
+      // A dApp return can override the success query (e.g. the session-grant
+      // caller sets `?delegation=ok` for delegationHandover.readDelegationReturn).
+      // Absent (the dapp-tx path) → SUBMITTED-MARKER: the dApp must not
+      // re-broadcast, so we return the hash only.
+      // sign-only (`submit=false`): the signed transaction, unsubmitted,
+      // for the dApp's own source account to sign and submit.
+      const successQuery =
+        result.signedXdr !== undefined
+          ? '?' + new URLSearchParams({ nido_signed: result.signedXdr, kind: 'tx' }).toString()
+          : req.returnTarget.successQuery ??
+            '?nido_submitted=' + encodeURIComponent(result.hash ?? '') + '&kind=tx';
+      setTimeout(() => finish(successQuery), 300);
+    } else {
+      // own-action (route): navigate internally, appending txhash so the
+      // return page (e.g. status-message) can display an explorer link.
+      // SECURITY (F1, defense-in-depth): even though the source validates
+      // returnTarget.url before stashing, re-validate here as a same-origin
+      // http(s) URL and fall back to /account/ if anything is off — never
+      // navigate to an attacker-controlled `javascript:`/cross-origin URL.
+      const base = safeRouteUrl(req.returnTarget.url, window.location.origin) ?? '/account/';
+      const sep = base.includes('?') ? '&' : '?';
+      window.location.href = base + sep + 'txhash=' + encodeURIComponent(result.hash ?? '');
+    }
+  }
+
+  /** `text` in the error box, with a link to transaction `hash` when it is one. */
+  function showNotice(text: string, hash: string | null): void {
+    $err.textContent = text;
+    if (hash && /^[0-9a-f]{64}$/i.test(hash)) {
+      const a = document.createElement('a');
+      a.href = `${EXPLORER_BASE}/tx/${hash}`;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.textContent = ' Check status on Stellar Expert →';
+      $err.append(a);
+    }
+    $err.style.display = 'block';
+  }
+
+  /**
+   * After any failure once the account's signed authorization (`auth`) was
+   * recorded as pending, it may still be used by whoever holds it. Keep
+   * Approve off and wait (lib/signing/authSettle.ts) until it has
+   * expired with its nonce unused, then let the user approve again; if it was
+   * used meanwhile, the request went through, so report that instead.
+   * `earlierRequest` is given when `auth` was signed for another sign request
+   * than this page's: this request then waits the same way, is not reported
+   * as done when that one went through, and is let through once `auth` has
+   * expired even if whether it was used could not be read. Cancel stays
+   * available throughout.
+   */
+  async function settleBeforeRetry(
+    auth: SignedAuth,
+    hash: string | null,
+    failure: string,
+    earlierRequest?: string,
+  ): Promise<void> {
+    settling = true;
+    approve.disabled = true;
+    $status.textContent = '';
+    const record = loadPendingAuth(auth.account);
+    const createdAt = record && record.auth.nonce === auth.nonce ? record.createdAt : Date.now();
+    const footer = document.querySelector<HTMLElement>('.footer');
+    if (footer && collapsed.includes(footer)) {
+      footer.classList.remove('hidden');
+      collapsed = collapsed.filter((el) => el !== footer);
+    }
+    const release = (notice: string, noticeHash: string | null) => {
+      settling = false;
+      exitProgressView();
+      showNotice(notice, noticeHash);
+      approve.disabled = Boolean(reviewPending || reviewRefusal || validate());
+    };
+    const waiting = (ledger: number | null) => {
+      const left = ledger === null ? null : Math.max(0, auth.expirationLedger - ledger + 1);
+      showNotice(
+        `${failure} Your approval of it can still be used until ledger ${auth.expirationLedger}, ` +
+          `so Approve stays off until it has expired unused` +
+          (left === null ? '.' : ` (about ${left * 5} seconds).`),
+        hash,
+      );
+    };
+    waiting(null);
+    let outcome: Awaited<ReturnType<typeof waitForAuthToSettle>>;
+    try {
+      outcome = await waitForAuthToSettle(auth, { hash, onWait: ({ ledger }) => waiting(ledger) });
+    } catch (e) {
+      const sameRequest = earlierRequest === undefined;
+      if (
+        e instanceof AuthSettleUndetermined &&
+        undeterminedAuthReleases({ expired: e.expired, sameRequest, createdAt })
+      ) {
+        await releasePendingAuth(auth);
+        if (earlierRequest !== undefined) clearSignRequest(earlierRequest);
+        release(
+          "An earlier attempt's outcome could not be confirmed. Check your account's history to see whether it went through.",
+          hash,
+        );
+        return;
+      }
+      // Approve stays off: whether the approval was used is unknown.
+      const why = e instanceof AuthSettleUndetermined ? e.message : String(e);
+      showNotice(`${why} Check your account's history before trying again — retrying could run it twice.`, hash);
+      return;
+    }
+    await releasePendingAuth(auth);
+    if (outcome.outcome === 'succeeded' && earlierRequest !== undefined) {
+      clearSignRequest(earlierRequest);
+      release(
+        'An earlier request from this account went through. Make sure you still want this one before approving.',
+        outcome.hash,
+      );
+      return;
+    }
+    if (outcome.outcome === 'succeeded') {
+      $err.style.display = 'none';
+      if (outcome.hash || req?.returnTarget.type !== 'dapp' || req.returnTarget.successQuery) {
+        returnSuccess({ hash: outcome.hash ?? undefined });
+      } else {
+        // The dApp needs the transaction's hash, and it was not found.
+        steps.finish();
+        if (reqId) clearSignRequest(reqId);
+        $status.textContent =
+          'Your approval was used in a transaction that went through, but Nido could not find which one. ' +
+          "Check your account's activity before trying again.";
+      }
+      return;
+    }
+    release(`${failure} Your earlier approval expired unused, so you can approve again.`, null);
+  }
+
+  /** Raised by this page when its signed authorization is not sent because
+   *  the account has another one pending. */
+  class EarlierAuthPending extends Error {}
+
+  /**
+   * Any request for this account waits for an earlier attempt's approval
+   * too: this request reloaded, or another one, from this window or another.
+   * Starts that wait when the account has a pending authorization this
+   * window is not already waiting for, and says whether it did.
+   */
+  function waitForStoredAuth(): boolean {
+    const pending = req && !settling ? loadPendingAuth(req.account) : null;
+    if (!pending) return false;
+    enterProgressView();
+    if (pending.request === requestIdentity) {
+      void settleBeforeRetry(pending.auth, pending.hash, 'An earlier attempt at this was not confirmed.');
+    } else {
+      void settleBeforeRetry(
+        pending.auth,
+        pending.hash,
+        'An earlier request from this account was not confirmed.',
+        pending.request,
+      );
+    }
+    return true;
+  }
+  waitForStoredAuth();
+  // Another window stored one while this one sat idle with Approve on. A
+  // window in any other state finds it when Approve is clicked.
+  window.addEventListener('storage', (ev) => {
+    if (req && ev.key === pendingAuthKey(req.account) && ev.newValue !== null && !approve.disabled) waitForStoredAuth();
+  });
+
   approve.addEventListener('click', async () => {
-    if (reviewPending || reviewRefusal) return;
+    if (reviewPending || reviewRefusal || settling) return;
+    if (waitForStoredAuth()) return;
     approve.disabled = true;
     $err.style.display = 'none';
 
@@ -1167,41 +1361,56 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       // multi-passkey ceremonies, so waiting for 'sign' in onProgress would leave
       // the sheet closed for the most common dApp-tx case.
       openPasskeySheet({ title: "Confirm it's you", sub: `Confirm with ${passkey.label}.` });
+      // The account's signed authorization, once it is recorded as pending:
+      // from then on it may have left this page (the first request that
+      // carries it follows at once), so any failure waits for it to settle.
+      let signedAuth: SignedAuth | null = null;
       try {
-        const result = await runSign(req!, { onProgress, reviewedInvocationXdr });
-        steps.finish();
-        $status.textContent = 'Done — returning…';
-        // F3: drop the stashed SignRequest now that it submitted successfully,
-        // so back/forward to `/sign/?req=<id>` can't reload and re-submit it.
-        // Only on success — a failed attempt (catch below) must stay retryable.
-        if (reqId) clearSignRequest(reqId);
-        if (req.returnTarget.type === 'dapp') {
-          // A dApp return can override the success query (e.g. the session-grant
-          // caller sets `?delegation=ok` for delegationHandover.readDelegationReturn).
-          // Absent (the dapp-tx path) → SUBMITTED-MARKER: the dApp must not
-          // re-broadcast, so we return the hash only.
-          // sign-only (`submit=false`): the signed transaction, unsubmitted,
-          // for the dApp's own source account to sign and submit.
-          const successQuery =
-            result.signedXdr !== undefined
-              ? '?' + new URLSearchParams({ nido_signed: result.signedXdr, kind: 'tx' }).toString()
-              : req.returnTarget.successQuery ??
-                '?nido_submitted=' + encodeURIComponent(result.hash) + '&kind=tx';
-          setTimeout(() => finish(successQuery), 300);
-        } else {
-          // own-action (route): navigate internally, appending txhash so the
-          // return page (e.g. status-message) can display an explorer link.
-          // SECURITY (F1, defense-in-depth): even though the source validates
-          // returnTarget.url before stashing, re-validate here as a same-origin
-          // http(s) URL and fall back to /account/ if anything is off — never
-          // navigate to an attacker-controlled `javascript:`/cross-origin URL.
-          const base = safeRouteUrl(req.returnTarget.url, window.location.origin) ?? '/account/';
-          const sep = base.includes('?') ? '&' : '?';
-          window.location.href = base + sep + 'txhash=' + encodeURIComponent(result.hash ?? '');
-        }
+        const result = await runSign(req!, {
+          onProgress,
+          reviewedInvocationXdr,
+          onSigned: async (auth) => {
+            if (!(await claimPendingAuth(requestIdentity, auth))) throw new EarlierAuthPending();
+            signedAuth = auth;
+          },
+        });
+        const sent = signedAuth as SignedAuth | null;
+        if (sent) await releasePendingAuth(sent);
+        returnSuccess(result);
       } catch (err) {
+        if (err instanceof EarlierAuthPending) {
+          closePasskeySheet();
+          exitProgressView();
+          if (!waitForStoredAuth()) approve.disabled = false;
+          return;
+        }
         const e = err as { name?: string; message?: string; code?: string; details?: { hash?: string | null } };
         const msg = e?.message ?? String(err);
+        // Any failure after the signed authorization was recorded: it may
+        // have reached the network (a simulation, a submit, a lost answer),
+        // so approving again could run this twice. Wait until it is dead (or
+        // turns out used), whatever the error was.
+        const reusable = signedAuth as SignedAuth | null;
+        if (reusable) {
+          const hash = e.details?.hash ?? null;
+          await notePendingAuthHash(reusable, hash);
+          closePasskeySheet();
+          if (claimName && account) {
+            const verdict = await classifyClaim(account, claimName);
+            if (verdict.kind === 'own') {
+              await releasePendingAuth(reusable);
+              settleAlreadyClaimed(verdict.existing);
+              return;
+            }
+          }
+          const failure = e?.name === 'SubmitFailed'
+            ? 'This transaction failed on the network.'
+            : signedAuthMayBeReused(err)
+              ? "Nido couldn't confirm whether this transaction went through."
+              : `This attempt stopped after your approval was signed: ${msg}`;
+          await settleBeforeRetry(reusable, hash, failure);
+          return;
+        }
         // A relayer-reported terminal failure is NOT trusted chain evidence, so
         // for a payment it leaves the outcome uncertain and must not re-enable a
         // fresh-payment retry (a lying/faulty relayer could induce a duplicate

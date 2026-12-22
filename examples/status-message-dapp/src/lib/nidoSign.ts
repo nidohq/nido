@@ -118,10 +118,10 @@ export async function signSessionCallInPage<T extends InjectableTx>(opts: {
 	approvalSub?: string
 	/** Flow-specific error copy (defaults match the update_message flow). */
 	errors?: { noMaterial?: string; ruleMissing?: string }
-	/** Ledgers the signature stays valid (sdk default 10000 ≈ 14h). Callers
-	 *  that SHIP the signed entry to the relayer must set this tight (~120):
-	 *  whoever holds the body can submit at any moment until expiry. Applied
-	 *  identically to digest and injection — the two must never diverge. */
+	/** Ledgers the signature stays valid (sdk default 20 ≈ 100s; the sdk
+	 *  clamps anything longer to 120): whoever holds the signed body can
+	 *  submit it at any moment until expiry. Applied identically to digest
+	 *  and injection — the two must never diverge. */
 	expirationOffset?: number
 	onProgress?: SignProgress
 }): Promise<{ tx: T }> {
@@ -216,9 +216,6 @@ export async function signUpdateMessageInPage(opts: {
 	const { tx: signedTx } = await signSessionCallInPage({
 		account,
 		targetContract: contractId,
-		// Signed entry ships to the relayer — keep the validity window tight
-		// (~10 min), mirroring the wallet's relayer mode.
-		expirationOffset: 120,
 		approvalTitle: "Approve status update",
 		onProgress,
 		buildTx: async () => {
@@ -296,9 +293,6 @@ export async function tipAuthorInPage(opts: {
 	const { tx: signedTx } = await signSessionCallInPage({
 		account,
 		targetContract: XLM_SAC_ID,
-		// This signed entry leaves the page (shipped to the relayer) — keep the
-		// validity window tight (~10 min), mirroring the wallet's relayer mode.
-		expirationOffset: 120,
 		approvalTitle: "Approve tip",
 		errors: {
 			noMaterial:

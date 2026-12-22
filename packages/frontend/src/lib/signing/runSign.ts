@@ -21,12 +21,18 @@ import { NETWORK_PASSPHRASE, RPC_URL } from "../network.js";
 import { submitPathFor } from "../submitPath";
 import { enrolledFeeAccount, feeKeypairFor, feePrfSalt } from "../feeAccount/account";
 import { feeAccountInvocation, feeAccountSubmitAndPoll } from "../feeAccount/submit";
+import type { SignedAuth } from "./authSettle";
 
 export interface RunSignHooks {
   onProgress?: (p: { phase: string; detail?: string }) => void;
   /** For a dApp transaction: the authorization tree the user reviewed
    *  (`previewTransactionAuth`'s `invocationXdr`). Required on that path. */
   reviewedInvocationXdr?: string;
+  /** Handed the account's signed authorization before it is first sent
+   *  anywhere, and awaited, so that a failure from then on can wait for it
+   *  to die (`authSettle.ts`). Throw to stop before anything is sent. Not
+   *  called in `sign-only` mode, where Nido does not submit. */
+  onSigned?: (auth: SignedAuth) => void | Promise<void>;
 }
 
 /** The submitted transaction's hash, or (`sign-only`) the signed XDR. */
@@ -40,6 +46,7 @@ export async function runSign(req: SignRequest, hooks?: RunSignHooks): Promise<R
       account: req.account,
       operation: op,
       onProgress: hooks?.onProgress,
+      onSigned: hooks?.onSigned,
     });
     return { hash: res.hash };
   }
@@ -56,10 +63,9 @@ export async function runSign(req: SignRequest, hooks?: RunSignHooks): Promise<R
     hooks?.onProgress?.({ phase: "sign", detail: msg });
   };
 
-  // Asked once: the signature's expiration and the submit must agree. In
-  // `sign-only` mode the signed XDR leaves Nido for the dApp, which submits
-  // it however it likes, so it gets the relayer's short expiration and no
-  // fee account.
+  // Asked once, for the submit. In `sign-only` mode the signed XDR leaves
+  // Nido for the dApp, which submits it however it likes, so it gets the
+  // sign-only expiration and no fee account is asked for.
   const signOnly = req.submitMode === "sign-only";
   const path = signOnly ? "relayer" : submitPathFor(req.account);
   const payer = path === "fee-account" ? enrolledFeeAccount(req.account) : null;
@@ -73,7 +79,8 @@ export async function runSign(req: SignRequest, hooks?: RunSignHooks): Promise<R
     networkPassphrase,
     reviewedInvocationXdr: hooks.reviewedInvocationXdr,
     onStatus,
-    path,
+    signOnly,
+    onSigned: signOnly ? undefined : hooks?.onSigned,
     fee: payer
       ? { salt: feePrfSalt(payer), use: (prfOutput) => void (feeKey = feeKeypairFor(payer, prfOutput)) }
       : undefined,
