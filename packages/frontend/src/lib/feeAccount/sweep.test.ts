@@ -170,6 +170,8 @@ function fakeChain(opts: { balance: bigint; entries?: feeAccount.BudgetStatus[] 
       expect(invoke.functionName.toString()).toBe("transfer");
       const [from, to, amount] = invoke.args.map((a) => scValToNative(a)) as [string, string, bigint];
       state.transfers.push({ signer: kp.publicKey(), from, to, amount });
+      // F pays what it sends and the transfer's fee, as on chain.
+      if (from === F) state.balance -= amount + state.fee;
       return "hash";
     },
   } as unknown as FeeChain;
@@ -182,6 +184,29 @@ describe("readSweepPlan", () => {
     expect((await readSweepPlan(ACCOUNT, F, 0, t.chain))?.refill).toBe(6n * XLM);
     t.entries[0] = entry({ closed: true });
     expect((await readSweepPlan(ACCOUNT, F, 0, t.chain))?.refill).toBe(0n);
+  });
+
+  it.each([
+    ["closed", entry({ closed: true })],
+    ["expired", entry({ expires: 999 })],
+    ["cap-spent", entry({ spent: 46n * XLM })],
+  ] as const)("keeps only the reserve and the buffer of a %s entry read from the chain", async (_state, status) => {
+    const t = fakeChain({ balance: 20n * XLM, entries: [status] });
+    const plan = await readSweepPlan(ACCOUNT, F, 0, t.chain);
+    expect(plan).toMatchObject({ amount: 189_000_000n, stays: 11_000_000n, refill: 0n });
+    expect(sweepConfirmText(plan!)).toEqual({
+      moves: "18.9 XLM moves from your fee account to your Nido.",
+      stays:
+        "1.1 XLM stays in your fee account: 1 XLM the network requires it to hold " +
+        "and 0.1 XLM to pay its next network fees, this one included.",
+    });
+  });
+
+  it("keeps a live entry's 7 XLM refill target and the buffer, and moves only what is above them", async () => {
+    const t = fakeChain({ balance: 20n * XLM, entries: [entry()] });
+    const plan = await readSweepPlan(ACCOUNT, F, 0, t.chain);
+    expect(plan).toMatchObject({ amount: 129_000_000n, stays: 71_000_000n });
+    expect(sweepConfirmText(plan!).stays).toMatch(/^7\.1 XLM stays in your fee account: 7 XLM it would top itself back up to/);
   });
 
   it("is null before F exists", async () => {
@@ -209,6 +234,64 @@ describe("sweepFeeAccount", () => {
     expect(hash).toBe("hash");
     expect(prompts).toBe(1);
     expect(t.transfers).toEqual([{ signer: F, from: F, to: ACCOUNT, amount }]);
+  });
+
+  it("leaves nothing more to move once the confirmed amount has landed", async () => {
+    const t = fakeChain({ balance: 20n * XLM, entries: [entry()] });
+    await sweepFeeAccount(ACCOUNT, PASSKEY, 129_000_000n, { chain: t.chain, readPrf: async () => PRF, store: enrolled() });
+    expect(t.transfers).toEqual([{ signer: F, from: F, to: ACCOUNT, amount: 129_000_000n }]);
+    // 20 XLM less the 12.9 XLM moved and the 0.012 XLM fee F paid.
+    expect(t.balance).toBe(70_880_000n);
+    const after = await readSweepPlan(ACCOUNT, F, 0, t.chain);
+    expect(after?.amount).toBe(0n);
+    expect(sweepDisabledText(after!)).toBe(
+      "Nothing to move: your fee account holds only what it needs to keep paying fees.",
+    );
+  });
+
+  it("sends nothing for a second confirmation of an amount another tab already moved", async () => {
+    const t = fakeChain({ balance: 20n * XLM, entries: [entry()] });
+    const store = enrolled();
+    // Both tabs showed the same plan before either confirmed.
+    const amount = (await readSweepPlan(ACCOUNT, F, 0, t.chain))!.amount;
+    const confirm = () => sweepFeeAccount(ACCOUNT, PASSKEY, amount, { chain: t.chain, readPrf: async () => PRF, store });
+    await confirm();
+    const afterFirst = t.balance;
+    await expect(confirm()).rejects.toBeInstanceOf(SweepChanged);
+    expect(t.transfers).toEqual([{ signer: F, from: F, to: ACCOUNT, amount: 129_000_000n }]);
+    expect(t.balance).toBe(afterFirst);
+  });
+
+  it("reads no passkey output for a passkey-derived F whose key this browser keeps", async () => {
+    const t = fakeChain({ balance: 20n * XLM, entries: [entry()] });
+    const store = enrolled();
+    feeAccount.keepFeeKeypair(ACCOUNT, PASSKEY, feeAccount.deriveFeeKeypair(PRF), store);
+    let prompts = 0;
+    await sweepFeeAccount(ACCOUNT, PASSKEY, 1n * XLM, { chain: t.chain, readPrf: async () => (prompts++, PRF), store });
+    expect(prompts).toBe(0);
+    expect(t.transfers).toEqual([{ signer: F, from: F, to: ACCOUNT, amount: 1n * XLM }]);
+  });
+
+  it("reads no passkey output for an F whose key was made in this browser", async () => {
+    const store = memStore();
+    const local = feeAccount.localFeeKeypair(ACCOUNT, PASSKEY, store).publicKey();
+    feeAccount.saveFeeAccountRecord(FEE_BUDGET_CONTRACT, ACCOUNT, PASSKEY, feeAccount.feeAccountRecord(local, "local", null), store);
+    const state = { balance: 5n * XLM, transfers: [] as { signer: string; to: string; amount: bigint }[] };
+    const chain = {
+      latestLedger: async () => 1000,
+      entries: async () => [],
+      balance: async (a: string) => (a === local ? state.balance : null),
+      invokeAs: async (kp: Keypair, operation: xdr.Operation) => {
+        const [, to, amount] = invokeContractOf(operation).args.map((a) => scValToNative(a)) as [string, string, bigint];
+        state.transfers.push({ signer: kp.publicKey(), to, amount });
+        return "hash";
+      },
+    } as unknown as FeeChain;
+    let prompts = 0;
+    // 5 XLM less the 1 XLM reserve and the 0.1 XLM buffer.
+    await sweepFeeAccount(ACCOUNT, PASSKEY, 39_000_000n, { chain, readPrf: async () => (prompts++, PRF), store });
+    expect(prompts).toBe(0);
+    expect(state.transfers).toEqual([{ signer: local, to: ACCOUNT, amount: 39_000_000n }]);
   });
 
   it("sends nothing when F's balance no longer allows the confirmed amount", async () => {
