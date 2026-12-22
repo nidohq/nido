@@ -6,8 +6,9 @@
  * passkey's PRF output. Nothing of the account's is authorized.
  *
  * What F keeps is read live: the network's minimum balance for F's account
- * entry (`minimumBalance`), a fee buffer, and, while its budget is live, the
- * `target` a refill would pull it back to (`sweepKeeps`).
+ * entry (`minimumBalance`) or, while its budget is live, the `target` a
+ * refill would pull it back to where that is more, and a fee buffer
+ * (`sweepKeeps`).
  */
 
 import type { Keypair } from '@stellar/stellar-sdk';
@@ -39,19 +40,21 @@ export interface SweepEntry {
   target: bigint;
 }
 
-/** What F keeps out of a sweep: its minimum balance and the fee buffer, and
- *  while its budget is live also the entry's `target`, which F's next
- *  refill would otherwise pull back from the account. */
+/** What F keeps out of a sweep: the fee buffer above its minimum balance,
+ *  or, while its budget is live, above the entry's `target` where that is
+ *  more. A refill restores F's whole balance, minimum included, to `target`,
+ *  so anything below it would come straight back from the account. */
 export function sweepKeeps(minimum: bigint, entry: SweepEntry | null): bigint {
-  const refill = entry?.state === 'live' ? entry.target : 0n;
-  return minimum + refill + SWEEP_FEE_BUFFER;
+  const target = entry?.state === 'live' ? entry.target : 0n;
+  return (target > minimum ? target : minimum) + SWEEP_FEE_BUFFER;
 }
 
 export interface SweepPlan {
   balance: bigint;
   /** The network's minimum balance for F. */
   minimum: bigint;
-  /** The refill target F keeps while its budget is live, else `0n`. */
+  /** What the refill target adds above `minimum` while the budget is live,
+   *  else `0n`. */
   refill: bigint;
   buffer: bigint;
   /** What moves to the account: `0n` when F holds no more than it keeps. */

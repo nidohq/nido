@@ -190,11 +190,14 @@ import Icon from '../../components/Icon.astro';
       sweepButton.hidden = shown || sweepPlan === null;
     };
 
-    async function renderSweep(view: Awaited<ReturnType<typeof readFeeAccountView>>): Promise<void> {
-      showSweepConfirm(false);
+    const clearSweep = () => {
       sweepPlan = null;
+      showSweepConfirm(false);
       $('fees-sweep-note').hidden = true;
-      sweepButton.hidden = true;
+    };
+
+    async function renderSweep(view: Awaited<ReturnType<typeof readFeeAccountView>>): Promise<void> {
+      clearSweep();
       if (!sweepShown(view) || !view.record) return;
       // A failed read leaves the sweep off rather than the whole page.
       const plan = await readSweepPlan(acct, view.record.feeAccount, view.record.index, chain).catch(() => null);
@@ -255,7 +258,8 @@ import Icon from '../../components/Icon.astro';
         toast({ msg: err instanceof Error ? err.message : String(err), icon: 'info', duration: 6000 });
       } finally {
         progress(null);
-        for (const b of allButtons) b.disabled = false;
+        clearSweep();
+        for (const b of allButtons) if (b !== sweepButton) b.disabled = false;
         await render().catch(() => undefined);
       }
     }

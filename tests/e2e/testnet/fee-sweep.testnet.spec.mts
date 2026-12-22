@@ -17,9 +17,9 @@ import {
 import { accountUrl, perch } from '@nidohq/passkey-sdk';
 
 // Real-chain, quarantined with the testnet tier. The Fees page moves what a
-// Nido's fee account F holds beyond what it keeps back to the Nido: F's
-// minimum balance, the 7 XLM its live budget refills it to, and a 0.1 XLM fee
-// buffer (lib/feeAccount/sweep.ts). The Nido is created through the real
+// Nido's fee account F holds beyond what it keeps back to the Nido: the 7 XLM
+// its live budget refills it to, which includes F's minimum balance, and a
+// 0.1 XLM fee buffer (lib/feeAccount/sweep.ts). The Nido is created through the real
 // /new-account/ flow with Chromium's virtual authenticator as the passkey
 // (with PRF); a throwaway Friendbot account sends F 5 XLM more; the page
 // shows what moves and what stays, F sends it, and the button turns off.
@@ -147,18 +147,21 @@ test.describe('@testnet fee account: moving its extra XLM to the Nido', () => {
     await expect(page.locator('#fees-sweep-note')).toBeHidden();
     await shoot(page, info, '1-sweep-offered');
 
-    // F has no subentries: it keeps two 0.5 XLM base reserves, the live
-    // budget's 7 XLM target and the 0.1 XLM buffer.
-    const keeps = 1n * XLM + 7n * XLM + XLM / 10n;
+    // The live budget refills F's whole balance to 7 XLM, more than its
+    // 1 XLM minimum (two 0.5 XLM base reserves, no subentries): it keeps
+    // that and the 0.1 XLM buffer.
+    const keeps = 7n * XLM + XLM / 10n;
     const feeBefore = await stroopsOf(fee);
     const accountBefore = await stroopsOf(account);
     const amount = feeBefore - keeps;
-    expect(amount).toBeGreaterThan(4n * XLM);
+    expect(amount).toBeGreaterThan(5n * XLM);
     await sweep.click();
     await expect(page.locator('#fees-sweep-confirm')).toBeVisible();
     await expect(page.locator('#fees-sweep-moves')).toHaveText(`${xlm(amount)} XLM moves from your fee account to your Nido.`);
     await expect(page.locator('#fees-sweep-stays')).toContainText(`${xlm(keeps)} XLM stays in your fee account`);
-    await expect(page.locator('#fees-sweep-stays')).toContainText('7 XLM it would top itself back up to');
+    await expect(page.locator('#fees-sweep-stays')).toContainText(
+      '7 XLM it would top itself back up to from your Nido while its budget is live, which includes the 1 XLM the network requires it to hold',
+    );
     await shoot(page, info, '2-sweep-confirm');
 
     await page.locator('#fees-sweep-go').click();

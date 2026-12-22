@@ -73,8 +73,13 @@ describe("minimumBalance", () => {
 });
 
 describe("sweepKeeps", () => {
-  it("keeps the refill target while the budget is live, so the next refill does not pull it back", () => {
-    expect(sweepKeeps(1n * XLM, { state: "live", target: 7n * XLM })).toBe(1n * XLM + 7n * XLM + SWEEP_FEE_BUFFER);
+  it("keeps the refill target, which already holds the minimum, while the budget is live", () => {
+    expect(sweepKeeps(1n * XLM, { state: "live", target: 7n * XLM })).toBe(71_000_000n);
+  });
+
+  it("keeps the minimum instead where it is more than a live budget's refill target", () => {
+    expect(sweepKeeps(9n * XLM, { state: "live", target: 7n * XLM })).toBe(91_000_000n);
+    expect(sweepKeeps(7n * XLM, { state: "live", target: 7n * XLM })).toBe(71_000_000n);
   });
 
   it.each(["closed", "expired", "cap-spent"] as const)("keeps only the minimum and the buffer once the budget is %s", (state) => {
@@ -98,10 +103,10 @@ describe("planSweep", () => {
     expect(plan).toEqual({
       balance: 20n * XLM,
       minimum: 1n * XLM,
-      refill: 7n * XLM,
-      buffer: SWEEP_FEE_BUFFER,
-      amount: 20n * XLM - 8n * XLM - SWEEP_FEE_BUFFER,
-      stays: 8n * XLM + SWEEP_FEE_BUFFER,
+      refill: 6n * XLM,
+      buffer: 1_000_000n,
+      amount: 129_000_000n,
+      stays: 71_000_000n,
     });
     expect(plan.amount + plan.stays).toBe(plan.balance);
   });
@@ -112,10 +117,17 @@ describe("planSweep", () => {
     expect(plan.amount).toBe(4n * XLM - SWEEP_FEE_BUFFER);
   });
 
-  it("moves nothing from a live F at or below its refill target", () => {
+  it("moves nothing from a live F at or below its refill target and buffer", () => {
     expect(planSweep(ledger(7n * XLM), live).amount).toBe(0n);
-    expect(planSweep(ledger(8n * XLM + SWEEP_FEE_BUFFER), live).amount).toBe(0n);
-    expect(planSweep(ledger(8n * XLM + SWEEP_FEE_BUFFER + 1n), live).amount).toBe(1n);
+    expect(planSweep(ledger(71_000_000n), live).amount).toBe(0n);
+    expect(planSweep(ledger(71_000_001n), live).amount).toBe(1n);
+  });
+
+  it("keeps the minimum, with no refill part, where it is more than a live budget's target", () => {
+    const plan = planSweep(ledger(20n * XLM, { subentries: 14 }), live);
+    expect(plan.minimum).toBe(8n * XLM);
+    expect(plan.refill).toBe(0n);
+    expect(plan.stays).toBe(81_000_000n);
   });
 
   it("moves nothing, and keeps all of it, when F holds less than it keeps", () => {
@@ -139,10 +151,10 @@ describe("the sweep's copy and button", () => {
 
   it("says what moves and what stays, naming the refill target while the budget is live", () => {
     expect(sweepConfirmText(planSweep(ledger(20n * XLM), { state: "live", target: 7n * XLM }))).toEqual({
-      moves: "11.9 XLM moves from your fee account to your Nido.",
+      moves: "12.9 XLM moves from your fee account to your Nido.",
       stays:
-        "8.1 XLM stays in your fee account: 1 XLM the network requires it to hold, " +
-        "7 XLM it would top itself back up to from your Nido while its budget is live " +
+        "7.1 XLM stays in your fee account: 7 XLM it would top itself back up to from your Nido " +
+        "while its budget is live, which includes the 1 XLM the network requires it to hold, " +
         "and 0.1 XLM to pay its next network fees, this one included.",
     });
   });
@@ -238,7 +250,7 @@ function fakeChain(opts: { balance: bigint; entries?: feeAccount.BudgetStatus[] 
 describe("readSweepPlan", () => {
   it("plans from F's live ledger state and the enrolled entry's state", async () => {
     const t = fakeChain({ balance: 20n * XLM, entries: [entry()] });
-    expect((await readSweepPlan(ACCOUNT, F, 0, t.chain))?.refill).toBe(7n * XLM);
+    expect((await readSweepPlan(ACCOUNT, F, 0, t.chain))?.refill).toBe(6n * XLM);
     t.entries[0] = entry({ closed: true });
     expect((await readSweepPlan(ACCOUNT, F, 0, t.chain))?.refill).toBe(0n);
   });

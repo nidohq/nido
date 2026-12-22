@@ -96,10 +96,12 @@ export function sweepDisabledText(plan: SweepPlan): string | null {
 
 /** What the sweep confirmation says moves and what stays, and why it stays. */
 export function sweepConfirmText(plan: SweepPlan): { moves: string; stays: string } {
-  const parts = [`${formatXlm(plan.minimum)} XLM the network requires it to hold`];
-  if (plan.refill > 0n) parts.push(`${formatXlm(plan.refill)} XLM it would top itself back up to from your Nido while its budget is live`);
-  parts.push(`${formatXlm(plan.buffer)} XLM to pay its next network fees, this one included`);
-  const reasons = parts.length === 2 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  const held = `${formatXlm(plan.minimum)} XLM the network requires it to hold`;
+  const base =
+    plan.refill > 0n
+      ? `${formatXlm(plan.minimum + plan.refill)} XLM it would top itself back up to from your Nido while its budget is live, which includes the ${held},`
+      : held;
+  const reasons = `${base} and ${formatXlm(plan.buffer)} XLM to pay its next network fees, this one included`;
   return {
     moves: `${formatXlm(plan.amount)} XLM moves from your fee account to your Nido.`,
     stays: `${formatXlm(plan.stays)} XLM stays in your fee account: ${reasons}.`,
