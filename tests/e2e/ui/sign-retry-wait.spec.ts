@@ -5,7 +5,8 @@ import { Account, Address, Networks, Operation, StrKey, TransactionBuilder, xdr 
 // After a submit that failed on the ledger (or whose outcome is unknown),
 // /sign/ keeps Approve off until the earlier signed authorization has expired
 // with its nonce unused (lib/signing/authSettle.ts). A reload of the request
-// waits too, and so does another request for the same account. The RPC is
+// waits too, and so does another request for the same account, in this
+// window or another one. The RPC is
 // answered here: the chain tip moves when the test says.
 
 const PORT = Number(process.env.E2E_PORT || 4399);
@@ -72,22 +73,25 @@ async function fakeRpc(page: import('@playwright/test').Page, chain: { tip: numb
 
 const PENDING_KEY = `nido:sign-pending-auth:${ACCOUNT}`;
 const pendingRecord = (page: import('@playwright/test').Page) =>
-  page.evaluate((key) => sessionStorage.getItem(key), PENDING_KEY);
+  page.evaluate((key) => localStorage.getItem(key), PENDING_KEY);
+
+const HOUR_MS = 60 * 60 * 1000;
 
 /** Open `/sign/?req=req1` with an earlier signed authorization of the
- *  account still pending, made for the sign request `earlierReqId`. */
-async function openAfterFailedAttempt(page: import('@playwright/test').Page, earlierReqId = 'req1') {
+ *  account still pending, made for the sign request `earlierReqId` and
+ *  stored `ageMs` ago. */
+async function openAfterFailedAttempt(page: import('@playwright/test').Page, earlierReqId = 'req1', ageMs = 0) {
   await page.goto(`${ORIGIN}/account/`, { waitUntil: 'load' });
   await seedCredential(page, ACCOUNT, SEED_HEX, 'default');
   await page.evaluate(
     ([req, pending, account, earlier]) => {
       sessionStorage.setItem('nido:signreq:req1', req);
       sessionStorage.setItem(`nido:signreq:${earlier}`, req);
-      sessionStorage.setItem(`nido:sign-pending-auth:${account}`, pending);
+      localStorage.setItem(`nido:sign-pending-auth:${account}`, pending);
     },
     [
       JSON.stringify(REQUEST),
-      JSON.stringify({ request: earlierReqId, account: ACCOUNT, nonce: '42', expirationLedger: EXPIRES, hash: null }),
+      JSON.stringify({ request: earlierReqId, account: ACCOUNT, nonce: '42', expirationLedger: EXPIRES, hash: null, createdAt: Date.now() - ageMs }),
       ACCOUNT,
       earlierReqId,
     ],
@@ -182,7 +186,16 @@ test.describe('@fast sign: approving again after a failed attempt', () => {
     await page.waitForURL((url) => url.pathname === '/account/', { timeout: 10_000 });
   });
 
-  test('a reloaded request without an id is the same request: an approval used meanwhile is not offered again', async ({ page }) => {
+  test('the same request is let through once its unreadable expired approval is over 24 hours old', async ({ page }) => {
+    await fakeRpc(page, { tip: TOO_LATE, consumed: false });
+    await openAfterFailedAttempt(page, 'req1', 25 * HOUR_MS);
+
+    await expect(page.locator('#error-box')).toContainText("An earlier attempt's outcome could not be confirmed", { timeout: 10_000 });
+    await expect(page.locator('#approve')).toBeEnabled();
+    expect(await pendingRecord(page)).toBeNull();
+  });
+
+  test('a request without an id, opened again in a new window, still waits and is the same request', async ({ page }) => {
     const chain = { tip: 1_010, consumed: false };
     await fakeRpc(page, chain);
     const tx = new TransactionBuilder(new Account('GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7', '1'), {
@@ -209,10 +222,21 @@ test.describe('@fast sign: approving again after a failed attempt', () => {
     await page.goto(`${ORIGIN}/account/`, { waitUntil: 'load' });
     await seedCredential(page, ACCOUNT, SEED_HEX, 'default');
     await page.evaluate(
-      ([key, pending]) => sessionStorage.setItem(key, pending),
-      [PENDING_KEY, JSON.stringify({ request: search, account: ACCOUNT, nonce: '42', expirationLedger: EXPIRES, hash: null })],
+      ([key, pending]) => localStorage.setItem(key, pending),
+      [
+        PENDING_KEY,
+        JSON.stringify({ request: search, account: ACCOUNT, nonce: '42', expirationLedger: EXPIRES, hash: null, createdAt: Date.now() }),
+      ],
     );
+    // The first window is closed, as a dApp's sign popup is; the request is
+    // opened again in a new one, which has none of its session storage.
+    const first = page;
+    page = await first.context().newPage();
+    await first.close();
+    await fakeRpc(page, chain);
     await page.goto(`${ORIGIN}/sign/${search}`, { waitUntil: 'load' });
+    expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+    await expect(page.locator('#approve')).toBeDisabled();
     expect(await page.evaluate(() => window.location.search)).toBe(search);
     await expect(page.locator('#error-box')).toContainText(`can still be used until ledger ${EXPIRES}`);
 

@@ -227,26 +227,48 @@ export function rpcSettleChain(server = new rpc.Server(RPC_URL)): SettleChain {
 
 const PENDING_KEY = (account: string) => `nido:sign-pending-auth:${account}`;
 
+/** How long a pending authorization whose use could not be read keeps
+ *  blocking the request it was made for. */
+export const PENDING_AUTH_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** A pending authorization as stored: `request` identifies the sign request
+ *  it was made for (its id, or the page's query string for a request without
+ *  one), `createdAt` is when it was first stored (ms since epoch). */
+export interface PendingAuth {
+  request: string;
+  auth: SignedAuth;
+  hash: string | null;
+  createdAt: number;
+}
+
 /** Remember, for `auth`'s account, a signed authorization that was sent and
  *  whose outcome is not yet known to be final, so that any sign request for
- *  the account waits for it. `request` identifies the sign request it was
- *  made for: its id, or the page's query string for a request without one. */
+ *  the account waits for it, in any window: the store is the account
+ *  origin's `localStorage`. Storing the same authorization again (to add its
+ *  transaction's hash) keeps its `createdAt`. */
 export function stashPendingAuth(
   request: string,
   auth: SignedAuth,
   hash: string | null,
-  store: Storage = sessionStorage,
+  store: Storage = localStorage,
+  now: number = Date.now(),
 ): void {
+  const stored = loadPendingAuth(auth.account, store);
+  const createdAt = stored && stored.auth.nonce === auth.nonce ? stored.createdAt : now;
   store.setItem(
     PENDING_KEY(auth.account),
-    JSON.stringify({ request, account: auth.account, nonce: auth.nonce.toString(), expirationLedger: auth.expirationLedger, hash }),
+    JSON.stringify({
+      request,
+      account: auth.account,
+      nonce: auth.nonce.toString(),
+      expirationLedger: auth.expirationLedger,
+      hash,
+      createdAt,
+    }),
   );
 }
 
-export function loadPendingAuth(
-  account: string,
-  store: Storage = sessionStorage,
-): { request: string; auth: SignedAuth; hash: string | null } | null {
+export function loadPendingAuth(account: string, store: Storage = localStorage): PendingAuth | null {
   const raw = store.getItem(PENDING_KEY(account));
   if (!raw) return null;
   try {
@@ -256,17 +278,35 @@ export function loadPendingAuth(
       nonce: string;
       expirationLedger: number;
       hash: string | null;
+      createdAt: number;
     };
     return {
       request: String(v.request),
       auth: { account: v.account, nonce: BigInt(v.nonce), expirationLedger: Number(v.expirationLedger) },
       hash: v.hash ?? null,
+      createdAt: Number.isFinite(v.createdAt) ? v.createdAt : 0,
     };
   } catch {
     return null;
   }
 }
 
-export function clearPendingAuth(account: string, store: Storage = sessionStorage): void {
+export function clearPendingAuth(account: string, store: Storage = localStorage): void {
   store.removeItem(PENDING_KEY(account));
+}
+
+/**
+ * Whether a pending authorization whose use could not be read
+ * ({@link AuthSettleUndetermined}) stops blocking, so that its record is
+ * dropped. Never while it may still be used (`expired` false). Once it has
+ * expired: at once for another request than the one it was made for, and
+ * for that same request only when the record is older than
+ * {@link PENDING_AUTH_MAX_AGE_MS}.
+ */
+export function undeterminedAuthReleases(
+  p: { expired: boolean; sameRequest: boolean; createdAt: number },
+  now: number = Date.now(),
+): boolean {
+  if (!p.expired) return false;
+  return !p.sameRequest || now - p.createdAt > PENDING_AUTH_MAX_AGE_MS;
 }

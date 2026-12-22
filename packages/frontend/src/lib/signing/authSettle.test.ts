@@ -5,10 +5,12 @@ import {
   clearPendingAuth,
   loadPendingAuth,
   nonceLedgerKey,
+  PENDING_AUTH_MAX_AGE_MS,
   rpcSettleChain,
   settlement,
   signedAccountAuth,
   stashPendingAuth,
+  undeterminedAuthReleases,
   waitForAuthToSettle,
   type NonceRead,
   type SettleChain,
@@ -212,17 +214,56 @@ describe("pending authorization across a reload", () => {
     };
   }
 
+  const T0 = 1_700_000_000_000;
+  const HOUR = 60 * 60 * 1000;
+
   it("keeps the authorization, its request and hash per account until cleared", () => {
     const store = memoryStore();
-    stashPendingAuth("req1", AUTH, null, store);
-    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req1", auth: AUTH, hash: null });
-    stashPendingAuth("req1", AUTH, HASH, store);
-    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req1", auth: AUTH, hash: HASH });
+    stashPendingAuth("req1", AUTH, null, store, T0);
+    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req1", auth: AUTH, hash: null, createdAt: T0 });
+    stashPendingAuth("req1", AUTH, HASH, store, T0 + HOUR);
+    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req1", auth: AUTH, hash: HASH, createdAt: T0 });
     expect(loadPendingAuth(OTHER, store)).toBeNull();
     clearPendingAuth(OTHER, store);
     expect(loadPendingAuth(ACCOUNT, store)).not.toBeNull();
     clearPendingAuth(ACCOUNT, store);
     expect(loadPendingAuth(ACCOUNT, store)).toBeNull();
+  });
+
+  it("dates a later authorization of the account from its own first write", () => {
+    const store = memoryStore();
+    stashPendingAuth("req1", AUTH, null, store, T0);
+    stashPendingAuth("req2", { ...AUTH, nonce: 43n }, null, store, T0 + HOUR);
+    expect(loadPendingAuth(ACCOUNT, store)?.createdAt).toBe(T0 + HOUR);
+  });
+
+  it("treats a record without a creation time as old", () => {
+    const store = memoryStore();
+    store.setItem(
+      `nido:sign-pending-auth:${ACCOUNT}`,
+      JSON.stringify({ request: "req1", account: ACCOUNT, nonce: "42", expirationLedger: 1_020, hash: null }),
+    );
+    expect(loadPendingAuth(ACCOUNT, store)?.createdAt).toBe(0);
+  });
+
+  describe("an authorization whose use could not be read", () => {
+    it("keeps blocking while it may still be used, whatever the request or its age", () => {
+      for (const sameRequest of [true, false]) {
+        expect(undeterminedAuthReleases({ expired: false, sameRequest, createdAt: T0 }, T0 + 48 * HOUR)).toBe(false);
+      }
+    });
+
+    it("lets another request through as soon as it has expired", () => {
+      expect(undeterminedAuthReleases({ expired: true, sameRequest: false, createdAt: T0 }, T0)).toBe(true);
+    });
+
+    it("blocks the request it was made for until the record is over 24 hours old", () => {
+      expect(PENDING_AUTH_MAX_AGE_MS).toBe(24 * HOUR);
+      const same = { expired: true, sameRequest: true, createdAt: T0 };
+      expect(undeterminedAuthReleases(same, T0 + HOUR)).toBe(false);
+      expect(undeterminedAuthReleases(same, T0 + 24 * HOUR)).toBe(false);
+      expect(undeterminedAuthReleases(same, T0 + 24 * HOUR + 1)).toBe(true);
+    });
   });
 });
 
