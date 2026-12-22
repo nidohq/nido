@@ -31,9 +31,10 @@ and try again. Keep the page open until it says your Nido is ready.
 ### Nido says it couldn't confirm what happened
 
 Applying a grant goes through Nido's relayer. When the relayer refuses or
-times out, Nido's signing page currently shows the same message for every
-case: "We couldn't confirm what happened to this transaction on-chain… retrying
-could pay twice". The cases differ:
+times out, Nido's signing page shows the same message for every case: "Nido
+couldn't confirm whether this transaction went through. Your approval of it
+can still be used until ledger N, so Approve stays off until it has expired
+unused". The cases differ:
 
 | What happened | Relayer answer | Did the grant land? |
 | --- | --- | --- |
@@ -41,17 +42,22 @@ could pay twice". The cases differ:
 | The relayer is busy | 503 `POOL_CAPACITY` | No |
 | The relayer timed out after submitting | 504 | Sometimes |
 
-What to do:
+Keep the page open. The signed approval expires about 100 seconds after it
+was made, and Nido then reads the chain to see whether it was used:
 
-1. Close Nido's popup to return to the app. If the browser opened Nido as a
-   full page instead, use Back.
-2. Press **Check again** on the template's gate. It reads the account's rules
-   on chain and records a grant that landed.
-3. If nothing landed, press **Ask Nido again**. It reuses the app's key. If
-   the budget is used up, try again later.
+- If the grant landed, the page returns to the app as approved.
+- If it did not, the page says "Your earlier approval expired unused, so you
+  can approve again" and turns **Approve** back on. If the budget is used up,
+  try again later.
+- If Nido can't tell, **Approve** stays off and the page asks you to check
+  the account's history. Press **Cancel** to return to the app, then **Check
+  again** on the template's gate: it reads the account's rules on chain and
+  records a grant that landed. If nothing landed, press **Ask Nido again**.
+  It reuses the app's key.
 
-Don't retry blindly from Nido's page. The account's installed rules are the
-truth: see [Check what an account has approved](#check-what-an-account-has-approved).
+Another request for the same account opened meanwhile, in this window or
+another, waits the same way. The account's installed rules are the truth:
+see [Check what an account has approved](#check-what-an-account-has-approved).
 
 ### Making the app passkey seems to do nothing
 

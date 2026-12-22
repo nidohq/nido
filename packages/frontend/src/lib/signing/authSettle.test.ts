@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, type Mock } from "vitest";
 import { moveLegacyNidoKeys } from "@nidohq/passkey-sdk";
 import { Account, Address, Networks, Operation, TransactionBuilder, rpc, xdr } from "@stellar/stellar-sdk";
 import {
@@ -104,10 +104,10 @@ describe("settlement", () => {
 
 /** A chain whose nonce reads come from `reads`, in order (an `Error`
  *  rejects that read); the last one repeats. */
-function chain(reads: (NonceRead | Error)[], over: Partial<SettleChain> = {}): SettleChain & { readNonce: ReturnType<typeof vi.fn> } {
+function chain(reads: (NonceRead | Error)[], over: Partial<Omit<SettleChain, "readNonce">> = {}): SettleChain & { readNonce: Mock<SettleChain["readNonce"]> } {
   let i = 0;
   return {
-    readNonce: vi.fn(async () => {
+    readNonce: vi.fn<SettleChain["readNonce"]>(async () => {
       const r = reads[Math.min(i++, reads.length - 1)]!;
       if (r instanceof Error) throw r;
       return r;
