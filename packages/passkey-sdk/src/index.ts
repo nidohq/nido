@@ -140,3 +140,11 @@ export * as perch from './perch/index.js';
  *  calls that open, approve, refill and close it, and this browser's record
  *  of it. */
 export * as feeAccount from './feeAccount/index.js';
+
+export {
+  signedAccountAuth,
+  nonceLedgerKey,
+  settlement,
+  rpcSettleChain,
+} from "./authSettle.js";
+export type { SignedAuth, NonceRead, Settlement, SettleChain } from "./authSettle.js";
