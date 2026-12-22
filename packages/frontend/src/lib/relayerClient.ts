@@ -3,9 +3,8 @@
  * types/error/extractor unchanged and wraps the network calls with this
  * app's `PUBLIC_RELAYER_URL` default (the SDK itself has no env coupling).
  */
-import { RELAYER_URL, RELAYER_EXPIRATION_OFFSET } from "./network";
+import { RELAYER_URL } from "./network";
 import type { RelayerStatus } from "@nidohq/passkey-sdk";
-import type { SubmitPath } from "./submitPath";
 export {
   RelayerError,
   type RelayerStatus,
@@ -16,24 +15,10 @@ import {
   submitSorobanTransaction as sdkSubmit,
   getRelayerTransaction as sdkGet,
   waitForConfirmation as sdkWait,
-  DEFAULT_EXPIRATION_OFFSET,
 } from "@nidohq/passkey-sdk";
 
 export function relayerEnabled(): boolean {
   return RELAYER_URL.length > 0;
-}
-
-/** The ledger offset a signing ceremony must use for the account's submit
- *  path (`submitPathFor`) — the single source of truth for the value that MUST
- *  be passed IDENTICALLY to `buildAuthHash` and the signature injector(s) (a
- *  mismatch makes `__check_auth` recompute a different digest and reject). On
- *  the relayer path use the tight `RELAYER_EXPIRATION_OFFSET` (the signed entry
- *  leaves the browser to an external service); otherwise the SDK's
- *  `DEFAULT_EXPIRATION_OFFSET` (~14h, fine when the entry never leaves the
- *  browser). Call ONCE per ceremony and thread the result to both the hash
- *  builder and the injector. */
-export function signatureExpirationOffset(path: SubmitPath): number {
-  return path === "relayer" ? RELAYER_EXPIRATION_OFFSET : DEFAULT_EXPIRATION_OFFSET;
 }
 
 export const submitSorobanTransaction = (

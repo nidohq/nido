@@ -34,6 +34,8 @@ import {
   injectAuthPayloadXdr,
   injectPasskeySignature,
   injectSignedAuthPayload,
+  ceremonyExpirationOffset,
+  MAX_EXPIRATION_OFFSET,
   webAuthnSigDataBytes,
   identifyAssertionSigner,
   parseAssertionResponse,
@@ -49,8 +51,6 @@ import {
   selectContextRules,
   type DefaultRuleAuthInfo,
 } from './policyChainFetch.js';
-import { signatureExpirationOffset } from './relayerClient';
-import type { SubmitPath } from './submitPath';
 import { NO_DEVICE_PASSKEY } from './devicePasskey.js';
 import { mainKeyCosigner, otherDeviceHint } from './pqKey/cosign';
 import { prfEvalExtension, prfResult } from './pqKey/prf';
@@ -196,10 +196,10 @@ export async function signTransactionXdr(args: {
   reviewedInvocationXdr: string;
   /** Progress callback for multi-passkey ceremonies ("signature 1 of 2…"). */
   onStatus?: (msg: string) => void;
-  /** The path the signed transaction will be submitted through
-   *  (`submitPathFor`, asked once by the caller). It sets the signature's
+  /** Whether the signed transaction is handed back to the dApp to submit
+   *  itself, instead of being submitted by Nido. It sets the signature's
    *  expiration. */
-  path: SubmitPath;
+  signOnly: boolean;
   /** On the `fee-account` path: the fee account's PRF salt (none for a key
    *  this browser keeps), evaluated by the same prompt, and `use`, handed the
    *  output (`null` where there is none) before anything is submitted. `use`
@@ -284,15 +284,16 @@ export async function signTransactionXdr(args: {
   }
 
   const lastLedger = successSim.latestLedger;
-  // SECURITY (F6): on the relayer path runSign ships the signed auth entry to
-  // the external Channels relayer, so bound its validity to the same tight
-  // ~10-minute window primaryPasskeySigner uses: a relayer holding the body
-  // can't replay it for ~14h. On the fee-account path the signed entry goes
-  // to the RPC server for simulation and submission and no relayer holds it,
-  // so it keeps the default. The offset MUST be identical between buildAuthHash and the
-  // injector(s) or the digest the contract recomputes won't match this
-  // signature.
-  const expirationOffset = signatureExpirationOffset(args.path);
+  // SECURITY (F6): whoever holds the signed entry (the relayer, the RPC
+  // server, anyone reading a failed transaction) can submit it until it
+  // expires, so when Nido submits it is valid for only
+  // DEFAULT_EXPIRATION_OFFSET ledgers, plus one prompt's timeout for each
+  // further passkey prompt of a multi-passkey ceremony. A sign-only
+  // transaction is submitted by the dApp, which may need its own signing
+  // step first, so it gets MAX_EXPIRATION_OFFSET ledgers. The offset MUST be
+  // identical between buildAuthHash and the injector(s) or the digest the
+  // contract recomputes won't match this signature.
+  const expirationOffset = args.signOnly ? MAX_EXPIRATION_OFFSET : ceremonyExpirationOffset(requiredSignatures);
   const signaturePayload = buildAuthHash(authEntry, networkPassphrase, lastLedger, expirationOffset);
   // Sign in the account's own digest dialect (addr_oz_v1 for a redeployed
   // account, oz_rule_ids for one minted before the redeploy).

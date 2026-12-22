@@ -35,6 +35,9 @@ vi.mock("./submit", async (orig) => ({
 }));
 vi.mock("../primaryPasskeySigner", () => ({ signAndSubmit: vi.fn(async () => ({ hash: "ownhash" })) }));
 vi.mock("./operationBuilders", () => ({ buildOperation: vi.fn(async () => ({ __op: true })) }));
+vi.mock("./authSettle", () => ({
+  signedAccountAuth: vi.fn((_tx: unknown, account: string) => ({ account, nonce: 7n, expirationLedger: 1_020 })),
+}));
 vi.mock("@stellar/stellar-sdk", async (orig) => {
   const real = await orig<any>();
   class TransactionBuilder extends real.TransactionBuilder {
@@ -48,7 +51,8 @@ vi.mock("@stellar/stellar-sdk", async (orig) => {
 import { runSign } from "./runSign";
 import { signTransactionXdr } from "../walletSign.js";
 import { Account, Contract, Keypair, Networks, SorobanDataBuilder, TransactionBuilder, xdr, type rpc } from "@stellar/stellar-sdk";
-import { classicSubmitAndPoll, relayerSubmitAndConfirm, submitOutcomeBlocksRetry } from "./submit";
+import { classicSubmitAndPoll, relayerSubmitAndConfirm, signedAuthMayBeReused, submitOutcomeBlocksRetry } from "./submit";
+import { signAndSubmit } from "../primaryPasskeySigner";
 import { feeKeypairFor } from "../feeAccount/account";
 import { feeAccountInvocation, feeAccountSubmitAndPoll } from "../feeAccount/submit";
 const C1 = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
@@ -85,7 +89,7 @@ describe("runSign", () => {
     }, { reviewedInvocationXdr: "TREE" });
     expect(out).toEqual({ hash: "dapphash" });
     expect(signTransactionXdr).toHaveBeenCalledWith(
-      expect.objectContaining({ txXdr: "RAW", reviewedInvocationXdr: "TREE" }),
+      expect.objectContaining({ txXdr: "RAW", reviewedInvocationXdr: "TREE", signOnly: false }),
     );
   });
   it("dapp raw-xdr, sign-only: returns the signed XDR and submits nothing", async () => {
@@ -97,13 +101,13 @@ describe("runSign", () => {
     }, { reviewedInvocationXdr: "TREE" });
     expect(out).toEqual({ signedXdr: "SIGNEDXDR" });
     expect(relayerSubmitAndConfirm).not.toHaveBeenCalled();
+    expect(signTransactionXdr).toHaveBeenCalledWith(expect.objectContaining({ signOnly: true }));
   });
-  it("dapp raw-xdr, sign-only: an account with a fee account still signs for the relayer's short window and uses no fee key", async () => {
+  it("dapp raw-xdr, sign-only: an account with a fee account uses no fee key", async () => {
     h.path = "fee-account";
     const out = await runSign({ ...dappReq, submitMode: "sign-only" }, { reviewedInvocationXdr: "TREE" });
     expect(out).toEqual({ signedXdr: "SIGNEDXDR" });
-    const args = vi.mocked(signTransactionXdr).mock.calls[0]![0] as { path: string; fee?: unknown };
-    expect(args.path).toBe("relayer");
+    const args = vi.mocked(signTransactionXdr).mock.calls[0]![0] as { fee?: unknown };
     expect(args.fee).toBeUndefined();
     expect(feeKeypairFor).not.toHaveBeenCalled();
     expect(feeAccountSubmitAndPoll).not.toHaveBeenCalled();
@@ -123,7 +127,7 @@ describe("runSign", () => {
 
   it("dapp raw-xdr on the relayer path: signs for the relayer and asks no fee-account key", async () => {
     await runSign(dappReq, { reviewedInvocationXdr: "TREE" });
-    expect(signTransactionXdr).toHaveBeenCalledWith(expect.objectContaining({ path: "relayer", fee: undefined }));
+    expect(signTransactionXdr).toHaveBeenCalledWith(expect.objectContaining({ fee: undefined }));
     expect(feeAccountSubmitAndPoll).not.toHaveBeenCalled();
   });
 
@@ -131,8 +135,7 @@ describe("runSign", () => {
     h.path = "fee-account";
     const out = await runSign(dappReq, { reviewedInvocationXdr: "TREE" });
     expect(out).toEqual({ hash: "feehash" });
-    const args = vi.mocked(signTransactionXdr).mock.calls[0]![0] as { path: string; fee?: { salt?: Uint8Array } };
-    expect(args.path).toBe("fee-account");
+    const args = vi.mocked(signTransactionXdr).mock.calls[0]![0] as { fee?: { salt?: Uint8Array } };
     expect(args.fee?.salt).toEqual(new Uint8Array([9]));
     expect(vi.mocked(feeKeypairFor).mock.calls[0]![1]).toEqual(h.prf);
     expect(feeAccountInvocation).toHaveBeenCalledWith(expect.anything(), C1, "GF");
@@ -197,5 +200,68 @@ describe("runSign", () => {
     const err = await runSign(dappReq, { reviewedInvocationXdr: "TREE" }).catch((e: unknown) => e);
     expect(feeAccountSubmitAndPoll).not.toHaveBeenCalled();
     expect(submitOutcomeBlocksRetry(err)).toBe(false);
+  });
+
+  // A failed submit waits for the signed authorization to die before the page
+  // allows another approval, so the page must learn it before anything is sent.
+  it("dapp raw-xdr: tells onSigned the signed authorization before it is submitted", async () => {
+    const order: string[] = [];
+    vi.mocked(relayerSubmitAndConfirm).mockImplementationOnce(async () => {
+      order.push("submit");
+      return { hash: "dapphash" };
+    });
+    await runSign(dappReq, {
+      reviewedInvocationXdr: "TREE",
+      onSigned: (auth) => order.push(`signed ${auth.account} ${auth.nonce} ${auth.expirationLedger}`),
+    });
+    expect(order).toEqual([`signed ${C1} 7 1020`, "submit"]);
+  });
+
+  it("dapp raw-xdr, sign-only: nothing is submitted, so onSigned is not told", async () => {
+    const onSigned = vi.fn();
+    await runSign({ ...dappReq, submitMode: "sign-only" }, { reviewedInvocationXdr: "TREE", onSigned });
+    expect(onSigned).not.toHaveBeenCalled();
+  });
+
+  it("own action: hands onSigned to signAndSubmit", async () => {
+    const onSigned = vi.fn();
+    await runSign(
+      {
+        v: 1, kind: "name-claim", account: C1,
+        operation: { type: "register", name: "alice" },
+        title: "t", submitMode: "relayer", returnTarget: { type: "route", url: "/x" },
+      },
+      { onSigned },
+    );
+    expect(vi.mocked(signAndSubmit).mock.calls[0]![0]).toEqual(expect.objectContaining({ onSigned }));
+  });
+
+  it("dapp raw-xdr on the fee-account path: a transaction that failed on the ledger leaves the signed authorization reusable", async () => {
+    h.path = "fee-account";
+    const HASH = "ef".repeat(32);
+    const f = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 9));
+    const fromF = new TransactionBuilder(new Account(f.publicKey(), "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .addOperation(new Contract(C1).call("noop"))
+      .setTimeout(0)
+      .build();
+    const server = {
+      simulateTransaction: async () => ({
+        _parsed: true,
+        latestLedger: 1,
+        minResourceFee: "100",
+        transactionData: new SorobanDataBuilder(),
+        result: { auth: [], retval: xdr.ScVal.scvVoid() },
+        events: [],
+      }),
+      sendTransaction: async () => ({ status: "PENDING", hash: HASH }),
+      getTransaction: async () => ({ status: "FAILED" }),
+    } as unknown as rpc.Server;
+    h.feeSubmit = () => classicSubmitAndPoll(fromF, f, server);
+
+    const err = await runSign(dappReq, { reviewedInvocationXdr: "TREE" }).catch((e: unknown) => e);
+    expect((err as { name: string }).name).toBe("SubmitFailed");
+    expect((err as { details: { hash: string } }).details.hash).toBe(HASH);
+    expect(submitOutcomeBlocksRetry(err)).toBe(false);
+    expect(signedAuthMayBeReused(err)).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { SubmitOutcomeUnknown, classicSubmitAndPoll, relayerSubmitAndConfirm, submitOutcomeBlocksRetry } from "./submit";
+import { SubmitFailed, SubmitOutcomeUnknown, classicSubmitAndPoll, relayerSubmitAndConfirm, signedAuthMayBeReused, submitOutcomeBlocksRetry } from "./submit";
 import { RelayerError, relayerOutcomeBlocksRetry } from "../relayerClient";
 import {
   TransactionBuilder,
@@ -350,16 +350,19 @@ describe("classicSubmitAndPoll: an accepted transaction whose result can't be re
     expect(poll).not.toHaveBeenCalled();
   });
 
-  it("a transaction that failed on-chain is a plain error: it can be approved again", async () => {
+  it("a transaction that failed on-chain is SubmitFailed: its signed authorization may still be reused", async () => {
     const err = await classicSubmitAndPoll(
       fakeSignedTx(),
       submitter,
       server({ poll: async () => ({ status: "FAILED" }) }),
     ).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(Error);
+    expect(err).toBeInstanceOf(SubmitFailed);
     expect(err).not.toBeInstanceOf(SubmitOutcomeUnknown);
     expect((err as Error).message).toBe(`Tx ${HASH} FAILED`);
+    expect((err as SubmitFailed).details.hash).toBe(HASH);
+    // Not an unknown outcome, but not safe to approve again at once either.
     expect(submitOutcomeBlocksRetry(err)).toBe(false);
+    expect(signedAuthMayBeReused(err)).toBe(true);
   });
 
   it.each(["ERROR", "DUPLICATE", "TRY_AGAIN_LATER"])("a submit answered %s is a plain error and is never polled", async (send) => {

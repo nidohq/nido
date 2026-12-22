@@ -10,7 +10,15 @@ import {
   xdr,
 } from '@stellar/stellar-sdk';
 import { Buffer } from 'buffer';
-import { buildAuthHashAt, DEFAULT_EXPIRATION_OFFSET, injectAuthPayloadXdr } from './auth.js';
+import {
+  buildAuthHash,
+  buildAuthHashAt,
+  ceremonyExpirationOffset,
+  DEFAULT_EXPIRATION_OFFSET,
+  expirationOffset,
+  injectAuthPayloadXdr,
+  MAX_EXPIRATION_OFFSET,
+} from './auth.js';
 
 const TESTNET = 'Test SDF Network ; September 2015';
 const ACCOUNT = StrKey.encodeContract(new Uint8Array(32).fill(0xab));
@@ -112,6 +120,62 @@ describe('buildAuthHashAt', () => {
   it('for addressV2 credentials, binds the address (a different payload from the same entry as address credentials)', () => {
     expect(buildAuthHashAt(unsignedEntry(true), TESTNET, 6_000_000).toString('hex')).not.toBe(
       buildAuthHashAt(unsignedEntry(), TESTNET, 6_000_000).toString('hex'),
+    );
+  });
+});
+
+describe('signature expiration offset', () => {
+  it('defaults to 20 ledgers', () => {
+    expect(DEFAULT_EXPIRATION_OFFSET).toBe(20);
+    expect(expirationOffset()).toBe(20);
+    const signed = injectAuthPayloadXdr(txWith(unsignedEntry()), payload.toXdr(), 1_000, undefined);
+    const creds = xdr.expectUnionVariant(wireEntry(signed).credentials, 'sorobanCredentialsAddress').address;
+    expect(creds.signatureExpirationLedger).toBe(1_020);
+  });
+
+  it('clamps a longer offset to 120 ledgers, in the hash and the injector alike', () => {
+    expect(MAX_EXPIRATION_OFFSET).toBe(120);
+    expect(expirationOffset(10_000)).toBe(120);
+    expect(expirationOffset(120)).toBe(120);
+    expect(expirationOffset(21)).toBe(21);
+    const signed = injectAuthPayloadXdr(txWith(unsignedEntry()), payload.toXdr(), 1_000, 10_000);
+    const creds = xdr.expectUnionVariant(wireEntry(signed).credentials, 'sorobanCredentialsAddress').address;
+    expect(creds.signatureExpirationLedger).toBe(1_120);
+    // The digest the signer signs binds the same clamped expiration.
+    expect(buildAuthHash(unsignedEntry(), TESTNET, 1_000, 10_000).toString('hex')).toBe(
+      buildAuthHashAt(unsignedEntry(), TESTNET, 1_120).toString('hex'),
+    );
+    expect(buildAuthHash(unsignedEntry(), TESTNET, 1_000).toString('hex')).toBe(
+      buildAuthHashAt(unsignedEntry(), TESTNET, 1_020).toString('hex'),
+    );
+  });
+
+  it('uses the 20-ledger default for an offset that is not a positive whole number', () => {
+    for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(expirationOffset(bad)).toBe(20);
+    }
+    const signed = injectAuthPayloadXdr(txWith(unsignedEntry()), payload.toXdr(), 1_000, 0);
+    const creds = xdr.expectUnionVariant(wireEntry(signed).credentials, 'sorobanCredentialsAddress').address;
+    expect(creds.signatureExpirationLedger).toBe(1_020);
+  });
+
+  // One prompt keeps the 20-ledger default; each further prompt adds its
+  // 60 s WebAuthn timeout, 12 ledgers at about 5 s per ledger.
+  it('allows 12 more ledgers for each further passkey prompt, up to 120', () => {
+    expect(ceremonyExpirationOffset(1)).toBe(20);
+    expect(ceremonyExpirationOffset(2)).toBe(32);
+    expect(ceremonyExpirationOffset(3)).toBe(44);
+    expect(ceremonyExpirationOffset(10)).toBe(120);
+    for (const bad of [0, -3, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(ceremonyExpirationOffset(bad)).toBe(20);
+    }
+    // The hash and the injector bind the same expiration for that offset.
+    const offset = ceremonyExpirationOffset(2);
+    const signed = injectAuthPayloadXdr(txWith(unsignedEntry()), payload.toXdr(), 1_000, offset);
+    const creds = xdr.expectUnionVariant(wireEntry(signed).credentials, 'sorobanCredentialsAddress').address;
+    expect(creds.signatureExpirationLedger).toBe(1_032);
+    expect(buildAuthHash(unsignedEntry(), TESTNET, 1_000, offset).toString('hex')).toBe(
+      buildAuthHashAt(unsignedEntry(), TESTNET, 1_032).toString('hex'),
     );
   });
 });
