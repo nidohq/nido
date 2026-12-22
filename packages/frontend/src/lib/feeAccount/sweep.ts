@@ -15,6 +15,7 @@ import { feeAccount } from '@nidohq/passkey-sdk';
 import { transferOperation, type FeeAccountLedger, type FeeChain, type SweepReads } from './chain';
 import { budgetState, feeKeyHere, type BudgetState } from './enroll';
 import { FEE_ACCOUNT_INCLUSION_FEE, FEE_BUDGET_CONTRACT, REFILL_HEADROOM } from './config';
+import { formatXlm } from './text';
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -99,6 +100,18 @@ export class SweepChanged extends Error {
   }
 }
 
+/** The transfer's network fee is more than the buffer F keeps for fees, so
+ *  paying it would take F below what it keeps. Nothing was sent. */
+export class SweepFeeTooHigh extends Error {
+  constructor(readonly fee: bigint) {
+    super(
+      `Moving it would cost a ${formatXlm(fee)} XLM network fee, more than the ${formatXlm(SWEEP_FEE_BUFFER)} XLM ` +
+        'your fee account keeps for fees, so nothing was sent. Try again when the network is less busy.',
+    );
+    this.name = 'SweepFeeTooHigh';
+  }
+}
+
 /** This browser has no key for the record's F. Nothing was sent. */
 export class SweepKeyUnavailable extends Error {
   constructor() {
@@ -114,7 +127,8 @@ export class SweepKeyUnavailable extends Error {
  * Move `amount`, the sweep the person confirmed, from the account's fee
  * account to the account. F's key comes first (a passkey prompt for a
  * `prf-v1` F this browser keeps no key for); the plan is then read again,
- * and nothing is sent unless it still allows `amount` (`SweepChanged`).
+ * and nothing is sent unless it still allows `amount` (`SweepChanged`) and
+ * the transfer's fee fits in the buffer F keeps (`SweepFeeTooHigh`).
  * Returns the hash of F's transfer.
  */
 export async function sweepFeeAccount(
@@ -131,5 +145,7 @@ export async function sweepFeeAccount(
   if (!kp) throw new SweepKeyUnavailable();
   const plan = await readSweepPlan(account, record.feeAccount, record.index, chain);
   if (!plan || plan.amount < amount) throw new SweepChanged();
-  return chain.invokeAs(kp, transferOperation(record.feeAccount, account, amount));
+  return chain.invokeAs(kp, transferOperation(record.feeAccount, account, amount), (fee) => {
+    if (fee > SWEEP_FEE_BUFFER) throw new SweepFeeTooHigh(fee);
+  });
 }

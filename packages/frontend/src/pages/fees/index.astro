@@ -40,9 +40,9 @@ import Icon from '../../components/Icon.astro';
             <dt class="mut">Budget ends</dt><dd id="fees-expires" style="margin:0;"></dd>
           </dl>
         </div>
-        <div id="fees-sweep-confirm" class="alert" style="margin-top:14px;flex-direction:column;align-items:stretch;gap:6px;" hidden>
+        <div id="fees-sweep-confirm" class="alert info" style="margin:14px 0 0;flex-direction:column;align-items:stretch;gap:6px;" hidden>
           <div id="fees-sweep-moves" style="font-weight:700;font-size:13.5px;"></div>
-          <div id="fees-sweep-stays" class="mut" style="font-size:12.5px;line-height:1.5;"></div>
+          <div id="fees-sweep-stays" style="font-size:12.5px;line-height:1.5;font-weight:500;"></div>
           <div class="btn-row" style="margin-top:6px;">
             <button id="fees-sweep-go" type="button" class="btn acc">Move it</button>
             <button id="fees-sweep-cancel" type="button" class="btn ghost">Cancel</button>
@@ -54,9 +54,9 @@ import Icon from '../../components/Icon.astro';
           <button id="fees-turn-on" type="button" class="btn acc" hidden>Turn on</button>
           <button id="fees-finish" type="button" class="btn acc" hidden>Finish turning on</button>
           <button id="fees-renew" type="button" class="btn acc" hidden>Renew budget</button>
-          <button id="fees-sweep" type="button" class="btn soft" hidden>Move extra XLM to your Nido</button>
           <button id="fees-close" type="button" class="btn soft" hidden>End the budget for good and stop paying from it</button>
         </div>
+        <button id="fees-sweep" type="button" class="btn soft" style="margin-top:10px;" hidden>Move extra XLM to your Nido</button>
         <div id="fees-sweep-note" class="mut" style="font-size:12px;margin-top:8px;line-height:1.5;" hidden></div>
       </section>
     </div>

@@ -8,6 +8,7 @@ import { invokeContractOf } from "../testXdr";
 import {
   SWEEP_FEE_BUFFER,
   SweepChanged,
+  SweepFeeTooHigh,
   SweepKeyUnavailable,
   minimumBalance,
   planSweep,
@@ -214,12 +215,15 @@ function fakeChain(opts: { balance: bigint; entries?: feeAccount.BudgetStatus[] 
     balance: opts.balance,
     entries: [...(opts.entries ?? [])],
     transfers: [] as { signer: string; from: string; to: string; amount: bigint }[],
+    /** The final fee F's transfer would pay. */
+    fee: 120_000n,
   };
   const chain = {
     latestLedger: async () => 1000,
     entries: async () => state.entries.map((s) => ({ ...s })),
     feeAccountLedger: async (a: string) => (a === F ? ledger(state.balance) : null),
-    invokeAs: async (kp: Keypair, operation: xdr.Operation) => {
+    invokeAs: async (kp: Keypair, operation: xdr.Operation, checkFee?: (fee: bigint) => void) => {
+      checkFee?.(state.fee);
       const invoke = invokeContractOf(operation);
       expect(Address.fromScAddress(invoke.contractAddress).toString()).toBe(NATIVE_SAC_ID);
       expect(invoke.functionName.toString()).toBe("transfer");
@@ -280,6 +284,19 @@ describe("sweepFeeAccount", () => {
       }),
     ).rejects.toBeInstanceOf(SweepChanged);
     expect(t.transfers).toEqual([]);
+  });
+
+  it("sends nothing when the transfer's fee is more than the buffer F keeps for fees", async () => {
+    const t = fakeChain({ balance: 20n * XLM, entries: [entry()] });
+    const amount = planSweep(ledger(20n * XLM), { state: "live", target: 7n * XLM }).amount;
+    const sweep = () => sweepFeeAccount(ACCOUNT, PASSKEY, amount, { chain: t.chain, readPrf: async () => PRF, store: enrolled() });
+    t.fee = SWEEP_FEE_BUFFER + 1n;
+    await expect(sweep()).rejects.toBeInstanceOf(SweepFeeTooHigh);
+    await expect(sweep()).rejects.toThrow(/0\.1000001 XLM network fee, more than the 0\.1 XLM/);
+    expect(t.transfers).toEqual([]);
+    t.fee = SWEEP_FEE_BUFFER;
+    await sweep();
+    expect(t.transfers).toHaveLength(1);
   });
 
   it("sends nothing when the passkey gives no key for F", async () => {
