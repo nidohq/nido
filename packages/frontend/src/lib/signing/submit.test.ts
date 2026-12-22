@@ -18,7 +18,7 @@ import {
 afterEach(() => vi.restoreAllMocks());
 
 // Minimal single-op invoke tx so extractFuncAndAuth() succeeds.
-function fakeSignedTx(opts: { fee?: string; resourceFee?: string } = {}) {
+function fakeSignedTx(opts: { fee?: string; resourceFee?: string; maxLedger?: number } = {}) {
   const src = new Account(
     "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
     "1",
@@ -40,6 +40,7 @@ function fakeSignedTx(opts: { fee?: string; resourceFee?: string } = {}) {
     networkPassphrase: Networks.TESTNET,
   });
   if (opts.resourceFee) builder.setSorobanData(new SorobanDataBuilder().setResourceFee(opts.resourceFee).build());
+  if (opts.maxLedger !== undefined) builder.setLedgerbounds(0, opts.maxLedger);
   return builder.addOperation(op).setTimeout(0).build();
 }
 
@@ -328,6 +329,71 @@ describe("classicSubmitAndPoll: checking the refitted fee", () => {
     await classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server);
     expect(s.sent).toHaveLength(1);
     expect(s.sent[0]!.fee).toBe("5100");
+  });
+});
+
+describe("classicSubmitAndPoll: send hooks", () => {
+  const submitter = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 5));
+  function server(send: { status: string; hash: string } = { status: "PENDING", hash: "netHash" }) {
+    const events: string[] = [];
+    return {
+      events,
+      simulateTransaction: async () => ({
+        _parsed: true,
+        latestLedger: 1,
+        minResourceFee: "5000",
+        transactionData: new SorobanDataBuilder().setResourceFee("5000"),
+        result: { auth: [], retval: xdr.ScVal.scvVoid() },
+        events: [],
+      }),
+      sendTransaction: async (tx: Transaction) => {
+        events.push(`send:${Buffer.from(tx.hash()).toString("hex")}`);
+        return send;
+      },
+      getTransaction: async () => (events.push("poll"), { status: "SUCCESS" }),
+    };
+  }
+
+  it("hands beforeSend the signed transaction's hash first, and tells onSent once the network accepted it", async () => {
+    const s = server();
+    await classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server, undefined, {
+      beforeSend: async (hash) => void s.events.push(`before:${hash}`),
+      onSent: (hash) => void s.events.push(`sent:${hash}`),
+    });
+    const sentHash = s.events[1]!.slice("send:".length);
+    expect(s.events).toEqual([`before:${sentHash}`, `send:${sentHash}`, "sent:netHash", "poll"]);
+  });
+
+  it("sends nothing when beforeSend rejects", async () => {
+    const s = server();
+    await expect(
+      classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server, undefined, {
+        beforeSend: async () => Promise.reject(new Error("no ack")),
+      }),
+    ).rejects.toThrow("no ack");
+    expect(s.events).toEqual([]);
+  });
+
+  it("keeps the transaction's ledger bound through the refit and a sequence bump", async () => {
+    const s = server();
+    const sent: Transaction[] = [];
+    const send = s.sendTransaction;
+    s.sendTransaction = async (tx: Transaction) => (sent.push(tx), send(tx));
+    // The second send reuses the sequence the first one took, so it is bumped.
+    await classicSubmitAndPoll(fakeSignedTx({ maxLedger: 5_000 }), submitter, s as unknown as rpc.Server);
+    await classicSubmitAndPoll(fakeSignedTx({ maxLedger: 5_000 }), submitter, s as unknown as rpc.Server);
+    expect(sent).toHaveLength(2);
+    expect(BigInt(sent[1]!.sequence)).toBeGreaterThan(BigInt(sent[0]!.sequence));
+    for (const tx of sent) expect(tx.ledgerBounds).toEqual({ minLedger: 0, maxLedger: 5_000 });
+  });
+
+  it("does not tell onSent about a transaction the network refused", async () => {
+    const s = server({ status: "TRY_AGAIN_LATER", hash: "netHash" });
+    const onSent = vi.fn();
+    await expect(classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server, undefined, { onSent })).rejects.toThrow(
+      /TRY_AGAIN_LATER/,
+    );
+    expect(onSent).not.toHaveBeenCalled();
   });
 });
 

@@ -191,6 +191,16 @@ function withSourceSequence(tx: Transaction, sequence: bigint): Transaction {
   return new TransactionCls(env, NETWORK_PASSPHRASE);
 }
 
+/** Hooks around the one send of {@link classicSubmitAndPoll}. */
+export interface SendHooks {
+  /** Handed the signed transaction's hash just before it is sent; may
+   *  reject to stop there, with nothing sent. */
+  beforeSend?: (hash: string) => Promise<void>;
+  /** Told the hash once the network accepted the transaction (`PENDING`),
+   *  before its result is polled. */
+  onSent?: (hash: string) => void;
+}
+
 export async function classicSubmitAndPoll(
   assembledTx: Transaction,
   submitter: Keypair,
@@ -198,6 +208,7 @@ export async function classicSubmitAndPoll(
   /** Called with the refitted fee, in stroops, before anything is signed or
    *  sent: throw to refuse it. */
   checkFee?: (fee: bigint) => void,
+  hooks?: SendHooks,
 ): Promise<rpc.Api.SendTransactionResponse> {
   // Re-simulate in ENFORCE mode — verifies the auth and recomputes the
   // resource footprint to cover __check_auth's reads.
@@ -229,6 +240,7 @@ export async function classicSubmitAndPoll(
   }
   checkFee?.(BigInt(refitted_tx.fee));
   refitted_tx.sign(submitter);
+  await hooks?.beforeSend?.(bytesToHex(refitted_tx.hash()));
   const sendResult = await server.sendTransaction(refitted_tx).catch((err: unknown) => {
     const sentHash = bytesToHex(refitted_tx.hash());
     const detail = err instanceof Error ? err.message : String(err);
@@ -246,6 +258,7 @@ export async function classicSubmitAndPoll(
   }
   // PENDING — poll until we see SUCCESS or FAILED.
   const { hash } = sendResult;
+  hooks?.onSent?.(hash);
   let status: string;
   try {
     let getResult = await server.getTransaction(hash);

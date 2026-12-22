@@ -18,6 +18,10 @@
       "types": "./dist/url.d.ts",
       "default": "./dist/url.js"
     },
+    "./settle": {
+      "types": "./dist/authSettle.d.ts",
+      "default": "./dist/authSettle.js"
+    },
     "./perch-zk": {
       "types": "./dist/perch/zk.d.ts",
       "default": "./dist/perch/zk.js"

@@ -34,6 +34,7 @@ import {
   injectAuthPayloadXdr,
   injectPasskeySignature,
   injectSignedAuthPayload,
+  buildAuthPayloadScVal,
   ceremonyExpirationOffset,
   MAX_EXPIRATION_OFFSET,
   webAuthnSigDataBytes,
@@ -114,6 +115,31 @@ function parseSorobanTx(txXdr: string, networkPassphrase: string): Transaction {
   return tx;
 }
 
+/** The simulation of a dApp transaction failed. */
+export class SimulationFailed extends Error {
+  constructor(detail: string) {
+    super(`Simulation failed: ${detail}`);
+    this.name = 'SimulationFailed';
+  }
+}
+
+/** A dApp transaction asks the account to authorize a tree a dApp may not
+ *  ask for (`authReview.ts`). */
+export class AuthTreeRefused extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = 'AuthTreeRefused';
+  }
+}
+
+/** Checks of a simulation before anything is signed; throws to refuse. */
+export type SimulationCheck = (sim: rpc.Api.SimulateTransactionSuccessResponse) => void;
+
+/** Why `invocation` may not be signed for a dApp, or `undefined`. */
+function invocationProblem(invocation: xdr.SorobanAuthorizedInvocation, account: string): string | undefined {
+  return proofShapeProblem(invocation) ?? authTreeProblem(describeAuthTree(invocation, account), account);
+}
+
 /**
  * Simulate a dApp transaction afresh in recording mode and return this
  * account's authorization entry from it — the entry the ceremony signs.
@@ -129,6 +155,7 @@ async function simulateAccountAuth(
   tx: Transaction,
   account: string,
   networkPassphrase: string,
+  checkSimulation?: SimulationCheck,
 ): Promise<{
   simTx: Transaction;
   sim: rpc.Api.SimulateTransactionSuccessResponse;
@@ -148,9 +175,10 @@ async function simulateAccountAuth(
   // CAP-71's address-bound v2); the signer handles either.
   const sim = await server.simulateTransaction(simTx, undefined, undefined, false);
   if (rpc.Api.isSimulationError(sim)) {
-    throw new Error(`Simulation failed: ${(sim as rpc.Api.SimulateTransactionErrorResponse).error}`);
+    throw new SimulationFailed((sim as rpc.Api.SimulateTransactionErrorResponse).error);
   }
   const successSim = sim as rpc.Api.SimulateTransactionSuccessResponse;
+  checkSimulation?.(successSim);
   const authEntry = accountAuthEntry(successSim.result?.auth ?? [], account);
   return { simTx, sim: successSim, authEntry };
 }
@@ -166,18 +194,39 @@ export async function previewTransactionAuth(args: {
   txXdr: string;
   networkPassphrase?: string;
   nameRegistry?: string;
-}): Promise<{ invocationXdr: string; tree: AuthNode }> {
+  /** More checks of the simulation, before the tree is read. */
+  checkSimulation?: SimulationCheck;
+}): Promise<{ invocationXdr: string; tree: AuthNode; sim: rpc.Api.SimulateTransactionSuccessResponse }> {
   const networkPassphrase = args.networkPassphrase ?? NETWORK_PASSPHRASE;
   const tx = parseSorobanTx(args.txXdr, networkPassphrase);
-  const { authEntry } = await simulateAccountAuth(new rpc.Server(RPC_URL), tx, args.account, networkPassphrase);
+  const { authEntry, sim } = await simulateAccountAuth(
+    new rpc.Server(RPC_URL),
+    tx,
+    args.account,
+    networkPassphrase,
+    args.checkSimulation,
+  );
   const invocation = authEntry.rootInvocation;
   const shape = proofShapeProblem(invocation);
-  if (shape) throw new Error(shape);
+  if (shape) throw new AuthTreeRefused(shape);
   const tree = describeAuthTree(invocation, args.account, args.nameRegistry);
   const problem = authTreeProblem(tree, args.account);
-  if (problem) throw new Error(problem);
-  return { invocationXdr: invocation.toXdr('base64'), tree };
+  if (problem) throw new AuthTreeRefused(problem);
+  return { invocationXdr: invocation.toXdr('base64'), tree, sim };
 }
+
+/** Too few ledgers left before a request's upper ledger bound for the
+ *  account's signed authorization to land before it. */
+export class LedgerBoundTooNear extends Error {
+  constructor() {
+    super("The request's ledger bound is too near for a signed authorization to land before it.");
+    this.name = 'LedgerBoundTooNear';
+  }
+}
+
+/** The fewest ledgers a signed authorization is given when a request's
+ *  upper ledger bound shortens it. */
+export const MIN_BOUNDED_EXPIRATION_OFFSET = 5;
 
 /**
  * Sign a transaction XDR with the account's primary passkey and return the
@@ -206,6 +255,11 @@ export async function signTransactionXdr(args: {
    *  output (`null` where there is none) before anything is submitted. `use`
    *  may throw to stop there. */
   fee?: { salt?: Uint8Array; use(prfOutput: Uint8Array | null): void };
+  /** More checks of the simulation, before anything is signed. */
+  checkSimulation?: SimulationCheck;
+  /** An exclusive upper ledger bound: the signed authorization expires
+   *  before it (`LedgerBoundTooNear` when that leaves too little time). */
+  expiresBefore?: number;
   /** Handed the account's signed authorization before it is first sent
    *  anywhere (the enforce simulation below is the first request that
    *  carries it), and awaited: it records the authorization so that a
@@ -225,13 +279,12 @@ export async function signTransactionXdr(args: {
     tx,
     args.account,
     networkPassphrase,
+    args.checkSimulation,
   );
   // Sign only what the user reviewed: the same tree, and one a dApp may ask for.
   const invocation = authEntry.rootInvocation;
-  const shape = proofShapeProblem(invocation);
-  if (shape) throw new Error(shape);
-  const problem = authTreeProblem(describeAuthTree(invocation, args.account), args.account);
-  if (problem) throw new Error(problem);
+  const problem = invocationProblem(invocation, args.account);
+  if (problem) throw new AuthTreeRefused(problem);
   if (invocation.toXdr('base64') !== args.reviewedInvocationXdr) {
     throw new Error(
       'What this transaction asks your account to authorize changed after you ' +
@@ -300,7 +353,11 @@ export async function signTransactionXdr(args: {
   // step first, so it gets MAX_EXPIRATION_OFFSET ledgers. The offset MUST be
   // identical between buildAuthHash and the injector(s) or the digest the
   // contract recomputes won't match this signature.
-  const expirationOffset = args.signOnly ? MAX_EXPIRATION_OFFSET : ceremonyExpirationOffset(requiredSignatures);
+  let expirationOffset = args.signOnly ? MAX_EXPIRATION_OFFSET : ceremonyExpirationOffset(requiredSignatures);
+  if (args.expiresBefore !== undefined) {
+    expirationOffset = Math.min(expirationOffset, args.expiresBefore - 1 - lastLedger);
+    if (expirationOffset < MIN_BOUNDED_EXPIRATION_OFFSET) throw new LedgerBoundTooNear();
+  }
   const signaturePayload = buildAuthHash(authEntry, networkPassphrase, lastLedger, expirationOffset);
   // Sign in the account's own digest dialect (addr_oz_v1 for a redeployed
   // account, oz_rule_ids for one minted before the redeploy).
@@ -371,7 +428,6 @@ export async function signTransactionXdr(args: {
   // A multi-passkey ceremony asks for no PRF output: the fee account then
   // signs only with a key this browser keeps.
   args.fee?.use(feePrfOutput);
-
   const signedAuth = signedAccountAuth(assembledTx, args.account);
   if (signedAuth) await args.onSigned?.(signedAuth);
 
@@ -665,8 +721,18 @@ export const AUTH_PAYLOAD_VERSION = 1;
  *   entry's `credentials.address.signature` as is. One prompt gives both: the
  *   passkey's assertion and the PRF output the ML-DSA key derives from, as in
  *   `signTransaction`. About 5.3 KB larger than the passkey-only envelope.
+ *
+ * With `format: 'scval'` (SEP-43's `signAuthEntry`, which `@nidohq/wallet-sdk`
+ * asks for), the result is instead the base64 XDR of the finished
+ * AuthPayload `SCVal` for either account, to set as the entry's
+ * `credentials.address.signature` as is: what a transaction Nido signs
+ * carries (`injectPasskeySignature`, or the hybrid payload above).
  */
-export async function signAuthEntryXdr(args: { account: string; authEntryXdr: string }): Promise<string> {
+export async function signAuthEntryXdr(args: {
+  account: string;
+  authEntryXdr: string;
+  format?: 'envelope' | 'scval';
+}): Promise<string> {
   const { hash } = await import('@stellar/stellar-sdk');
   const cred = loadCredential(args.account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
@@ -726,6 +792,15 @@ export async function signAuthEntryXdr(args: { account: string; authEntryXdr: st
     networkPassphrase: NETWORK_PASSPHRASE,
   });
   const digest = new Uint8Array(computeAuthDigest(args.account, signaturePayload, ruleIds, scheme));
+  if (!cosigner && args.format === 'scval') {
+    const { signature } = await runIdentifiedAssertionCeremony(digest, cred.credentialId, {});
+    return buildAuthPayloadScVal({
+      contextRuleIds: ruleIds,
+      signers: [
+        { kind: 'external', verifierAddress: signing.verifier, publicKey: hex2buf(cred.publicKey), passkeySignature: signature },
+      ],
+    }).toXdr('base64');
+  }
   if (!cosigner) {
     return passkeyAssertEnvelope(args.account, digest, {
       ruleIds,
@@ -746,5 +821,6 @@ export async function signAuthEntryXdr(args: { account: string; authEntryXdr: st
     },
     cosigner.sign(args.account, prfOutput, digest),
   ]);
+  if (args.format === 'scval') return bytesToBase64(authPayload);
   return base64urlJson({ type: AUTH_PAYLOAD_ENVELOPE, v: AUTH_PAYLOAD_VERSION, authPayload: bytesToBase64(authPayload) });
 }

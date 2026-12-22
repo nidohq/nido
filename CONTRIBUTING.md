@@ -40,6 +40,7 @@ two with a comma only when a change truly spans both:
 | `frontend` | The site in `packages/frontend`: pages, components, styling |
 | `wallet` | Wallet features a user works with (accounts, sending, signing, recovery, fees), wherever the code lives |
 | `passkey-sdk` | `packages/passkey-sdk`, the TypeScript SDK the frontend and dApps call |
+| `wallet-sdk` | `packages/wallet-sdk`, the SEP-43 client a dApp's page uses to reach Nido's signing window |
 | `factory` | `contracts/factory`, which deploys Perch accounts |
 | `contracts` | Nido's other contracts under `contracts/`: policies, the name registry, status message |
 | `relayer` | `infra/relayer`, the relayer that pays transaction fees, and its channels plugin |

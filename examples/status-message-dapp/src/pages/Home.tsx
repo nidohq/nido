@@ -9,11 +9,11 @@ const Home: React.FC = () => (
 		<div>
 			<h1>Status Message</h1>
 			<p>
-				A minimal Stellar dApp template: connect with the{" "}
-				<strong>wallet selector</strong> — a Nido passkey smart account or any
-				standard wallet (Freighter, xBull, Albedo, LOBSTR, Rabet, Hana) — and
-				read or write an on-chain status message through an automatically
-				generated contract client.
+				A minimal Stellar dApp template: connect a{" "}
+				<strong>Nido passkey smart account</strong> through the Nido wallet SDK,
+				or any standard wallet (Freighter, xBull, Albedo, LOBSTR, Rabet, Hana)
+				through the wallet selector, and read or write an on-chain status
+				message through an automatically generated contract client.
 			</p>
 		</div>
 
@@ -25,8 +25,9 @@ const Home: React.FC = () => (
 			<p>
 				The <code>status-message</code> contract stores one string per account.
 				Writing requires the author&apos;s authorization, so saving routes
-				through whichever wallet you connected. A Nido smart account signs with a
-				passkey; classic wallets sign normally.
+				through whichever wallet you connected. A Nido smart account approves
+				the update with a passkey in Nido&apos;s window, and Nido submits it;
+				classic wallets sign normally.
 			</p>
 
 			<StatusMessage />
@@ -44,9 +45,11 @@ const Home: React.FC = () => (
 					<code>npm start</code> (see <code>environments.toml</code>).
 				</li>
 				<li>
-					The wallet selector is configured in <code>src/util/wallet.ts</code>,
-					which registers the <code>@nidohq/stellar-wallets-kit-module</code>{" "}
-					alongside the standard wallets.
+					Nido connects through <code>@nidohq/wallet-sdk</code> in{" "}
+					<code>src/util/wallet.ts</code>, and a status update goes out with
+					its <code>submitOperations</code> and <code>getOperationsStatus</code>{" "}
+					(<code>src/lib/statusRequest.ts</code>). The same file configures the
+					wallet selector with the standard wallets.
 				</li>
 				<li>
 					Set <code>PUBLIC_NIDO_BASE</code> in <code>.env</code> to the Nido

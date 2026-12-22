@@ -25,6 +25,7 @@ packages/frontend/dist-perch/
 packages/frontend/dist-mainnet/
 packages/passkey-sdk/dist/
 packages/stellar-wallets-kit-module/dist/
+packages/wallet-sdk/dist/
 packages/contract-bindings/*/dist/
 infra/invite/dist/
 infra/demo-service/dist/

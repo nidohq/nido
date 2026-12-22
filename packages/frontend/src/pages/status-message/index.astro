@@ -884,8 +884,7 @@ import Icon from "../../components/Icon.astro";
           address: kitAccount,
         });
 
-        // Guard (mirrors the example dApp's StatusMessage.tsx `AlreadySubmittedError`
-        // contract): when the wallet already submitted via the relayer, `signedTxXdr`
+        // Guard: when the wallet already submitted via the relayer, `signedTxXdr`
         // is the on-chain tx HASH, not a signable XDR. Show the explorer link and
         // SKIP the fromXDR + sign + sendTransaction block entirely — re-broadcasting
         // a hash would throw ("Kit set-message failed") and double-submitting is wrong.

@@ -239,12 +239,13 @@ class if you prefer `instanceof`.
 ## Full working example
 
 [`examples/status-message-dapp`](../examples/status-message-dapp/README.md) is a
-complete React + Vite dApp that registers Nido in the kit picker and signs a
-Soroban status-message transaction. Files worth cribbing from:
+complete React + Vite dApp. It connects Nido through
+[`@nidohq/wallet-sdk`](../packages/wallet-sdk/README.md) rather than this
+module (`getAddress`, then `submitOperations` and `getOperationsStatus` for a
+status update), and keeps the kit picker for the classic wallets. Files worth
+cribbing from:
 
-- `src/util/wallet.ts` — kit init with `NidoModule`, connect/disconnect, and the
-  `ACCOUNT_SWITCH_REQUESTED` handling shown above.
-- `src/util/moduleOrder.ts` — the "Nido first" ordering helper (unit-tested).
+- `src/util/wallet.ts` — kit init with the standard wallets, connect/disconnect.
 - `src/providers/WalletProvider.tsx` — per-wallet behavior flags (popup-always,
   network detection) for a multi-wallet app.
 

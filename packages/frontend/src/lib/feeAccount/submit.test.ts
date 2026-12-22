@@ -25,17 +25,27 @@ const h = vi.hoisted(() => ({
   refillExtra: 0n,
   /** Calls (by function name) the network accepts without a readable result. */
   unknownOutcome: [] as string[],
+  /** The send hooks' calls, in order. */
+  hooked: [] as string[],
 }));
 
 vi.mock("../signing/submit", async (importOriginal) => {
   const real = (await importOriginal()) as typeof import("../signing/submit");
   return {
     SubmitOutcomeUnknown: real.SubmitOutcomeUnknown,
-    classicSubmitAndPoll: async (tx: Transaction, kp: Keypair, _server: unknown, checkFee?: (fee: bigint) => void) => {
+    classicSubmitAndPoll: async (
+      tx: Transaction,
+      kp: Keypair,
+      _server: unknown,
+      checkFee?: (fee: bigint) => void,
+      hooks?: import("../signing/submit").SendHooks,
+    ) => {
       const fn = fnOf(tx);
       checkFee?.(BigInt(tx.fee) + (fn === "refill" ? h.refillExtra : h.refitExtra));
+      await hooks?.beforeSend?.(`hash-${fn}`);
       h.submitted.push({ fn, sequence: tx.sequence, signer: kp.publicKey() });
       if (h.unknownOutcome.includes(fn)) throw new real.SubmitOutcomeUnknown("h", "Tx h NOT_FOUND");
+      hooks?.onSent?.(`hash-${fn}`);
       return { status: "PENDING", hash: "h" };
     },
   };
@@ -138,6 +148,7 @@ beforeEach(() => {
   h.refitExtra = 0n;
   h.refillExtra = 0n;
   h.unknownOutcome = [];
+  h.hooked = [];
 });
 
 describe("feeAccountSubmitAndPoll", () => {
@@ -341,6 +352,44 @@ describe("feeAccountSubmitAndPoll: the fee F pays", () => {
   });
 });
 
+describe("feeAccountSubmitAndPoll: the caller's fee check and send hooks", () => {
+  const hooks = {
+    beforeSend: async (hash: string) => void h.hooked.push(`before:${hash}`),
+    onSent: (hash: string) => void h.hooked.push(`sent:${hash}`),
+  };
+
+  it("hands the caller's check the refitted fee first, and sends nothing when it refuses", async () => {
+    h.refitExtra = 7n;
+    const seen: bigint[] = [];
+    const refused = new Error("over the cap");
+    const err = await feeAccountSubmitAndPoll(signedTx(XLM / 10n), kp, fee, server({ balances: [3n * XLM] }), {
+      ...hooks,
+      checkFee: (f) => {
+        seen.push(f);
+        throw refused;
+      },
+    }).catch((e: unknown) => e);
+    expect(err).toBe(refused);
+    expect(seen).toEqual([XLM / 10n + 7n]);
+    expect(h.submitted).toEqual([]);
+    expect(h.hooked).toEqual([]);
+  });
+
+  it("still refuses a fee F cannot pay when the caller's check passes it", async () => {
+    const err = await feeAccountSubmitAndPoll(signedTx((XLM * 95n) / 100n), kp, fee, server({ balances: [XLM + XLM / 2n] }), {
+      checkFee: () => {},
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(h.submitted.map((s) => s.fn)).not.toContain("transfer");
+  });
+
+  it("wraps the action's send, not a refill's, with the hooks", async () => {
+    await feeAccountSubmitAndPoll(signedTx(XLM / 10n), kp, fee, server({ balances: [XLM + XLM / 2n, 5n * XLM] }), hooks);
+    expect(h.submitted.map((s) => s.fn)).toEqual(["refill", "transfer"]);
+    expect(h.hooked).toEqual(["before:hash-transfer", "sent:hash-transfer"]);
+  });
+});
+
 describe("withSequence", () => {
   it("moves a transaction to a new sequence and keeps the rest", () => {
     const tx = signedTx(XLM, "41");
@@ -408,6 +457,13 @@ describe("feeAccountInvocation", () => {
   it("refuses an entry for the transaction's source, which would stand for F", () => {
     expect(() => feeAccountInvocation(dappTx([addressEntry(ACCOUNT), sourceEntry]), ACCOUNT, F)).toThrow(/nothing was sent/);
     expect(() => feeAccountInvocation(dappTx([sourceEntry]), ACCOUNT, F)).toThrow(/doesn't ask this account/);
+  });
+
+  it("is valid only before a request's upper ledger bound, at any sequence", () => {
+    const tx = feeAccountInvocation(dappTx([addressEntry(ACCOUNT)]), ACCOUNT, F, { maxLedger: 5_000 });
+    expect(tx.ledgerBounds).toEqual({ minLedger: 0, maxLedger: 5_000 });
+    expect(withSequence(tx, 501n).ledgerBounds).toEqual({ minLedger: 0, maxLedger: 5_000 });
+    expect(feeAccountInvocation(dappTx([addressEntry(ACCOUNT)]), ACCOUNT, F).ledgerBounds).toBeUndefined();
   });
 
   it("refuses an entry that is not the account's", () => {

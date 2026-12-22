@@ -5,6 +5,7 @@
       "frontend",
       "wallet",
       "passkey-sdk",
+      "wallet-sdk",
       "factory",
       "contracts",
       "relayer",

@@ -1,9 +1,13 @@
 /**
- * wallet.ts — wires the @creit.tech/stellar-wallets-kit wallet selector with the
- * Nido passkey smart account registered alongside the standard wallets, so Nido
- * shows up IN the kit's picker. Adapted from the Nido repo's
- * `packages/frontend/src/lib/walletConnect.ts` and the scaffold's own wallet
- * helper.
+ * wallet.ts — two ways to connect:
+ *
+ *  - **Nido**, through `@nidohq/wallet-sdk`: `getAddress` opens Nido's
+ *    account picker, and a status update goes out with `submitOperations`
+ *    (see `../lib/statusRequest`). The SDK keeps the connected account in
+ *    this origin's storage.
+ *  - **Classic wallets** (Freighter, xBull, Albedo, LOBSTR, Rabet, Hana)
+ *    through the @creit.tech/stellar-wallets-kit selector, adapted from the
+ *    scaffold's own wallet helper.
  *
  * Kit v2.2.0 API notes (the scaffold default shipped v1.9.5, which differs):
  *   - `StellarWalletsKit` is entirely STATIC — `StellarWalletsKit.init({...})`,
@@ -16,63 +20,56 @@
  *   - `WalletNetwork` was renamed `Networks` (see ../contracts/util).
  */
 
-import {
-	StellarWalletsKit,
-	type ModuleInterface,
-} from "@creit.tech/stellar-wallets-kit"
-import { NidoModule, NIDO_ID } from "@nidohq/stellar-wallets-kit-module"
+import { StellarWalletsKit } from "@creit.tech/stellar-wallets-kit"
 import { isContractId } from "@nidohq/passkey-sdk"
+import { ErrorCode, NidoWallet, type WalletError } from "@nidohq/wallet-sdk"
 import { Horizon } from "@stellar/stellar-sdk"
 import { networkPassphrase, stellarNetwork } from "../contracts/util"
 import { fetchContractXlmBalance, formatStroops } from "../lib/balance"
-import { markAutoStartDelegation } from "../lib/delegationHandover"
-import { withNidoFirst } from "./moduleOrder"
 import storage from "./storage"
 
-export { NIDO_ID }
+/** The wallet id stored for a Nido connection. */
+export const NIDO_ID = "nido"
 
-/**
- * The Nido deployment apex origin (e.g. `https://nido.fyi`). The module
- * opens `<base>/connect/` for account selection and `<account>.<base>/sign/`
- * for the passkey ceremony.
- */
+/** The Nido deployment the account picker and signing window run on. */
 export function nidoBase(): string {
 	return import.meta.env.PUBLIC_NIDO_BASE ?? "https://nido.fyi"
 }
 
+/** This dApp's Nido wallet: one per page, so its one-window-at-a-time rule
+ *  covers every call. */
+export const nidoWallet = new NidoWallet({
+	base: nidoBase(),
+	networkPassphrase,
+})
+
 /**
- * Build the module list with Nido FIRST, followed by the standard wallets. Pure
- * (no kit interaction) so it can be unit-tested without a browser.
+ * Connect a Nido account through Nido's account picker, and persist it the
+ * way `WalletProvider` restores a session (which reads the network from the
+ * SDK). Resolves with the wallet's error,
+ * or `null` when connected; closing the picker is not an error worth showing.
  */
-export function buildModules(params: {
-	base: string
-	networkPassphrase: string
-	standard: ModuleInterface[]
-}): ModuleInterface[] {
-	const nido = new NidoModule({
-		base: params.base,
-		networkPassphrase: params.networkPassphrase,
-	})
-	return withNidoFirst(nido, params.standard)
+export const connectNido = async (): Promise<WalletError | null> => {
+	const r = await nidoWallet.getAddress()
+	if (r.error) {
+		return r.error.code === ErrorCode.USER_REJECTED ? null : r.error
+	}
+	storage.setItem("walletId", NIDO_ID)
+	storage.setItem("walletAddress", r.address)
+	return null
 }
 
 let inited = false
 
 /**
- * Initialise the kit ONCE with Nido + the standard wallets. Idempotent. The
- * standard wallet SDKs are imported lazily so the rest of this module stays
- * importable (and unit-testable) without pulling them in.
+ * Initialise the kit ONCE with the standard wallets. Idempotent. The wallet
+ * SDKs are imported lazily so the rest of this module stays importable (and
+ * unit-testable) without pulling them in.
  */
 export async function initWalletKit(): Promise<void> {
 	if (inited) return
 	const { standardModules } = await import("./walletModules")
-	StellarWalletsKit.init({
-		modules: buildModules({
-			base: nidoBase(),
-			networkPassphrase,
-			standard: standardModules(),
-		}),
-	})
+	StellarWalletsKit.init({ modules: standardModules() })
 	inited = true
 }
 
@@ -89,9 +86,6 @@ export const connectWallet = async () => {
 		if (address) {
 			storage.setItem("walletId", selectedId)
 			storage.setItem("walletAddress", address)
-			// Picking Nido interactively → flag a one-shot auto-start of session-key
-			// delegation; StatusMessage fires it once the provider sees the account.
-			if (selectedId === NIDO_ID) markAutoStartDelegation(address)
 		} else {
 			storage.setItem("walletId", "")
 			storage.setItem("walletAddress", "")
@@ -102,6 +96,7 @@ export const connectWallet = async () => {
 }
 
 export const disconnectWallet = async () => {
+	await nidoWallet.disconnect()
 	try {
 		await StellarWalletsKit.disconnect()
 	} catch {
@@ -114,9 +109,9 @@ export const disconnectWallet = async () => {
 }
 
 /**
- * The subset of the static kit the `WalletProvider` drives, plus our one-time
- * init. Exposed as an object so the provider can keep the scaffold's shape
- * (`wallet.setWallet`, `wallet.getAddress`, ...).
+ * The subset of the static kit the `WalletProvider` drives for a classic
+ * wallet, plus our one-time init. Exposed as an object so the provider can
+ * keep the scaffold's shape (`wallet.setWallet`, `wallet.getAddress`, ...).
  */
 export const wallet = {
 	init: initWalletKit,
@@ -127,49 +122,7 @@ export const wallet = {
 	signTransaction: async (
 		xdr: string,
 		opts?: { networkPassphrase?: string; address?: string; path?: string },
-	) => withAccountSwitch(() => StellarWalletsKit.signTransaction(xdr, opts)),
-	/** Have the wallet sign, submit and pay. Nido's module also returns the
-	 *  transaction's hash, which the kit's type leaves out. */
-	signAndSubmitTransaction: async (
-		xdr: string,
-		opts?: { networkPassphrase?: string; address?: string },
-	) =>
-		withAccountSwitch(
-			() =>
-				StellarWalletsKit.signAndSubmitTransaction(xdr, opts) as Promise<{
-					status: "success" | "pending"
-					hash?: string
-				}>,
-		),
-	/** Sign an arbitrary message (SEP-43). */
-	signMessage: async (
-		message: string,
-		opts?: { networkPassphrase?: string; address?: string; path?: string },
-	) => withAccountSwitch(() => StellarWalletsKit.signMessage(message, opts)),
-	/** Sign one Soroban authorization entry's preimage (base64
-	 *  `HashIdPreimage`); the dApp builds and submits the transaction. */
-	signAuthEntry: async (
-		authEntry: string,
-		opts?: { networkPassphrase?: string; address?: string; path?: string },
-	) =>
-		withAccountSwitch(() => StellarWalletsKit.signAuthEntry(authEntry, opts)),
-}
-
-/** Run a sign call. The Nido sign popup's "Use a different account" button
- *  rejects with this typed error: the wallet has already dropped its cached
- *  account, so drop our session too — the next Connect reopens the picker. */
-async function withAccountSwitch<T>(sign: () => Promise<T>): Promise<T> {
-	try {
-		return await sign()
-	} catch (e) {
-		if (e instanceof Error && e.name === "ACCOUNT_SWITCH_REQUESTED") {
-			await disconnectWallet()
-			throw new Error(
-				"You chose to use a different account. Connect again, pick the account you want, then retry.",
-			)
-		}
-		throw e
-	}
+	) => StellarWalletsKit.signTransaction(xdr, opts),
 }
 
 function getHorizonHost(mode: string) {

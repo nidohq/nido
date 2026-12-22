@@ -7,14 +7,10 @@
  * signs the target contract's calls locally with that passkey (Touch ID /
  * device unlock at the dApp origin) and submits.
  *
- * Two flows share one signing core (`signSessionCallInPage`), and BOTH submit
+ * The tip flow signs through one core (`signSessionCallInPage`) and submits
  * gaslessly through the Nido relayer: the signed `{func, auth}` pair ships to
  * the relayer, whose channel accounts source + fee-bump the transaction. No fee
- * payer, no friendbot anywhere in either path.
- *
- *  - `signUpdateMessageInPage` — the status-message write. The smart account
- *    (C-address) is only the auth *author*; recording simulation borrows the
- *    relayer's public fund address as a throwaway source.
+ * payer, no friendbot anywhere in the path.
  *
  *  - `tipAuthorInPage` — a native-XLM tip via a direct
  *    `SAC.transfer(smartAccount → author, amount)`. The session key is scoped
@@ -40,11 +36,9 @@ import {
 	Asset,
 	Operation,
 	TransactionBuilder,
-	type Transaction,
 	nativeToScVal,
 	rpc,
 } from "@stellar/stellar-sdk"
-import { Client } from "status_message"
 import { rpcUrl, networkPassphrase, relayerUrl, stellarNetwork } from "../contracts/util"
 import { withPasskeySheet } from "./passkeySheet"
 import { decodeContractCall, buildApprovalDetails } from "./describeAuthEntry"
@@ -68,23 +62,12 @@ export function hasSessionKey(account: string, contractId: string): boolean {
 	return loadSessionKeyMaterial(account, contractId) !== null
 }
 
-/** Param names for a contract function (from its spec) — labels the sheet's args. */
-function specParamNames(client: Client, fnName: string): string[] {
-	try {
-		const f = client.spec.funcs().find((x) => x.name.toString() === fnName)
-		return f ? f.inputs.map((i) => i.name.toString()) : []
-	} catch {
-		return []
-	}
-}
-
 export type SignProgress = (message: string) => void
 
 /**
  * The structural minimum the signing core needs from a built transaction:
- * whatever `injectPasskeySignature` accepts. Generic so the bindings' bundled
- * stellar-sdk `Transaction` (update_message) and this app's own (tip) both
- * round-trip through the core with their exact type preserved.
+ * whatever `injectPasskeySignature` accepts. Generic so a built transaction
+ * round-trips through the core with its exact type preserved.
  */
 type InjectableTx = Parameters<typeof injectPasskeySignature>[0]
 
@@ -103,8 +86,8 @@ export interface BuiltSessionCall<T extends InjectableTx> {
  * material, let the caller build + recording-simulate the call, discover the
  * on-chain context rule for the key, compute the OZ v0.7 auth digest, run the
  * passkey ceremony inside the Nido-styled sheet, and inject the signature into
- * the built tx's auth entry. Submission is the CALLER's concern — both flows
- * ship `{func, auth}` to the relayer.
+ * the built tx's auth entry. Submission is the CALLER's concern — the tip flow
+ * ships `{func, auth}` to the relayer.
  */
 export async function signSessionCallInPage<T extends InjectableTx>(opts: {
 	account: string
@@ -197,71 +180,6 @@ export async function signSessionCallInPage<T extends InjectableTx>(opts: {
 		contextRuleIds,
 	)
 	return { tx: signed as T }
-}
-
-/**
- * Build, session-passkey-sign in-page, and submit an `update_message` call.
- * Throws if no session key is delegated for (account, contractId) — the caller
- * should prompt the user to "Create dApp passkey" (delegate) first.
- */
-export async function signUpdateMessageInPage(opts: {
-	account: string
-	message: string
-	contractId: string
-	onProgress?: SignProgress
-}): Promise<{ hash: string }> {
-	const { account, message, contractId, onProgress } = opts
-	const note = (m: string) => onProgress?.(m)
-
-	const { tx: signedTx } = await signSessionCallInPage({
-		account,
-		targetContract: contractId,
-		approvalTitle: "Approve status update",
-		onProgress,
-		buildTx: async () => {
-			note("Building transaction…")
-			// Recording simulation borrows the relayer's public fund address as the
-			// source; the smart account is only the auth author. The relayer's
-			// channel accounts source + fee-bump the real submission, so there is no
-			// fee payer or friendbot in the path.
-			const client = new Client({
-				contractId,
-				networkPassphrase,
-				rpcUrl,
-				publicKey: RELAYER_SIM_SOURCE,
-			})
-			const tx = await client.update_message({ message, author: account }, { simulate: true })
-			return {
-				// `tx.built` is the already-assembled tx (auth-entry templates baked in).
-				tx: tx.built!,
-				sim: tx.simulation as rpc.Api.SimulateTransactionSuccessResponse,
-				paramNames: (fn) => specParamNames(client, fn),
-			}
-		},
-	})
-
-	note("Submitting via relayer…")
-	// The relayer re-simulates server-side in enforce mode (running the smart
-	// account's __check_auth + the session-key policy), sources the tx from a
-	// channel account, and fee-bumps it from the fund address. We ship ONLY the
-	// host function + the passkey-signed auth entry. Materialise in THIS bundle's
-	// stellar-sdk first (the bindings ship their own copy); the signed auth
-	// entries survive the XDR round-trip.
-	const reparsed = TransactionBuilder.fromXDR(
-		signedTx.toEnvelope().toXDR("base64"),
-		networkPassphrase,
-	) as Transaction
-	const { func, auth } = extractFuncAndAuth(reparsed)
-	if (auth.length > 1) {
-		throw new Error(`Expected a single auth entry, got ${auth.length} — only the first is passkey-signed.`)
-	}
-	const submitted = await submitSorobanTransaction({ func, auth }, relayerUrl)
-	if (!submitted.transactionId) {
-		throw new Error("Relayer accepted the update but returned no transaction id")
-	}
-	const confirmed = await waitForConfirmation(submitted.transactionId, relayerUrl)
-	if (!confirmed.hash) throw new Error("Relayer confirmed without a transaction hash")
-	return { hash: confirmed.hash }
 }
 
 /**
