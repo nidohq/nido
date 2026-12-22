@@ -610,8 +610,11 @@ user starts a recovery.
   controller it enrolled with. `/security/recovery/` offers "Move my
   recovery", which keeps every setting. Under `Protected` the guardians or the
   recovery kit approve the move first. A ZK mode on an earlier pool needs a
-  new recovery kit, and the old one stops working. While an attempt is
-  authorized, nothing can move.
+  new recovery kit, and the old one stops working. While new kits are not
+  offered (`packages/frontend/src/lib/recovery/offer.ts`), the page offers
+  that account no move: its recovery keeps working where it is, and
+  switching to friends only moves it. While an attempt is authorized,
+  nothing can move.
 
 ## 7. Moving to a new Perch release
 
@@ -626,9 +629,10 @@ user starts a recovery.
    they choose, with "Move my recovery" on `/security/recovery/`, which is a
    reconfiguration to the new controller. Under `Protected` that needs the
    current condition, recorded at the controller being left, and a ZK factor
-   needs a new kit when its pool or adapter moved. Old generations stay in
-   use until every account on them has moved, so keep renewing their state
-   (§6). See THREAT_MODEL, "Several Perch generations".
+   needs a new kit when its pool or adapter moved (§6, "Recovery set up
+   before a Perch redeploy", for while new kits are not offered). Old
+   generations stay in use until every account on them has moved, so keep
+   renewing their state (§6). See THREAT_MODEL, "Several Perch generations".
 3. A new account wasm reaches existing accounts only through each owner's
    seven-day upgrade; new accounts get it from a new factory deployed as in
    §2.2, or from a scheduled upgrade of the current one (§3), in the same
