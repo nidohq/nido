@@ -185,9 +185,9 @@ the factory is upgraded to a `nido-factory` release with the new pin (§2.5,
 be redeployed: `just deploy-factory` deploys the name once, and stops if the
 name already runs another release. `just check-factory` (run in CI) reads
 the factory's instance storage (including its fee budget) and simulates its
-`account_wasm_hash` and `create_and_enroll_version` over RPC, and fails unless they match the record and the
-account hash is
-the manifest's (a factory built at an earlier Perch commit than
+`account_wasm_hash` and `create_and_enroll_version` over RPC, and fails
+unless they match the record and the account hash is the manifest's (a
+factory built at an earlier Perch commit than
 `vendor/perch` is reported instead, since `deployment.test.ts` already
 holds it).
 
@@ -266,7 +266,9 @@ The version is explicit, so the release's `binver` meta plays no part.
 `--plan` simulates the publish, prints its fee and submits nothing. With
 `PERCH_CI_KEY` set it also simulates the signed authorization (`perch-deploy
 publish --dry-run`). Either run prints a JSON summary; a real publish also
-writes the receipt CI would have attached.
+writes the receipt CI would have attached. **Before publishing, compare the
+`--plan` fee with the author account's balance (`GAMPJROH…`, which pays),
+and stop if the fee looks wrong.**
 
 The factory wasm is the same on both networks. 0.2.1 compiles in no
 registry or other network-specific address: the verifier is a required
@@ -637,12 +639,16 @@ A factory change, before mainnet and after:
 4. The admin account makes the call. From the next invocation, accounts
    are deployed from the account hash the new wasm pins.
 5. Verify the factory's wasm hash, `pinned_verifier()`, `manager()`,
-   `fee_budget()`, and `account_wasm_hash()`, then mint one account and
-   check its code and admin rule. Update the factory record
+   `fee_budget()`, `account_wasm_hash()` and `create_and_enroll_version()`,
+   then mint one account and check its code and admin rule. Update the
+   factory record
    (`packages/passkey-sdk/src/perch/factory.<network>.json`: `wasm_hash`,
-   `account_wasm_hash`, `pinned_verifier`, `manager`, `fee_budget`) and
-   DEPLOYED.md, and run `just check-factory`, which checks the account hash
-   against the record and the manifest.
+   `release.version`, `account_wasm_hash`, `pinned_verifier`, `manager`,
+   `fee_budget`, `create_and_enroll_version`) and DEPLOYED.md, and run
+   `just check-factory`, which checks the record against the chain and the
+   account hash against the manifest. An upgrade from a factory without
+   `create_and_enroll_version` to 0.2.1 turns it from 1 to 2, and the check
+   fails until the record says so.
 
 Nido can't upgrade a user's account. Only its owner can, through the
 seven-day `schedule_upgrade` path (plus the recovery condition under
