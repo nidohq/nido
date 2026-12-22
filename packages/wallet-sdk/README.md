@@ -53,7 +53,14 @@ Before the signed authorization first leaves the window, and again before the
 transaction is sent, the window hands the request over to this SDK, which
 records it and acknowledges; without the acknowledgement nothing is sent. So
 once anything of the request could reach the network, this dApp holds its
-`requestId`, even if the window closes.
+`requestId`, even if the window closes. If this dApp's local storage cannot
+record the hand-over, nothing is acknowledged or sent, and the call answers
+`-1` (`storage-unavailable`).
+
+A window has `WINDOW_TIMEOUT_MS` (5 minutes) to answer. Before a hand-over
+the SDK then closes it (`-1`, `timeout`). After one, the window may be
+sending, so the SDK never closes it: it waits for the window's answer, or
+resolves with the `requestId` once a timeout passes with no new hand-over.
 
 ## getOperationsStatus
 
@@ -73,7 +80,7 @@ Final statuses are kept. A request Nido can no longer tell about is `-6`
 
 | Code | Reasons |
 | --- | --- |
-| `-1` internal | `popup-blocked`, `timeout`, `dapp-unreachable` (the hand-over was not acknowledged), `storage-unavailable` (this site's local storage could not be written), `wallet-error` |
+| `-1` internal | `popup-blocked`, `timeout`, `dapp-unreachable` (the hand-over was not acknowledged), `storage-unavailable` (this site's local storage could not be written, a hand-over's record included), `wallet-error` |
 | `-2` external service | `rpc-unavailable` (a status read, or the window's review of a request, could not read the network) |
 | `-3` invalid request | `no-operations`, `malformed-operation`, `operation-source`, `source-account-credentials`, `operation-auth` (authorization entries the dApp attached), `address-mismatch`, `network-mismatch`, `not-connected`, `malformed-memo`, `memo-not-allowed`, `malformed-preconditions`, `preconditions-expired`, `invalid-request-id`, `duplicate-request-id`, `request-in-progress` (another Nido window of this app is waiting for its answer), `approval-pending` (an earlier window approved this requestId and it never reached this dApp; nothing was sent), `simulation-failed` (the call fails in simulation) |
 | `-4` user rejected | `user-rejected`, `window-closed`, `account-switch-requested` (call `getAddress` again) |

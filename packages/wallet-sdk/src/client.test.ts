@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { Address, Asset, Keypair, Networks, Operation, StrKey, nativeToScVal, xdr } from '@stellar/stellar-sdk';
 import type { NonceRead, SettleChain } from '@nidohq/passkey-sdk/settle';
-import { NidoWallet, type BrowserEnv, type PopupLike } from './client.js';
+import { NidoWallet, WINDOW_TIMEOUT_MS, type BrowserEnv, type PopupLike } from './client.js';
 import { DEVELOPER_GUIDE_URL, ErrorCode, errorReason, walletError } from './errors.js';
 import { ackMessage, errorQuery, handoverMessage, requestQuery, type Handover, type MessageLike } from './protocol.js';
+import { OperationsStore } from './store.js';
 import { MemoryStorage } from './testing/memoryStorage.js';
 
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 1));
@@ -48,7 +49,10 @@ function fakeEnv(opts: { block?: boolean; storage?: MemoryStorage } = {}) {
   const popups: FakePopup[] = [];
   let handler: ((e: MessageLike) => void) | null = null;
   const intervals: (() => void)[] = [];
-  const timeouts: (() => void)[] = [];
+  // Timeouts on a clock the test moves (`advance`).
+  const timers = new Map<number, { fn: () => void; at: number }>();
+  let clock = 0;
+  let timerId = 0;
   let uuid = 0;
   const env: BrowserEnv = {
     open(url) {
@@ -62,8 +66,8 @@ function fakeEnv(opts: { block?: boolean; storage?: MemoryStorage } = {}) {
       handler = h;
       return () => (handler = null);
     },
-    setTimeout: (fn) => timeouts.push(fn),
-    clearTimeout: () => {},
+    setTimeout: (fn, ms) => (timers.set(++timerId, { fn, at: clock + ms }), timerId),
+    clearTimeout: (id) => void timers.delete(id as number),
     setInterval: (fn) => intervals.push(fn),
     clearInterval: () => {},
     storage: opts.storage ?? new MemoryStorage(),
@@ -84,10 +88,25 @@ function fakeEnv(opts: { block?: boolean; storage?: MemoryStorage } = {}) {
       popup().closed = true;
       intervals.forEach((fn) => fn());
     },
-    timeOut: () => timeouts.forEach((fn) => fn()),
+    /** Run every pending timeout now. */
+    timeOut: () => {
+      const due = [...timers.values()];
+      timers.clear();
+      due.forEach((t) => t.fn());
+    },
+    /** Move the clock on by `ms`, running the timeouts that fall due. */
+    advance: (ms: number) => {
+      clock += ms;
+      for (const [id, t] of [...timers].sort((a, b) => a[1].at - b[1].at)) {
+        if (t.at <= clock && timers.delete(id)) t.fn();
+      }
+    },
     listening: () => handler !== null,
   };
 }
+
+/** Let pending promise callbacks run. */
+const flush = () => new Promise((r) => setTimeout(r, 0));
 
 function wallet(env: BrowserEnv, chain?: Partial<SettleChain>, seen: string[] = []) {
   const w = new NidoWallet({
@@ -343,6 +362,69 @@ describe('NidoWallet.submitOperations', () => {
       if (end === 'error') t.result(errorQuery(walletError(ErrorCode.INTERNAL, 'wallet-error', 'boom')));
       expect(await p).toEqual({ requestId: 'uuid-1' });
     }
+  });
+
+  it('closes a window that does not answer in time before any hand-over (-1 timeout)', async () => {
+    const t = fakeEnv();
+    const w = wallet(t.env);
+    const p = w.submitOperations([OP], { requestId: 'r' });
+    t.advance(WINDOW_TIMEOUT_MS);
+    const r = await p;
+    expect(r.error?.code).toBe(ErrorCode.INTERNAL);
+    expect(errorReason(r.error!)).toBe('timeout');
+    expect(t.popup().closed).toBe(true);
+  });
+
+  it('never closes a window after its hand-over, and stops waiting a timeout after the latest one', async () => {
+    const t = fakeEnv();
+    const w = wallet(t.env);
+    let answer: unknown = null;
+    const p = w.submitOperations([OP]).then((r) => (answer = r));
+    // The user approves just before the window's first timeout would end.
+    t.advance(WINDOW_TIMEOUT_MS - 10_000);
+    t.send(handoverMessage(handover()));
+    t.advance(20_000);
+    await flush();
+    expect(answer).toBeNull();
+    expect(t.popup().closed).toBe(false);
+    // The hand-over before the send counts the timeout again.
+    t.send(handoverMessage(handover({ txHash: 'f'.repeat(64) })));
+    t.advance(WINDOW_TIMEOUT_MS - 1);
+    await flush();
+    expect(answer).toBeNull();
+    t.advance(1);
+    expect(await p).toEqual({ requestId: 'uuid-1' });
+    expect(t.popup().closed).toBe(false);
+    expect(t.popup().received).toHaveLength(2);
+  });
+
+  it("answers -1 storage-unavailable, not the window's refusal, when the hand-over can't be stored", async () => {
+    const storage = new FlakyStorage();
+    const t = fakeEnv({ storage });
+    const w = wallet(t.env);
+    const p = w.submitOperations([OP], { requestId: 'r' });
+    storage.failWrites = true;
+    t.send(handoverMessage(handover({ requestId: 'r' })));
+    // Not acknowledged, so the window sends nothing and gives up.
+    expect(t.popup().received).toHaveLength(0);
+    t.result(errorQuery(walletError(ErrorCode.INTERNAL, 'dapp-unreachable', 'no acknowledgement')));
+    const r = await p;
+    expect(r.error?.code).toBe(ErrorCode.INTERNAL);
+    expect(errorReason(r.error!)).toBe('storage-unavailable');
+    storage.failWrites = false;
+    expect((await w.getOperationsStatus('r')).error?.code).toBe(ErrorCode.UNKNOWN_REQUEST);
+  });
+
+  it('passes the refusal through after a hand-over that conflicts with the stored one', async () => {
+    const t = fakeEnv();
+    const w = wallet(t.env);
+    const p = w.submitOperations([OP], { requestId: 'r' });
+    // Another authorization is already stored under this id.
+    new OperationsStore(t.env.storage, () => 0).saveHandover(handover({ requestId: 'r', nonce: '7' }));
+    t.send(handoverMessage(handover({ requestId: 'r' })));
+    expect(t.popup().received).toHaveLength(0);
+    t.result(errorQuery(walletError(ErrorCode.INTERNAL, 'dapp-unreachable', 'no acknowledgement')));
+    expect(errorReason((await p).error!)).toBe('dapp-unreachable');
   });
 
   it("passes the window's refusal through when nothing was handed over, and frees the id", async () => {

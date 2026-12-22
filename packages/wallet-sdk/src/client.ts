@@ -42,7 +42,7 @@ import {
   type Handover,
   type MessageLike,
 } from './protocol.js';
-import { OperationsStore, type KeyValueStore } from './store.js';
+import { HandoverConflict, OperationsStore, type KeyValueStore } from './store.js';
 import { operationsStatus } from './status.js';
 
 /** A method's answer: its result, or SEP-43's `{ error }`. */
@@ -103,7 +103,8 @@ export interface NidoWalletParams {
   settleChain?: (rpcUrl: string, networkPassphrase: string) => SettleChain;
 }
 
-/** How long a window may take to answer. */
+/** How long a window may take to answer, counted again from each hand-over
+ *  it makes. */
 export const WINDOW_TIMEOUT_MS = 5 * 60 * 1000;
 
 const ADDRESS_KEY = 'nido:wallet-sdk:address';
@@ -267,11 +268,17 @@ export class NidoWallet {
       };
     }
     let handedOver = false;
+    // A hand-over this app could not store: unacknowledged, so the window
+    // sends nothing, and the answer names the storage, not the window.
+    // (Typed by the cast: `accept` sets it, out of the compiler's sight.)
+    let storageFailure = null as { cause: unknown } | null;
     const accept = (h: Handover): boolean => {
       if (h.requestId !== requestId || h.account !== account.address || h.networkPassphrase !== this.networkPassphrase) return false;
       try {
         this.store.saveHandover(h);
-      } catch {
+      } catch (e) {
+        // A conflict is a hand-over of another authorization under this id.
+        if (!(e instanceof HandoverConflict)) storageFailure = { cause: e };
         return false;
       }
       handedOver = true;
@@ -297,6 +304,7 @@ export class NidoWallet {
       // the network: the dApp gets the requestId whatever else happened,
       // and the status says what came of it.
       if (handedOver) return { requestId };
+      if (storageFailure) return { error: storageUnavailable(storageFailure.cause) };
       if (outcome.kind !== 'result') return { error: transportError(outcome.kind) };
       const r = parseWindowResult(outcome.search);
       // The window answers with the requestId, and no hand-over, when an
@@ -383,6 +391,11 @@ export class NidoWallet {
    * messages from that window and origin count. A hand-over is passed to
    * `onHandover` and acknowledged when it returns true. `busy`, with no
    * window, while another one waits for its answer.
+   *
+   * A window that does not answer in {@link WINDOW_TIMEOUT_MS} is closed,
+   * unless it has made a hand-over: it may then be sending, so it is left to
+   * finish on its own, and the timeout, counted from its latest hand-over,
+   * only stops the wait.
    */
   private popup(
     url: string,
@@ -399,6 +412,12 @@ export class NidoWallet {
       }
       this.windowOpen = true;
       let done = false;
+      let handedOver = false;
+      const timeOut = () => {
+        if (!handedOver) popup.close();
+        finish({ kind: 'timeout' });
+      };
+      let timer = env.setTimeout(timeOut, WINDOW_TIMEOUT_MS);
       const finish = (outcome: PopupOutcome) => {
         if (done) return;
         done = true;
@@ -412,7 +431,12 @@ export class NidoWallet {
         if (event.origin !== expectedOrigin || event.source !== popup) return;
         const handover = parseHandoverMessage(event.data);
         if (handover) {
-          if (opts.onHandover?.(handover)) popup.postMessage(ackMessage(handover), expectedOrigin);
+          if (opts.onHandover?.(handover)) {
+            handedOver = true;
+            env.clearTimeout(timer);
+            timer = env.setTimeout(timeOut, WINDOW_TIMEOUT_MS);
+            popup.postMessage(ackMessage(handover), expectedOrigin);
+          }
           return;
         }
         const data = event.data as { source?: unknown; search?: unknown } | null;
@@ -423,10 +447,6 @@ export class NidoWallet {
       const watch = env.setInterval(() => {
         if (popup.closed) finish({ kind: 'closed' });
       }, 500);
-      const timer = env.setTimeout(() => {
-        popup.close();
-        finish({ kind: 'timeout' });
-      }, WINDOW_TIMEOUT_MS);
     });
   }
 }
