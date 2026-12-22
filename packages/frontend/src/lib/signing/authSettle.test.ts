@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import { moveLegacyNidoKeys } from "@nidohq/passkey-sdk";
 import { Account, Address, Networks, Operation, TransactionBuilder, rpc, xdr } from "@stellar/stellar-sdk";
 import {
   AuthSettleUndetermined,
   clearPendingAuth,
   loadPendingAuth,
+  pendingAuthKey,
   nonceLedgerKey,
   PENDING_AUTH_MAX_AGE_MS,
   rpcSettleChain,
@@ -244,10 +246,27 @@ describe("pending authorization across a reload", () => {
     expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req2", auth: later, hash: null, createdAt: T0 + HOUR });
   });
 
+  // passkey-sdk moves every un-namespaced `nido:` key on each page load
+  // (moveLegacyNidoKeys): a record under such a key is gone after a reload.
+  it("is still found after the page-load move of un-namespaced nido keys", () => {
+    const data = new Map<string, string>();
+    const store = {
+      get length() { return data.size; },
+      key: (i: number) => [...data.keys()][i] ?? null,
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+      removeItem: (k: string) => void data.delete(k),
+      clear: () => data.clear(),
+    } as Storage;
+    expect(stashPendingAuth("req1", AUTH, null, store, T0)).toBe(true);
+    moveLegacyNidoKeys(store);
+    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req1", auth: AUTH, hash: null, createdAt: T0 });
+  });
+
   it("treats a record without a creation time as old", () => {
     const store = memoryStore();
     store.setItem(
-      `nido:sign-pending-auth:${ACCOUNT}`,
+      pendingAuthKey(ACCOUNT),
       JSON.stringify({ request: "req1", account: ACCOUNT, nonce: "42", expirationLedger: 1_020, hash: null }),
     );
     expect(loadPendingAuth(ACCOUNT, store)?.createdAt).toBe(0);

@@ -20,7 +20,7 @@
  * authorization, which is then looked up in the ledger that wrote the nonce.
  */
 import { Address, FeeBumpTransaction, TransactionBuilder, rpc, xdr, type Transaction, type Operation } from "@stellar/stellar-sdk";
-import { MAX_EXPIRATION_OFFSET, credentialAddress } from "@nidohq/passkey-sdk";
+import { MAX_EXPIRATION_OFFSET, credentialAddress, nidoKey } from "@nidohq/passkey-sdk";
 import { NETWORK_PASSPHRASE, RPC_URL } from "../network.js";
 
 /** The account's signed authorization in a transaction that was sent. */
@@ -225,8 +225,10 @@ export function rpcSettleChain(server = new rpc.Server(RPC_URL)): SettleChain {
   };
 }
 
-/** The storage key of `account`'s pending authorization. */
-export const pendingAuthKey = (account: string) => `nido:sign-pending-auth:${account}`;
+/** The storage key of `account`'s pending authorization. Network-scoped
+ *  (`nidoKey`): passkey-sdk moves any other `nido:` key away on the next page
+ *  load (`moveLegacyNidoKeys`), which would drop the record on a reload. */
+export const pendingAuthKey = (account: string) => nidoKey(`sign-pending-auth:${account}`);
 
 /** How long a pending authorization whose use could not be read keeps
  *  blocking the request it was made for. */

@@ -41,12 +41,20 @@ async function fakeRpc(page: import('@playwright/test').Page, chain: { tip: numb
     const body = route.request().postDataJSON() as { id: number; method: string; params?: { keys?: string[] } };
     const reply = (result: unknown) =>
       route.fulfill({ contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: body.id, result }) });
+    const unavailable = () =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ jsonrpc: '2.0', id: body.id, error: { code: -32603, message: 'unavailable in this test' } }),
+      });
     if (body.method === 'getLedgerEntries') {
       const key = body.params!.keys![0]!;
       const kind = xdr.LedgerKey.fromXdr(key, 'base64').type;
       if (kind === 'configSetting') {
         return reply({ entries: [{ key, xdr: STATE_ARCHIVAL, lastModifiedLedgerSeq: 2332 }], latestLedger: chain.tip });
       }
+      // Only the nonce entry is answered: the page reads other entries too
+      // (a dApp transaction's source account).
+      if (kind !== 'contractData') return unavailable();
       const nonce = xdr.LedgerEntryData.contractData(
         new xdr.ContractDataEntry({
           ext: xdr.ExtensionPoint.v0(),
@@ -64,14 +72,11 @@ async function fakeRpc(page: import('@playwright/test').Page, chain: { tip: numb
     if (body.method === 'getTransactions') {
       return reply({ transactions: [], latestLedger: chain.tip, latestLedgerCloseTimestamp: 0, oldestLedger: 1, oldestLedgerCloseTimestamp: 0, cursor: '' });
     }
-    return route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({ jsonrpc: '2.0', id: body.id, error: { code: -32603, message: 'unavailable in this test' } }),
-    });
+    return unavailable();
   });
 }
 
-const PENDING_KEY = `nido:sign-pending-auth:${ACCOUNT}`;
+const PENDING_KEY = `nido:testnet:sign-pending-auth:${ACCOUNT}`;
 const pendingRecord = (page: import('@playwright/test').Page) =>
   page.evaluate((key) => localStorage.getItem(key), PENDING_KEY);
 
@@ -87,7 +92,7 @@ async function openAfterFailedAttempt(page: import('@playwright/test').Page, ear
     ([req, pending, account, earlier]) => {
       sessionStorage.setItem('nido:signreq:req1', req);
       sessionStorage.setItem(`nido:signreq:${earlier}`, req);
-      localStorage.setItem(`nido:sign-pending-auth:${account}`, pending);
+      localStorage.setItem(`nido:testnet:sign-pending-auth:${account}`, pending);
     },
     [
       JSON.stringify(REQUEST),
