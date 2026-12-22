@@ -2,7 +2,8 @@ import { build } from 'esbuild';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 
-// `__dirname`, not `import.meta.url`: see auth/bundle.ts.
+// `__dirname`, not `import.meta.url`: see auth/bundle.ts. An ES module spec
+// (the testnet tier's) cannot load this, and bundles the SDK itself.
 const here = __dirname;
 let cached: string | null = null;
 
