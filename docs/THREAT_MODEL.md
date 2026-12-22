@@ -267,6 +267,19 @@ and infrastructure bring.
       expiring within 720 ledgers (about an hour), whose tree passes the same
       rules; the page shows the tree and says what the signature allows and
       until when.
+    - **Operations (`kind=ops`, the SDK's `submitOperations`).** The account's
+      fee account pays, so the wallet builds the transaction itself, from
+      the fee account, around exactly one contract call. It refuses classic
+      operations, standalone extend-TTL and restore operations, a call whose
+      simulation needs a source-account authorization or any entry besides
+      the account's own rooted at that call, one that needs a separate
+      restore, and a fee above a fixed cap, checked again on the final fee
+      before the fee account signs (`packages/wallet-sdk/src/operations.ts`,
+      `packages/frontend/src/lib/signing/operations.ts`). The signed
+      authorization expires about 20 ledgers after signing, or before the
+      request's own ledger bound, and the request is handed over to the dApp
+      before the signature leaves the page, so the dApp can tell when it can
+      no longer land.
     - **Network.** A request naming any other network passphrase is refused.
     - **Grants.** The grant card describes each contract-scoped rule the
       request adds or changes, one card per rule; a request that changes an
