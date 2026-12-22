@@ -66,8 +66,8 @@ describe("Nido's testnet factory", () => {
   });
 
   // A re-pin moves the manifest's account and verifier; this fails until the
-  // factory is redeployed around them (`just deploy-factory`) and its record
-  // committed with the re-pin.
+  // factory deploys and pins them (docs/RUNBOOKS.md §2.2 says how) and its
+  // record is committed with the re-pin.
   it("deploys the manifest's account and pins its verifier", () => {
     expect(factory.account_wasm_hash).toBe(manifest.contracts['perch-account']?.sha256);
     expect(factory.pinned_verifier).toBe(manifestWebauthnVerifier(manifest));

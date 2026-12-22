@@ -6,11 +6,16 @@
 # Read-only: no identity, nothing signed.
 #
 # From the factory's instance: its executable wasm hash, its pinned WebAuthn
-# verifier (`PinnedVerifier`), its admin (`ADMIN`), and its manager
-# (`Manager`, none for a record without one). From a simulated
+# verifier (`PinnedVerifier`), its admin (`ADMIN`), its manager (`Manager`,
+# none for a record without one), and its fee budget (`FeeBudget`, likewise
+# none for a record without one). From a simulated
 # `account_wasm_hash` call: the account hash it deploys, pinned when its wasm
 # was built (a factory from before the pin has no such call; its hash is the
-# `Account` cache in its instance). Each must equal the record's.
+# `Account` cache in its instance). From a simulated
+# `create_and_enroll_version`: which `create_and_enroll` the factory takes, 2
+# from 0.2.1 on (it carries the fee account's grant), 1 for a factory without
+# the view, as the wallet reads it; a record without the field means 1. Each
+# must equal the record's.
 #
 # The account hash must also equal the manifest's `perch-account`
 # (vendor/perch/deployments/<network>.json) when the record says the factory
@@ -18,7 +23,8 @@
 # earlier Perch commit was checked against that commit's manifest when it was
 # deployed; the difference is reported, not failed, and
 # packages/passkey-sdk/src/perch/deployment.test.ts holds it until the factory
-# is redeployed.
+# deploys the manifest's account: by upgrade once it is `nido/factory`
+# (RUNBOOKS §2.5), by its named deploy before that.
 #
 # The read goes through scripts/stellar-rpc.sh: RPC_URL/STELLAR_RPC_URL if
 # set, else Perch's manifest's rpc_url (vendor/perch/deployments/<network>.json),
@@ -70,6 +76,14 @@ else
     cat "$err" >&2
     die "cannot read the account hash $FACTORY deploys"
 fi
+# No such function in the factory's spec is version 1; any other failure is
+# an error, not a version.
+if ! onestep="$(rpc_stellar contract invoke --id "$FACTORY" --source-account "$SIMULATE_AS" --send=no \
+        -- create_and_enroll_version 2>"$err" | tr -d '"')"; then
+    grep -q "unrecognized subcommand 'create_and_enroll_version'" "$err" \
+        || { cat "$err" >&2; die "cannot read create_and_enroll_version from $FACTORY"; }
+    onestep=1
+fi
 rm -f "$err"
 problems=0
 check() {
@@ -88,6 +102,9 @@ check "pinned verifier" "$(stored PinnedVerifier)" "$(r .pinned_verifier)"
 check "admin" "$(stored ADMIN)" "$(r .admin)"
 # Factories from before the manager have none, and neither do their records.
 check "manager" "$(stored Manager)" "$(r '.manager // empty')"
+# Neither do factories from before create_and_enroll, or ones never pinned.
+check "fee budget" "$(stored FeeBudget)" "$(r '.fee_budget // empty')"
+check "create_and_enroll version" "$onestep" "$(r '.create_and_enroll_version // 1')"
 [ "$problems" -eq 0 ] || die "$RECORD does not describe the deployed factory ($problems mismatches)"
 
 manifest_account="$(jq -r '.contracts["perch-account"].sha256 // empty' "$MANIFEST")"
@@ -99,5 +116,5 @@ if [ "$account" = "$manifest_account" ]; then
 elif [ "$built_at" = "$perch_at" ]; then
     die "$FACTORY deploys account $account; $MANIFEST names $manifest_account"
 else
-    echo "  account it deploys is not the manifest's perch-account ($manifest_account): the factory was built at Perch ${built_at:0:7}, vendor/perch is at ${perch_at:0:7}; redeploy it (just deploy-factory)"
+    echo "  account it deploys is not the manifest's perch-account ($manifest_account): the factory was built at Perch ${built_at:0:7}, vendor/perch is at ${perch_at:0:7}; upgrade it to a nido-factory release with that pin (RUNBOOKS §2.5), or deploy nido/factory if it is not that yet (just deploy-factory)"
 fi

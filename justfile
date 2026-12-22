@@ -30,10 +30,12 @@ perch-infra:
 # Re-pin vendor/perch to a Perch commit (full 40-hex) and regenerate what the
 # pin derives: the stack by manifest hash, Nido's contracts, the Perch
 # bindings, the SDK's Perch pins, and the lockfiles; then the drift check
-# and the Rust suites. Nido's factory is not redeployed: a re-pin that moves
-# the account or verifier needs `just deploy-factory` on its branch before it
-# merges. The perch-repin workflow runs this when Perch announces a
-# deployment. See scripts/repin-perch.sh.
+# and the Rust suites. Nido's factory is not touched: a re-pin that moves
+# the account or verifier needs the factory upgraded to a nido-factory
+# release with the new pin (RUNBOOKS §2.5; `just deploy-factory` only while
+# `nido/factory` doesn't exist yet) before it merges. The perch-repin
+# workflow runs this when Perch announces a deployment. See
+# scripts/repin-perch.sh.
 repin-perch commit:
     scripts/repin-perch.sh {{commit}}
 
@@ -107,16 +109,27 @@ cloudflare-deploy: build-astro
 dev: build-ts
     (cd packages/frontend; PUBLIC_STELLAR_NETWORK=testnet npm run dev)
 
-# Deploy Nido's factory around Perch's deployed account and pin Perch's
-# WebAuthn verifier, and write its record
-# (packages/passkey-sdk/src/perch/factory.<network>.json). Registers no name.
-# See scripts/deploy-factory.sh.
+# Publish nido-factory <version> to the network's nido registry as the Nido
+# author, signed with the author's admin key (PERCH_CI_KEY, prompted without
+# echo when unset): the attested release asset, checked against its
+# attestation and the release's digest. `--plan` simulates and sends nothing.
+# See scripts/publish-factory.sh.
+publish-factory network version *flags:
+    ./scripts/publish-factory.sh {{network}} --version {{version}} {{flags}}
+
+# Deploy the published nido-factory release VERSION (required env, e.g.
+# VERSION=0.2.1) as `nido/factory` from the network's nido registry, around
+# Perch's deployed account: pin Perch's WebAuthn verifier and the network's
+# fee budget, and write its record
+# (packages/passkey-sdk/src/perch/factory.<network>.json). Rerunning the same
+# command resumes a deploy that stopped. See scripts/deploy-factory.sh.
 deploy-factory identity network="testnet":
     ./scripts/deploy-factory.sh {{identity}} {{network}}
 
 # Check the factory record against the chain: the deployed factory's wasm,
 # the account hash it deploys (also against the manifest), its pinned
-# verifier, its admin, and its manager. Read-only.
+# verifier, its admin, its manager, its fee budget, and its
+# create_and_enroll version. Read-only.
 # See scripts/check-factory.sh.
 check-factory network="testnet":
     ./scripts/check-factory.sh {{network}}

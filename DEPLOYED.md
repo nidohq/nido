@@ -52,12 +52,10 @@ before the passkey.
 
 The record is
 [`packages/passkey-sdk/src/perch/factory.testnet.json`](packages/passkey-sdk/src/perch/factory.testnet.json),
-written by `scripts/deploy-factory.sh` from what it read back: the address, its
-wasm sha256, the account wasm hash it deploys, its pinned WebAuthn verifier, its
-manager, its admin, and the Nido and Perch commits and toolchain that
-built it.
+written by `scripts/deploy-factory.sh` from what it read back
+([docs/RUNBOOKS.md](docs/RUNBOOKS.md) §2.2 step 7 lists its fields).
 `just check-factory` (run in CI) checks the record against the factory's
-instance storage and its `account_wasm_hash`, and that hash against the
+instance storage, its `account_wasm_hash` and its `create_and_enroll_version`, and that hash against the
 manifest's `perch-account`; `deployment.test.ts` checks the record's account
 and verifier against the manifest's `perch-account` and
 `perch-webauthn-verifier`.
@@ -74,6 +72,14 @@ and verifier against the manifest's `perch-account` and
 | Manager | None |
 | Deployed | 2026-12-18 by `scripts/deploy-factory.sh` (Nido `a5c45c3d`, Perch `ac7b9e2`) |
 | Registry name | None |
+| `create_and_enroll` version | 1: no `create_and_enroll` and no `create_and_enroll_version` view, so the wallet uses the stepped setup here |
+
+**The 0.2.1 factory (not deployed yet).** `nido-factory` 0.2.1 differs from the factory above in three ways:
+- the verifier is a required constructor argument, with no registry fallback;
+- `create_and_enroll` also has the fee account approve the new account over the native token (`grant { amount, expires }`, authorized by the fee account as the transaction's source, SECURITY_INVARIANTS F9);
+- `create_and_enroll_version()` returns 2.
+
+`scripts/deploy-factory.sh` deploys it as `nido/factory` (RUNBOOKS §2.2, "Deploying the 0.2.1 factory") and records the version it reads back; `just check-factory` checks it. It is served to the wallet only after the wallet build that reads the version is live (RUNBOOKS §2.2 step 8).
 
 **Previous factories.** `CCBKEFAW7MB7G7IRKZD4MM3HTRLXLFJO547VP76RCFCYX6BYJCSYJ3SZ` (wasm `fd1f8ed4…`, deploys the 8672ecc account `b7cbceb2…`, verifier pin `CB5OHHMF…`, admin `GAMPJROH…`, deployed 2026-12-07) has the same interface and remains on chain; accounts it minted keep working but lack the any-contract admin rule. `CDDIW3F63PB6ZKMJN7CCGJSCYXTAVAVEEYNS36K2YFEJH7GQ3ADVZSVS` (wasm `02482b9a…`, deploys the c135aca account `2c976bfd…`, verifier pin `CDEV5YPS…`, admin `GAWIDMB5…`, deployed 2026-10-22) has the same interface and remains on chain; accounts it minted keep working on the earlier Perch stack. `CAE33LHBXQGBI6QLDHBUOSCLPUD267NRJXANHO65PQ6PU2BMGHOKF6QV` (wasm `218ed001…`, deploys the 603f7d5 account `d99d56fc…`, verifier pin `CDRYDB7O…`, admin `GDR4OGZX…`, deployed 2026-10-21) has the same interface and remains on chain; accounts it minted keep working on the earlier Perch stack. `CBJRCUECFC2FSJBSVOVYHWC73A2SN7LIKSLWJBQUNEOWPE4PXG33M54H` (wasm `c858f314…`, deploys the 845c49a account `d3d4c28a…`, verifier pin `CAL7IEAJ…`, admin `GA2MQ7MB…`, deployed 2026-10-12) remains on chain. It has the old interface, `create_account(salt, key)` with a caller-chosen salt, which the wallet in this tree no longer calls. Accounts it minted keep working; new accounts come from the factory above.
 
@@ -130,7 +136,7 @@ their owners move to a new account.
 
 | Name | Address | What still reaches it, and why it matters |
 | --- | --- | --- |
-| Factory (doc-only) | `CCJFOM6UGOH7JSAX22C3FAECG5657HKIUYDBTCMUMILKDA6LOA2J2EGG` | Embeds Nido's former smart account (wasm `fe3b1878…`). Still the registry's `factory` name and the SDK's `factory` fallback; the wallet uses it only when built without a Perch deployment (`fetchFactoryAddress`). Repointing the name is a separate, deliberate step (RUNBOOKS §2.2). |
+| Factory (doc-only) | `CCJFOM6UGOH7JSAX22C3FAECG5657HKIUYDBTCMUMILKDA6LOA2J2EGG` | Embeds Nido's former smart account (wasm `fe3b1878…`). Still the registry's `factory` name and the SDK's `factory` fallback; the wallet uses it only when built without a Perch deployment (`fetchFactoryAddress`). The 0.2.1 factory takes its own name, `nido/factory`, in the `nido` registry (RUNBOOKS §2.2 step 4, "Deploying the 0.2.1 factory"). |
 | WebAuthn verifier (Nido's former) | `CACVGSAHYFBXY4LJKWW5B57LAAXHCZVDZOANUTYPLNV6HHQI4Q35EGMY` | Admin-upgradeable; its source is not in this tree. Registered as `verifier` and the SDK's `verifier` fallback. Every account a pre-Perch Nido factory minted names it, so its admin key remains a trust anchor for those accounts (THREAT_MODEL 7). The wallet falls back to it only when it cannot read an account's admin rule and has no Perch deployment (`fetchVerifierAddress`). |
 | Multisig policy (pre-Perch) | `CCSDKJYOFCPTCCGQZPF73RJNHFC7TPO532Q36N3M2VBYZFWQOTDB7J7G` | `contracts/multisig-policy`. A Perch document can't attach it, so only accounts minted by pre-Perch factories can carry it. |
 | Spending-limit policy (pre-Perch) | `CCJMCPGADKMVKYOIZXMV7UWH62XYDAIT6GJRNJPQSZ2CHPOF4K2AU2QC` | `contracts/spending-limit-policy`. A Perch document can't attach it. The wallet resolves the registry's `spending-limit-policy` to show the cap of a rule that carries it (`fetchSpendingLimit`), and to decompile documents when built without a Perch deployment. |
