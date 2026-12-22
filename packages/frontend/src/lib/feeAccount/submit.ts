@@ -14,7 +14,7 @@
 import { Account, Address, Contract, Keypair, Operation, Transaction, TransactionBuilder, rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
 import { feeAccount } from '@nidohq/passkey-sdk';
 import { NATIVE_SAC_ID, NETWORK_PASSPHRASE, latestLedgerSequence } from '../network';
-import { SubmitFailed, SubmitOutcomeUnknown, classicSubmitAndPoll } from '../signing/submit';
+import { SubmitFailed, SubmitOutcomeUnknown, classicSubmitAndPoll, type SendHooks } from '../signing/submit';
 import { accountAuthEntry } from '../signing/authReview';
 import { FEE_ACCOUNT_INCLUSION_FEE, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT, REFILL_HEADROOM } from './config';
 import type { EnrolledFeeAccount } from './account';
@@ -120,9 +120,15 @@ export function withSequence(tx: Transaction, sequence: bigint): Transaction {
  * signed on `/sign/` is paid for, built for whatever source the dApp chose.
  * Refused, with nothing sent, unless its one authorization entry is
  * `account`'s address credential: an entry standing for the transaction's
- * source would stand for F once F is the source.
+ * source would stand for F once F is the source. With `maxLedger`, the
+ * transaction is valid only before that ledger.
  */
-export function feeAccountInvocation(signed: Transaction, account: string, f: string): Transaction {
+export function feeAccountInvocation(
+  signed: Transaction,
+  account: string,
+  f: string,
+  opts: { maxLedger?: number } = {},
+): Transaction {
   const ops = xdr.expectUnionVariant(signed.toEnvelope(), 'envelopeTypeTx').v1.tx.operations;
   const body = ops.length === 1 ? ops[0]!.body : null;
   const op = body?.type === 'invokeHostFunction' ? xdr.expectUnionVariant(body, 'invokeHostFunction').invokeHostFunctionOp : null;
@@ -133,13 +139,14 @@ export function feeAccountInvocation(signed: Transaction, account: string, f: st
     );
   }
   accountAuthEntry(op.auth, account);
-  return new TransactionBuilder(new Account(f, '0'), {
+  const builder = new TransactionBuilder(new Account(f, '0'), {
     fee: String(FEE_ACCOUNT_INCLUSION_FEE),
     networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(Operation.invokeHostFunction({ func: op.hostFunction, auth: op.auth }))
-    .setTimeout(0)
-    .build();
+    .setTimeout(0);
+  if (opts.maxLedger !== undefined) builder.setLedgerbounds(0, opts.maxLedger);
+  return builder.build();
 }
 
 /**
@@ -209,13 +216,16 @@ function feeFits(balance: bigint, unfunded: Unfunded | null): (fee: bigint) => v
  * `REFILL_HEADROOM` above its reserve, so a later refill fits. Every fee F
  * pays is checked as refitted, before F signs: one that does not fit is
  * refused, as `FeeBudgetEnded`, `FeeRefillFailed` or `FeeAccountTooLow` when
- * F went without a refill and as `FeeTooHigh` otherwise.
+ * F went without a refill and as `FeeTooHigh` otherwise. `opts.checkFee`
+ * sees the fee first and may refuse it too; `opts.beforeSend` and
+ * `opts.onSent` wrap the action's send (`SendHooks`), not a refill's.
  */
 export async function feeAccountSubmitAndPoll(
   assembledTx: Transaction,
   kp: Keypair,
   fee: EnrolledFeeAccount,
   server: rpc.Server,
+  opts: SendHooks & { checkFee?: (fee: bigint) => void } = {},
 ): Promise<rpc.Api.SendTransactionResponse> {
   const f = kp.publicKey();
   let balance = await feeAccountBalance(server, f);
@@ -232,5 +242,18 @@ export async function feeAccountSubmitAndPoll(
   }
 
   const next = BigInt((await server.getAccount(f)).sequenceNumber()) + 1n;
-  return classicSubmitAndPoll(withSequence(assembledTx, next), kp, server, feeFits(balance, unfunded));
+  const fits = feeFits(balance, unfunded);
+  const check = opts.checkFee;
+  return classicSubmitAndPoll(
+    withSequence(assembledTx, next),
+    kp,
+    server,
+    check
+      ? (refitted) => {
+          check(refitted);
+          fits(refitted);
+        }
+      : fits,
+    opts,
+  );
 }

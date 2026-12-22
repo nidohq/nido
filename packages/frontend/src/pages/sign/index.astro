@@ -275,6 +275,14 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   } from '../../lib/signing/authSettle';
   import { mountSteps } from '../../lib/progressSteps';
   import { EXPLORER_BASE, latestLedgerSequence } from '../../lib/network.js';
+  import { browserOpenerLink, confirmHandover, errorQuery, postResult, requestQuery, type WalletError } from '@nidohq/wallet-sdk';
+  import {
+    operationsError,
+    operationsParams,
+    previewOperations,
+    runSubmitOperations,
+    type OperationsPreview,
+  } from '../../lib/signing/operations';
 
   const params = new URLSearchParams(window.location.search);
   const kind = params.get('kind') ?? 'tx';
@@ -317,6 +325,12 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   // Set while an earlier attempt's signed authorization may still be used
   // (settleBeforeRetry): Approve stays off until it is dead.
   let settling = false;
+  // A dApp's `submitOperations` request (kind=ops, lib/signing/operations.ts):
+  // the dApp window it answers (the request runs only as its popup), the
+  // request once reviewed, and whether the dApp has had its answer.
+  const opsLink = kind === 'ops' ? browserOpenerLink(window) : null;
+  let opsPreview: OperationsPreview | null = null;
+  let opsAnswered = false;
   function refuseReview(reason: string) {
     reviewRefusal = reason;
     reviewPending = false;
@@ -366,6 +380,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     kind === 'tx' ? (params.get('xdr') ?? '')
     : kind === 'message' ? (params.get('message') ?? '')
     : kind === 'authEntry' ? (params.get('authEntry') ?? '')
+    : kind === 'ops' ? (params.get('op') ?? '')
     : '';
 
   if (req) {
@@ -704,9 +719,13 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   } else {
     // Legacy / message / authEntry path — unchanged.
     document.getElementById('kind-label')!.textContent =
-      kind === 'tx' ? 'transaction' : kind === 'message' ? 'message' : kind === 'authEntry' ? 'auth entry' : 'request';
+      kind === 'tx' ? 'transaction'
+      : kind === 'message' ? 'message'
+      : kind === 'authEntry' ? 'auth entry'
+      : kind === 'ops' ? 'contract call, paid by its fee account'
+      : 'request';
     document.getElementById('payload-label')!.textContent =
-      kind === 'message' ? 'Message' : kind === 'tx' ? 'Transaction XDR' : 'Auth entry XDR';
+      kind === 'message' ? 'Message' : kind === 'tx' ? 'Transaction XDR' : kind === 'ops' ? 'Operation XDR' : 'Auth entry XDR';
     document.getElementById('payload-text')!.textContent = payload || '(missing)';
 
     // For transactions, decode the XDR into human-readable detail so the user
@@ -719,6 +738,12 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     if (kind === 'authEntry' && payload && account) {
       reviewPending = true;
       void reviewAuthEntryRequest(payload, account);
+    }
+    // Without the dApp window to answer, a request is not even reviewed
+    // (validate() says why).
+    if (kind === 'ops' && account && opsLink) {
+      reviewPending = true;
+      void reviewOperationsRequest(account);
     }
     // A message carrying the ownership proof's domain is refused outright;
     // only the account's own /sign/prove/ page signs under it.
@@ -783,6 +808,40 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       passReview();
     } catch (e) {
       refuseReview(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  // Answer the dApp of a `submitOperations` request, once: the window stays
+  // open (it closes itself after following a transaction through).
+  function answerOps(search: string) {
+    if (opsAnswered || !opsLink || !origin) return;
+    opsAnswered = true;
+    postResult(search, opsLink, origin);
+  }
+
+  // Refuse a `submitOperations` request for good: the dApp gets its error.
+  function refuseOps(error: WalletError) {
+    refuseReview(error.message);
+    answerOps(errorQuery(error));
+  }
+
+  // Check a `submitOperations` request, simulate its transaction from the
+  // account's fee account, and render what the account would authorize.
+  async function reviewOperationsRequest(acct: string) {
+    try {
+      const { Buffer: B } = await import('buffer');
+      if (typeof globalThis.Buffer === 'undefined') (globalThis as { Buffer?: unknown }).Buffer = B;
+      opsPreview = await previewOperations({
+        account: acct,
+        params: operationsParams(params),
+        nameRegistry: () => fetchRegistryAddress('name-registry'),
+      });
+      $authTree.innerHTML = renderAuthTree(opsPreview.tree, TX_AUTH_CONSEQUENCE);
+      $authTree.classList.remove('hidden');
+      reviewedInvocationXdr = opsPreview.invocationXdr;
+      passReview();
+    } catch (e) {
+      refuseOps(operationsError(e));
     }
   }
 
@@ -969,6 +1028,12 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
 
   function finish(search: string) {
     if (!origin) return;
+    if (kind === 'ops') {
+      // A popup only: answer its opener (unless it has its answer) and close.
+      answerOps(search);
+      window.close();
+      return;
+    }
     postResultToOpener(search, origin, returnUrl || undefined);
   }
 
@@ -984,6 +1049,9 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     // Skip the origin check for own-action requests — they have no dApp origin.
     // dApp requests and the legacy path still require a validated origin.
     if (!isOwnAction && !origin) return 'Invalid app origin / return URL.';
+    if (kind === 'ops' && !opsLink) {
+      return 'Open this request from the app that asked for it: Nido answers that app, and it is no longer open.';
+    }
     if (!loadCredential(account)) {
       document.getElementById('needs-register')!.classList.remove('hidden');
       return NO_DEVICE_PASSKEY;
@@ -1301,10 +1369,21 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
    * Starts that wait when the account has a pending authorization this
    * window is not already waiting for, and says whether it did.
    */
+  // The account whose pending authorization a request waits for.
+  const pendingAccount = req?.account ?? (kind === 'ops' ? account : null);
+
   function waitForStoredAuth(): boolean {
-    const pending = req && !settling ? loadPendingAuth(req.account) : null;
+    const pending = pendingAccount && !settling ? loadPendingAuth(pendingAccount) : null;
     if (!pending) return false;
     enterProgressView();
+    if (pending.request === requestIdentity && kind === 'ops') {
+      // This request was approved already (the window reloaded): the app
+      // holds it and follows its outcome. Its id is not approved twice.
+      approve.disabled = true;
+      answerOps(requestQuery(params.get('request') ?? ''));
+      showNotice('This request was already approved and sent. The app follows its outcome; you can close this window.', pending.hash);
+      return true;
+    }
     if (pending.request === requestIdentity) {
       void settleBeforeRetry(pending.auth, pending.hash, 'An earlier attempt at this was not confirmed.');
     } else {
@@ -1321,14 +1400,80 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   // Another window stored one while this one sat idle with Approve on. A
   // window in any other state finds it when Approve is clicked.
   window.addEventListener('storage', (ev) => {
-    if (req && ev.key === pendingAuthKey(req.account) && ev.newValue !== null && !approve.disabled) waitForStoredAuth();
+    if (pendingAccount && ev.key === pendingAuthKey(pendingAccount) && ev.newValue !== null && !approve.disabled) waitForStoredAuth();
   });
+
+  /**
+   * Sign and submit an approved `submitOperations` request
+   * (runSubmitOperations). Until the request is handed over, a failure is
+   * shown and, unless it ends the request, Approve comes back. Once handed
+   * over, the dApp gets the requestId whatever happens and follows the
+   * outcome itself; this window then only reports it.
+   */
+  async function approveOperations(): Promise<void> {
+    const preview = opsPreview;
+    const link = opsLink;
+    if (!preview || !account || !link || !origin) return;
+    const dapp = origin;
+    enterProgressView();
+    steps.setProgress(0, 0);
+    openPasskeySheet({ title: "Confirm it's you", sub: `Confirm with ${passkey.label}.` });
+    try {
+      const result = await runSubmitOperations(account, preview, {
+        confirm: (h) => confirmHandover(h, link, dapp),
+        stash: (auth, hash) => stashPendingAuth(requestIdentity, auth, hash),
+        clear: (auth) => clearPendingAuth(auth),
+        onSent: () => answerOps(requestQuery(preview.requestId)),
+        onStatus: (msg) => onProgress({ phase: 'sign', detail: msg }),
+        onProgress,
+      });
+      closePasskeySheet();
+      if (result.kind === 'success') {
+        answerOps(requestQuery(preview.requestId));
+        steps.finish();
+        $status.textContent = 'Done. The app has the result, and this window closes.';
+        setTimeout(() => window.close(), 1500);
+      } else if (result.kind === 'earlier-pending') {
+        exitProgressView();
+        if (!waitForStoredAuth()) approve.disabled = false;
+      } else if (result.kind === 'refused') {
+        exitProgressView();
+        $status.textContent = '';
+        if (result.final) {
+          refuseOps(result.error);
+        } else {
+          showError(`Failed: ${result.error.message}`);
+          approve.disabled = false;
+        }
+      } else {
+        // Handed over: the app has the requestId and reads the outcome from
+        // the network. Approve stays off: this request is not signed twice.
+        answerOps(requestQuery(preview.requestId));
+        $status.textContent = '';
+        const why = result.cause instanceof Error ? result.cause.message : String(result.cause);
+        showNotice(
+          result.reusable
+            ? `This transaction was not confirmed (${why}). Your approval of it can still be used until ledger ` +
+                `${result.auth.expirationLedger}; the app follows the outcome. You can close this window.`
+            : `Nothing was sent (${why}). The app was told; you can close this window.`,
+          result.hash,
+        );
+      }
+    } finally {
+      closePasskeySheet();
+    }
+  }
 
   approve.addEventListener('click', async () => {
     if (reviewPending || reviewRefusal || settling) return;
     if (waitForStoredAuth()) return;
     approve.disabled = true;
     $err.style.display = 'none';
+
+    if (kind === 'ops') {
+      await approveOperations();
+      return;
+    }
 
     if (req) {
       const claimName = req.operation.type === 'register' ? req.operation.name : null;
@@ -1471,7 +1616,11 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
           if (kind === 'message') {
             return await signMessageRaw({ account: account!, message: payload });
           } else if (kind === 'authEntry') {
-            return await signAuthEntryXdr({ account: account!, authEntryXdr: payload });
+            return await signAuthEntryXdr({
+              account: account!,
+              authEntryXdr: payload,
+              format: params.get('format') === 'scval' ? 'scval' : 'envelope',
+            });
           } else {
             throw new Error(`Unknown sign kind: ${kind}`);
           }

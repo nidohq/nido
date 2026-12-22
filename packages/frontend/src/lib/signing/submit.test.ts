@@ -275,6 +275,58 @@ describe("classicSubmitAndPoll: checking the refitted fee", () => {
   });
 });
 
+describe("classicSubmitAndPoll: send hooks", () => {
+  const submitter = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 5));
+  function server(send: { status: string; hash: string } = { status: "PENDING", hash: "netHash" }) {
+    const events: string[] = [];
+    return {
+      events,
+      simulateTransaction: async () => ({
+        _parsed: true,
+        latestLedger: 1,
+        minResourceFee: "5000",
+        transactionData: new SorobanDataBuilder().setResourceFee("5000"),
+        result: { auth: [], retval: xdr.ScVal.scvVoid() },
+        events: [],
+      }),
+      sendTransaction: async (tx: Transaction) => {
+        events.push(`send:${Buffer.from(tx.hash()).toString("hex")}`);
+        return send;
+      },
+      getTransaction: async () => (events.push("poll"), { status: "SUCCESS" }),
+    };
+  }
+
+  it("hands beforeSend the signed transaction's hash first, and tells onSent once the network accepted it", async () => {
+    const s = server();
+    await classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server, undefined, {
+      beforeSend: async (hash) => void s.events.push(`before:${hash}`),
+      onSent: (hash) => void s.events.push(`sent:${hash}`),
+    });
+    const sentHash = s.events[1]!.slice("send:".length);
+    expect(s.events).toEqual([`before:${sentHash}`, `send:${sentHash}`, "sent:netHash", "poll"]);
+  });
+
+  it("sends nothing when beforeSend rejects", async () => {
+    const s = server();
+    await expect(
+      classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server, undefined, {
+        beforeSend: async () => Promise.reject(new Error("no ack")),
+      }),
+    ).rejects.toThrow("no ack");
+    expect(s.events).toEqual([]);
+  });
+
+  it("does not tell onSent about a transaction the network refused", async () => {
+    const s = server({ status: "TRY_AGAIN_LATER", hash: "netHash" });
+    const onSent = vi.fn();
+    await expect(classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server, undefined, { onSent })).rejects.toThrow(
+      /TRY_AGAIN_LATER/,
+    );
+    expect(onSent).not.toHaveBeenCalled();
+  });
+});
+
 // Once sendTransaction answers PENDING the network holds the signed
 // transaction: without a result read from the chain it may still land, and a
 // second approval would sign a new nonce and run the action twice.
