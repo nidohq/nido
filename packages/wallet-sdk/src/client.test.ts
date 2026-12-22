@@ -292,6 +292,15 @@ describe('NidoWallet.submitOperations', () => {
     expect(t.opened).toHaveLength(1);
   });
 
+  it('answers a switch-account request with -4 and forgets the account', async () => {
+    const t = fakeEnv();
+    const w = wallet(t.env);
+    const p = w.submitOperations([OP]);
+    t.result('?nido_sign=switch-account');
+    expect(errorReason((await p).error!)).toBe('account-switch-requested');
+    expect((await w.getAddress({ skipRequestAccess: true })).error).toBeDefined();
+  });
+
   it('accepts the window answering the requestId even without a hand-over it stored', async () => {
     const t = fakeEnv();
     const p = wallet(t.env).submitOperations([OP]);

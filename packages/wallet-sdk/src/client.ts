@@ -291,6 +291,10 @@ export class NidoWallet {
       // Never turn the window's requestId into an error: an error tells the
       // dApp nothing was submitted.
       if (r?.kind === 'request' && r.requestId === requestId) return { requestId };
+      if (r?.kind === 'switch-account') {
+        this.env.storage.removeItem(ADDRESS_KEY);
+        return { error: switchRequested() };
+      }
       return { error: r?.kind === 'error' ? r.error : unexpectedAnswer() };
     } finally {
       this.store.end(requestId);
