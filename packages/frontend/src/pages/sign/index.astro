@@ -816,7 +816,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   }
 
   // Answer the dApp of a `submitOperations` request, once: the window stays
-  // open (it closes itself after following a transaction through).
+  // open, following the transaction, until the user closes it.
   function answerOps(search: string) {
     if (opsAnswered || !opsLink || !origin) return;
     opsAnswered = true;
@@ -1454,8 +1454,9 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       if (result.kind === 'success') {
         answerOps(requestQuery(preview.requestId));
         steps.finish();
-        $status.textContent = 'Done. The app has the result, and this window closes.';
-        setTimeout(() => window.close(), 1500);
+        // No self-close: the app may already have opened its next request in
+        // this same named window, and closing it would end that request.
+        $status.textContent = 'Done. You can close this window.';
       } else if (result.kind === 'earlier-pending') {
         exitProgressView();
         if (!waitForStoredAuth()) approve.disabled = false;

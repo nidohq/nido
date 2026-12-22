@@ -42,7 +42,7 @@ import {
   type Handover,
   type MessageLike,
 } from './protocol.js';
-import { HandoverConflict, OperationsStore, type KeyValueStore } from './store.js';
+import { HandoverConflict, OperationsStore, type KeyValueStore, type OperationsRecord } from './store.js';
 import { operationsStatus } from './status.js';
 
 /** A method's answer: its result, or SEP-43's `{ error }`. */
@@ -84,11 +84,25 @@ export function browserEnv(win: Window = window): BrowserEnv {
     clearTimeout: (handle) => win.clearTimeout(handle as number),
     setInterval: (fn, ms) => win.setInterval(fn, ms),
     clearInterval: (handle) => win.clearInterval(handle as number),
-    storage: win.localStorage,
+    storage: lazyStorage(() => win.localStorage),
     origin: win.location.origin,
     href: win.location.href,
     randomUUID: () => win.crypto.randomUUID(),
     now: () => Date.now(),
+  };
+}
+
+/** `localStorage`, read at each use: where site data is blocked, reading it
+ *  throws, and the method that needed it answers `storage-unavailable`. */
+function lazyStorage(storage: () => Storage): KeyValueStore {
+  return {
+    getItem: (key) => storage().getItem(key),
+    setItem: (key, value) => storage().setItem(key, value),
+    removeItem: (key) => storage().removeItem(key),
+    key: (index) => storage().key(index),
+    get length() {
+      return storage().length;
+    },
   };
 }
 
@@ -157,7 +171,12 @@ export class NidoWallet {
    * connected account only, with no window.
    */
   async getAddress(params?: { skipRequestAccess?: boolean }): Promise<Answer<{ address: string }>> {
-    const cached = this.connected();
+    let cached: string | null;
+    try {
+      cached = this.connected();
+    } catch (e) {
+      return { error: storageUnavailable(e) };
+    }
     if (params?.skipRequestAccess) return cached ? { address: cached } : { error: notConnected() };
     const outcome = await this.popup(
       connectUrl({ base: this.base, dappOrigin: this.env.origin, returnUrl: this.env.href, ...(cached ? { previous: cached } : {}) }),
@@ -179,7 +198,7 @@ export class NidoWallet {
 
   /** Forget the connected account. */
   async disconnect(): Promise<void> {
-    this.env.storage.removeItem(ADDRESS_KEY);
+    this.forgetAddress();
   }
 
   /** `-5`: a Nido account is a contract, never a transaction's source or an
@@ -297,7 +316,7 @@ export class NidoWallet {
           ...(opts?.preconditions !== undefined ? { preconditions: opts.preconditions } : {}),
         }),
         accountOrigin(this.base, account.address),
-        // The window closes itself once it has seen the transaction through.
+        // The window stays open to follow the transaction; the user closes it.
         { closeOnResult: false, onHandover: accept },
       );
       // Once the wallet handed the request over, something of it may reach
@@ -334,7 +353,12 @@ export class NidoWallet {
   ): Promise<Answer<{ status: 'pending' | 'success' | 'failed'; txHash?: string }>> {
     const invalid = requestIdProblem(requestId);
     if (invalid) return { error: invalid };
-    const record = this.store.get(requestId);
+    let record: OperationsRecord | null;
+    try {
+      record = this.store.get(requestId);
+    } catch (e) {
+      return { error: storageUnavailable(e) };
+    }
     if (!record) {
       return { error: walletError(ErrorCode.UNKNOWN_REQUEST, 'unknown-request', 'Nido has no request with this requestId from this app.') };
     }
@@ -359,12 +383,13 @@ export class NidoWallet {
 
   // --- internals ---
 
-  /** Forget the connected account, for an answer that is an error anyway. */
+  /** Forget the connected account. Where storage cannot be written it stays
+   *  connected, and the dApp's next getAddress replaces it. */
   private forgetAddress(): void {
     try {
       this.env.storage.removeItem(ADDRESS_KEY);
     } catch {
-      // The account stays connected; the dApp's next getAddress replaces it.
+      // As above: nothing else to do.
     }
   }
 
@@ -382,7 +407,12 @@ export class NidoWallet {
       if (isContractAddress(opts.address)) return { address: opts.address };
       return { error: walletError(ErrorCode.INVALID_REQUEST, 'address-mismatch', 'The address is not a Nido account (a contract address).') };
     }
-    const connected = this.connected();
+    let connected: string | null;
+    try {
+      connected = this.connected();
+    } catch (e) {
+      return { error: storageUnavailable(e) };
+    }
     return connected ? { address: connected } : { error: notConnected() };
   }
 

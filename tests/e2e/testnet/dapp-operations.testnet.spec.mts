@@ -208,6 +208,11 @@ test.describe('@testnet a dApp submits operations through the wallet SDK', () =>
     expect(paid.feeAccount).toBe(record!.feeAccount);
     expect(await read(statusId, 'get_message', [Address.fromString(account).toScVal()])).toBe(message);
 
+    // The window stays open after the success: the app may reuse it for its
+    // next request, so it never closes itself.
+    await expect(win.getByText('Done. You can close this window.')).toBeVisible({ timeout: 60_000 });
+    expect(win.isClosed()).toBe(false);
+
     // The same requestId cannot be used again.
     const again = (await page.evaluate(
       ({ base, account, operation }) => {

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { Address, Asset, Keypair, Networks, Operation, StrKey, nativeToScVal, xdr } from '@stellar/stellar-sdk';
 import type { NonceRead, SettleChain } from '@nidohq/passkey-sdk/settle';
-import { NidoWallet, WINDOW_TIMEOUT_MS, type BrowserEnv, type PopupLike } from './client.js';
+import { NidoWallet, WINDOW_TIMEOUT_MS, browserEnv, type BrowserEnv, type PopupLike } from './client.js';
 import { DEVELOPER_GUIDE_URL, ErrorCode, errorReason, walletError } from './errors.js';
 import { ackMessage, errorQuery, handoverMessage, requestQuery, type Handover, type MessageLike } from './protocol.js';
-import { OperationsStore } from './store.js';
+import { OperationsStore, type KeyValueStore } from './store.js';
 import { MemoryStorage } from './testing/memoryStorage.js';
 
 const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 1));
@@ -44,7 +44,26 @@ class FlakyStorage extends MemoryStorage {
   }
 }
 
-function fakeEnv(opts: { block?: boolean; storage?: MemoryStorage } = {}) {
+/** Storage where site data is blocked: every access throws. */
+class BlockedStorage implements KeyValueStore {
+  get length(): number {
+    throw new Error('SecurityError');
+  }
+  getItem(): string | null {
+    throw new Error('SecurityError');
+  }
+  setItem(): void {
+    throw new Error('SecurityError');
+  }
+  removeItem(): void {
+    throw new Error('SecurityError');
+  }
+  key(): string | null {
+    throw new Error('SecurityError');
+  }
+}
+
+function fakeEnv(opts: { block?: boolean; storage?: KeyValueStore } = {}) {
   const opened: string[] = [];
   const popups: FakePopup[] = [];
   let handler: ((e: MessageLike) => void) | null = null;
@@ -162,6 +181,42 @@ describe('NidoWallet: methods a contract account answers without a window', () =
 
   it('getNetwork names the network', async () => {
     expect(await wallet(fakeEnv().env).getNetwork()).toEqual({ network: 'TESTNET', networkPassphrase: Networks.TESTNET });
+  });
+});
+
+describe('NidoWallet with site storage blocked', () => {
+  it('constructs over a window whose localStorage throws', async () => {
+    const win = {
+      location: { origin: DAPP, href: `${DAPP}/app` },
+      get localStorage(): Storage {
+        throw new Error('SecurityError');
+      },
+    } as unknown as Window;
+    const w = new NidoWallet({ base: 'test.nido.fyi', env: browserEnv(win) });
+    const r = await w.getAddress({ skipRequestAccess: true });
+    expect(r.error?.code).toBe(ErrorCode.INTERNAL);
+    expect(errorReason(r.error!)).toBe('storage-unavailable');
+  });
+
+  it('answers every SEP-43 method that needs storage with -1 storage-unavailable, opening no window', async () => {
+    const t = fakeEnv({ storage: new BlockedStorage() });
+    const w = new NidoWallet({ base: 'test.nido.fyi', networkPassphrase: Networks.TESTNET, env: t.env });
+    const answers = [
+      await w.getAddress(),
+      await w.getAddress({ skipRequestAccess: true }),
+      await w.signAuthEntry('PREIMAGE'),
+      await w.submitOperations([OP]),
+      await w.getOperationsStatus('r'),
+    ];
+    for (const a of answers) {
+      expect(a.error?.code).toBe(ErrorCode.INTERNAL);
+      expect(errorReason(a.error!)).toBe('storage-unavailable');
+    }
+    expect(t.opened).toHaveLength(0);
+    await expect(w.disconnect()).resolves.toBeUndefined();
+    // Methods that need no storage answer as ever.
+    expect(errorReason((await w.signTransaction('AAAA')).error!)).toBe('contract-account-source');
+    expect((await w.getNetwork()).network).toBe('TESTNET');
   });
 });
 
@@ -327,7 +382,7 @@ describe('NidoWallet.submitOperations', () => {
     expect(t.popup().received[1]).toEqual({ message: ackMessage(sent), origin: WALLET });
     t.result(requestQuery('order-17'));
     expect(await p).toEqual({ requestId: 'order-17' });
-    // The window closes itself after following the transaction.
+    // The SDK leaves the window open: it follows the transaction.
     expect(t.popup().closed).toBe(false);
   });
 
