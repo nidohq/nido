@@ -21,3 +21,15 @@ link icon that appeared on the warning sign */
 .profileWrap {
 	position: relative;
 }
+
+.connect {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 5px;
+}
+
+.connectError {
+	flex-basis: 100%;
+	color: var(--color-red-09, #b3261e);
+}

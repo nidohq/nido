@@ -35,6 +35,12 @@ methods open no window and can run at any time.
 | `signAuthEntry` | Signs an authorization entry preimage and returns the credentials `SCVal` (SEP-45 login uses it). |
 | `signTransaction`, `signMessage` | `-5` without a window: a contract account is never a transaction's source and has no message signature. |
 
+For a whole dApp on the SDK, see
+[`examples/status-message-dapp`](../../examples/status-message-dapp/README.md):
+it connects with `getAddress`, saves a status with `submitOperations` under a
+`requestId` it stores first, and shows the request pending, succeeded or
+failed from `getOperationsStatus`, after a reload too.
+
 ## submitOperations
 
 One `InvokeHostFunction` operation calling a contract, with no source account

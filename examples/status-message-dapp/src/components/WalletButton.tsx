@@ -8,19 +8,42 @@ import {
 } from "@stellar/design-system"
 import React, { useState } from "react"
 import { useWallet } from "../hooks/useWallet"
-import { connectWallet, disconnectWallet } from "../util/wallet"
+import { connectNido, connectWallet, disconnectWallet } from "../util/wallet"
 import cssStyles from "./WalletButton.module.css"
 
 export const WalletButton = () => {
 	const [showDisconnectModal, setShowDisconnectModal] = useState(false)
+	const [connectError, setConnectError] = useState<string>()
 	const { address, isPending, balances, walletWarnings } = useWallet()
-	const buttonLabel = isPending ? "Loading..." : "Connect"
 
 	if (!address) {
 		return (
-			<Button variant="primary" size="md" onClick={() => void connectWallet()}>
-				{buttonLabel}
-			</Button>
+			<div className={cssStyles.connect}>
+				<Button
+					variant="primary"
+					size="md"
+					disabled={isPending}
+					onClick={() => {
+						setConnectError(undefined)
+						void connectNido().then((e) => setConnectError(e?.message))
+					}}
+				>
+					Connect Nido
+				</Button>
+				<Button
+					variant="secondary"
+					size="md"
+					disabled={isPending}
+					onClick={() => void connectWallet()}
+				>
+					Other wallets
+				</Button>
+				{connectError && (
+					<Text as="div" size="xs" addlClassName={cssStyles.connectError}>
+						{connectError}
+					</Text>
+				)}
+			</div>
 		)
 	}
 

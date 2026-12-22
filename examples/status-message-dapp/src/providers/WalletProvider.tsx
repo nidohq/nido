@@ -8,7 +8,13 @@ import {
 	useTransition,
 } from "react"
 import storage from "../util/storage"
-import { wallet, fetchBalances, NIDO_ID, type MappedBalances } from "../util/wallet"
+import {
+	wallet,
+	fetchBalances,
+	nidoWallet,
+	NIDO_ID,
+	type MappedBalances,
+} from "../util/wallet"
 
 const signTransaction = wallet.signTransaction.bind(wallet)
 
@@ -48,9 +54,8 @@ function normalizeWalletId(walletId: string): string {
 }
 
 const WALLET_BEHAVIORS: Record<string, WalletBehavior> = {
-	// Nido runs the passkey ceremony in a popup on every sign, and the network is
-	// fixed by the deployment rather than queried from the wallet.
-	[NIDO_ID]: { getAddressBehavior: "popup-always", supportsGetNetwork: false },
+	// The wallet SDK answers both from this page, with no window.
+	[NIDO_ID]: { getAddressBehavior: "standard", supportsGetNetwork: true },
 	freighter: { getAddressBehavior: "standard", supportsGetNetwork: true },
 	"hot-wallet": {
 		getAddressBehavior: "popup-always",
@@ -231,6 +236,14 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
 		walletId: string,
 		cachedAddress: string | null,
 	): Promise<{ address: string }> => {
+		if (walletId === NIDO_ID) {
+			// The account the SDK holds: none once the user switched accounts in
+			// the signing window, which signs this session out.
+			const r = await nidoWallet.getAddress({ skipRequestAccess: true })
+			if (r.error) throw new Error(r.error.message)
+			return r
+		}
+
 		const behavior = getWalletBehavior(walletId)
 
 		if (behavior.getAddressBehavior === "popup-always") {
@@ -251,6 +264,12 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
 		cachedNetwork: string | null,
 		cachedPassphrase: string | null,
 	): Promise<{ network: string; networkPassphrase: string }> => {
+		if (walletId === NIDO_ID) {
+			const r = await nidoWallet.getNetwork()
+			if (r.error) throw new Error(r.error.message)
+			return r
+		}
+
 		const behavior = getWalletBehavior(walletId)
 
 		if (!behavior.supportsGetNetwork) {
@@ -265,8 +284,8 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
 	}
 
 	const updateCurrentWalletState = async () => {
-		// Kit v2 is static and must be initialised (with the Nido + standard
-		// modules) before any setWallet/getAddress call. Idempotent.
+		// Kit v2 is static and must be initialised (with the standard modules)
+		// before any setWallet/getAddress call. Idempotent.
 		await wallet.init()
 
 		// There is no way, with StellarWalletsKit, to check if the wallet is
@@ -305,7 +324,7 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
 
 			try {
 				popupLock.current = true
-				wallet.setWallet(storedWalletId)
+				if (storedWalletId !== NIDO_ID) wallet.setWallet(storedWalletId)
 
 				const [addressResult, networkResult] = await Promise.all([
 					fetchAddress(storedWalletId, walletAddr),

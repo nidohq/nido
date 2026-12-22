@@ -1,8 +1,7 @@
 import { isContractId, RelayerError } from "@nidohq/passkey-sdk"
-import { resolveNidoName, lookupNidoName } from "../lib/nidoResolver"
-import { accountOrigin } from "@nidohq/stellar-wallets-kit-module"
+import { accountOrigin, errorReason } from "@nidohq/wallet-sdk"
 import { Button, Card, Icon, Input, Text } from "@stellar/design-system"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import statusMessage from "../contracts/status_message"
 import { stellarNetwork } from "../contracts/util"
 import { useWallet } from "../hooks/useWallet"
@@ -10,18 +9,19 @@ import {
 	startDelegation,
 	readDelegationReturn,
 	consumePendingDelegation,
-	consumeAutoStartDelegation,
-	shouldAutoStartDelegation,
 } from "../lib/delegationHandover"
-import {
-	signUpdateMessageInPage,
-	tipAuthorInPage,
-	hasSessionKey,
-	XLM_SAC_ID,
-} from "../lib/nidoSign"
+import { resolveNidoName, lookupNidoName } from "../lib/nidoResolver"
+import { tipAuthorInPage, hasSessionKey, XLM_SAC_ID } from "../lib/nidoSign"
 import { checkSessionKeyStatus } from "../lib/sessionKeyStatus"
-import { NIDO_ID, nidoBase } from "../util/wallet"
-import { WalletsKitSigning } from "./WalletsKitSigning"
+import {
+	clearPendingRequest,
+	followRequest,
+	loadPendingRequest,
+	savePendingRequest,
+	updateMessageOperation,
+	type RequestState,
+} from "../lib/statusRequest"
+import { disconnectWallet, NIDO_ID, nidoBase, nidoWallet } from "../util/wallet"
 import styles from "./StatusMessage.module.css"
 
 type SaveState = "idle" | "loading" | "success" | "failure"
@@ -34,9 +34,6 @@ type SetSessionKeyUiState = (state: SessionKeyUiState) => void
 /** Survives the enable-tipping redirect to the wallet and back, so the tip
  *  row can re-attach to the author the user was about to tip. */
 const TIP_CONTEXT_KEY = "nido:tipContext"
-
-/** The deployed status-message contract id (baked into the generated client). */
-const CONTRACT_ID = statusMessage.options.contractId
 
 /** Explorer link for a submitted transaction (demo runs on testnet). */
 const explorerTxUrl = (hash: string) =>
@@ -121,17 +118,20 @@ function useSessionKeyUiState(
  *
  * - "Your status" writes the *connected* account's message; `update_message`
  *   requires the author's auth. For a classic wallet, saving signs normally
- *   through the kit. For a **Nido** smart account, delegation happens on connect
- *   (auto), then saving signs `update_message` IN-PAGE with the dApp's session
- *   passkey — no wallet round-trip per save. A successful save reads the account
- *   back so the new status shows immediately.
+ *   through the kit. For a **Nido** smart account, saving hands the
+ *   `update_message` operation to Nido with the wallet SDK's
+ *   `submitOperations`: the user approves it with their passkey in Nido's
+ *   window, Nido submits it, and the card follows it with
+ *   `getOperationsStatus` (pending, then succeeded or failed). A successful
+ *   save reads the account back so the new status shows immediately.
  * - "Look up" reads any account's message with a read-only simulation. It's
  *   pre-filled with the connected account on connect / on return from the wallet.
  * - "Tip 1 XLM" sends the displayed author native XLM from the connected Nido
  *   account, signed in-page with a session key scoped to the XLM SAC and capped
  *   by a wallet-installed spending limit (5 XLM/day), submitted gaslessly via
- *   the Nido relayer. "Enable tipping" runs the same delegation round-trip as
- *   the status flow, just with the SAC target + limit params.
+ *   the Nido relayer. "Enable tipping" creates that session passkey here and
+ *   has the account approve it on Nido's delegate page (a full-page round
+ *   trip, see `../lib/delegationHandover`).
  */
 export const StatusMessage = () => {
 	const { address, walletId, signTransaction } = useWallet()
@@ -143,6 +143,16 @@ export const StatusMessage = () => {
 	const [saveState, setSaveState] = useState<SaveState>("idle")
 	const [saveError, setSaveError] = useState<string>()
 	const [saveProgress, setSaveProgress] = useState<string>()
+	// A Nido request: pending until its status is final.
+	const [request, setRequest] = useState<RequestState | null>(null)
+	const following = useRef<string | null>(null)
+	const mounted = useRef(true)
+	useEffect(() => {
+		mounted.current = true
+		return () => {
+			mounted.current = false
+		}
+	}, [])
 
 	const [lookupAddr, setLookupAddr] = useState("")
 	const [lookupResult, setLookupResult] = useState<string | null>()
@@ -162,21 +172,13 @@ export const StatusMessage = () => {
 	const [tipProgress, setTipProgress] = useState<string>()
 	const [tipHash, setTipHash] = useState<string>()
 
-	const [statusSession] = useSessionKeyUiState(nidoAccount, CONTRACT_ID)
 	const [tipSession, setTipSession] = useSessionKeyUiState(
 		nidoAccount,
 		XLM_SAC_ID,
 	)
-	const hasLocalStatusSession = nidoAccount
-		? hasSessionKey(nidoAccount, CONTRACT_ID)
-		: false
 	const hasLocalTipSession = nidoAccount
 		? hasSessionKey(nidoAccount, XLM_SAC_ID)
 		: false
-	const statusSessionUi =
-		hasLocalStatusSession && statusSession === "missing"
-			? "checking"
-			: statusSession
 	const tipSessionUi =
 		hasLocalTipSession && tipSession === "missing" ? "checking" : tipSession
 	const canTip = tipSessionUi === "live"
@@ -244,48 +246,6 @@ export const StatusMessage = () => {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [])
 
-	const delegate = async () => {
-		if (!nidoAccount) {
-			setSaveError("Connect a Nido smart account (C-address) first.")
-			return
-		}
-		setSaveError(undefined)
-		try {
-			// Creates a passkey at THIS origin, then full-page redirects to
-			// <account>.nido.fyi/security/delegate/ to authorize it. Returns here
-			// with ?delegation=ok (handled by the effect above).
-			await startDelegation({
-				walletOrigin: accountOrigin(nidoBase(), nidoAccount),
-				account: nidoAccount,
-				targetContract: CONTRACT_ID,
-				duration: "30d",
-				returnUrl: window.location.href,
-				label: "status-message",
-			})
-			// Redirect happens; code below won't run.
-		} catch (e) {
-			setSaveError(e instanceof Error ? e.message : String(e))
-		}
-	}
-
-	// Auto-start delegation when the user just picked Nido in the selector. The
-	// one-shot flag is set at connect time (util/wallet); consuming it here —
-	// before any redirect — is what prevents a loop on a cancelled return.
-	useEffect(() => {
-		if (!nidoAccount || statusSessionUi === "checking") return
-		const flagged = consumeAutoStartDelegation()
-		if (
-			shouldAutoStartDelegation({
-				account: nidoAccount,
-				flaggedAccount: flagged,
-				hasSessionKey: statusSessionUi === "live",
-			})
-		) {
-			void delegate()
-		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [nidoAccount, statusSessionUi])
-
 	// Read an account's on-chain status (read-only simulation) into the lookup card.
 	const readStatus = async (author: string) => {
 		setLookupBusy(true)
@@ -309,6 +269,57 @@ export const StatusMessage = () => {
 		}
 	}
 
+	// Follow a Nido request to its final status. Its record stays in
+	// storage until then, so a reload picks it up again (the effect below).
+	const track = async (requestId: string, account: string) => {
+		if (following.current === requestId) return
+		following.current = requestId
+		setRequest({ state: "pending", requestId })
+		const final = await followRequest(nidoWallet, requestId, {
+			stopped: () => !mounted.current || following.current !== requestId,
+		})
+		if (!mounted.current || following.current !== requestId) return
+		following.current = null
+		clearPendingRequest()
+		// `null`: Nido holds no such request, so none of it was sent.
+		setRequest(final)
+		if (final?.state === "success") {
+			setLookupAddr(account)
+			void readStatus(account)
+		}
+	}
+
+	useEffect(() => {
+		const pending = loadPendingRequest()
+		if (pending && pending.account === nidoAccount) {
+			void track(pending.requestId, pending.account)
+		}
+	}, [nidoAccount]) // eslint-disable-line react-hooks/exhaustive-deps
+
+	// Hand the update to Nido: one operation, under a requestId this page
+	// chose and stored first.
+	const saveWithNido = async (account: string) => {
+		const requestId = crypto.randomUUID()
+		savePendingRequest({ requestId, account })
+		setRequest(null)
+		setSaveProgress("Approve the update in the Nido window.")
+		const sent = await nidoWallet.submitOperations(
+			[updateMessageOperation(statusMessage, { message: draft, author: account })],
+			{ address: account, requestId },
+		)
+		setSaveState("idle")
+		if (sent.error) {
+			clearPendingRequest()
+			if (errorReason(sent.error) === "account-switch-requested") {
+				// Nido already forgot the account: sign this session out too.
+				await disconnectWallet()
+			}
+			setRequest({ state: "failed", message: sent.error.message })
+			return
+		}
+		void track(sent.requestId, account)
+	}
+
 	const save = async () => {
 		if (!address) {
 			setSaveState("failure")
@@ -319,59 +330,16 @@ export const StatusMessage = () => {
 		setSaveError(undefined)
 		setSaveProgress(undefined)
 		try {
-			if (isNido) {
-				// In-page session-passkey signing (no wallet round-trip).
-				await signUpdateMessageInPage({
-					account: address,
-					message: draft,
-					contractId: CONTRACT_ID,
-					onProgress: setSaveProgress,
-				})
-			} else {
-				// Classic wallet: sign and broadcast normally.
-				//
-				// Guard: if the wallet signals it already submitted the tx on-chain
-				// (Nido relayer / model A — `submitted: true` on the kit result),
-				// we must NOT re-broadcast.  We detect this by wrapping
-				// `signTransaction` so that a submitted-marker throws a sentinel
-				// that short-circuits `signAndSend`'s internal broadcast step.
-				class AlreadySubmittedError extends Error {
-					constructor() {
-						super("nido:already_submitted")
-						this.name = "AlreadySubmittedError"
-					}
-				}
-				const tx = await statusMessage.update_message(
-					{ message: draft, author: address },
-					{ publicKey: address },
-				)
-				try {
-					await tx.signAndSend({
-						signTransaction: async (xdr, opts) => {
-							const result = await signTransaction(xdr, opts)
-							// When the Nido relayer submitted on our behalf, `result`
-							// carries `submitted: true` and `signedTxXdr` is the tx hash.
-							// Throw sentinel so `signAndSend` never tries to broadcast.
-							if (result && "submitted" in result && result.submitted) {
-								throw new AlreadySubmittedError()
-							}
-							return result
-						},
-					})
-				} catch (e) {
-					// Re-throw anything that isn't our own sentinel.
-					//
-					// IMPLEMENTATION ASSUMPTION: stellar-sdk's `signAndSend` does NOT
-					// catch or wrap errors thrown from the `signTransaction` callback —
-					// it lets them propagate as-is to the outer try/catch. This sentinel
-					// pattern relies on that behaviour. If a future stellar-sdk version
-					// wraps callback errors, AlreadySubmittedError would be re-thrown
-					// here and the `submitted: true` path would incorrectly surface as
-					// a failure.
-					if (!(e instanceof AlreadySubmittedError)) throw e
-					// Otherwise: tx was already submitted by the relayer — treat as success.
-				}
+			if (nidoAccount) {
+				await saveWithNido(nidoAccount)
+				return
 			}
+			// Classic wallet: sign and broadcast normally.
+			const tx = await statusMessage.update_message(
+				{ message: draft, author: address },
+				{ publicKey: address },
+			)
+			await tx.signAndSend({ signTransaction })
 			setSaveState("success")
 			// Confirmation of the write → surface it by reading the account back.
 			setLookupAddr(address)
@@ -533,7 +501,11 @@ export const StatusMessage = () => {
 					<Button
 						variant="primary"
 						size="md"
-						disabled={!address || saveState === "loading"}
+						disabled={
+							!address ||
+							saveState === "loading" ||
+							request?.state === "pending"
+						}
 						isLoading={saveState === "loading"}
 						onClick={() => void save()}
 					>
@@ -550,9 +522,44 @@ export const StatusMessage = () => {
 						<Icon.CheckCircle size="sm" /> Saved on-chain.
 					</Text>
 				)}
+				{request && (
+					<div
+						id="save-outcome"
+						data-state={request.state}
+						className={
+							request.state === "success"
+								? styles.success
+								: request.state === "pending"
+									? styles.progress
+									: styles.error
+						}
+					>
+						<Text as="div" size="sm">
+							{request.state === "pending" &&
+								"Pending: Nido sent your update. Waiting for it to land…"}
+							{request.state === "success" && (
+								<>
+									<Icon.CheckCircle size="sm" /> Saved on-chain.
+								</>
+							)}
+							{request.state === "failed" && `Failed: ${request.message}`}
+							{request.state === "unknown" && request.message}
+							{"txHash" in request && request.txHash && (
+								<>
+									{" "}
+									<a
+										href={explorerTxUrl(request.txHash)}
+										target="_blank"
+										rel="noreferrer"
+									>
+										View transaction
+									</a>
+								</>
+							)}
+						</Text>
+					</div>
+				)}
 			</Card>
-
-			<WalletsKitSigning />
 
 			<Card>
 				<Text as="h3" size="md" weight="medium">

@@ -75,7 +75,7 @@ limited-scope signing.
 | Account registry | `crates/registry/`, `packages/registry/` | Rust core of the wallet's account list (record format, state machine, merge rule, no I/O), built as a WebAssembly component with JavaScript bindings. Only the wallet's apex pages load it (`packages/frontend/src/lib/registry/`) |
 | Integration tests | `crates/integration-tests/` | Cross-contract Rust tests with synthetic WebAuthn assertions |
 | End-to-end tests | `tests/` | Browser, support, and testnet test harnesses |
-| Example dApp | `examples/status-message-dapp/` | React/Vite dApp showing wallet selector integration |
+| Example dApp | `examples/status-message-dapp/` | React/Vite dApp on the wallet SDK, with the wallet selector for classic wallets |
 
 ## Smart Contracts
 
@@ -182,8 +182,10 @@ nothing, list the hosts you open in `/etc/hosts`, which has no wildcards:
 
 ## Run the Example dApp
 
-The status-message example demonstrates a third-party dApp connecting through
-the Stellar Wallets Kit picker with Nido listed as a wallet option.
+The status-message example demonstrates a third-party dApp working with a Nido
+account through `@nidohq/wallet-sdk`: it connects with `getAddress`, saves a
+status with `submitOperations` and follows it with `getOperationsStatus`.
+Classic wallets connect through the Stellar Wallets Kit picker.
 
 ```bash
 cd examples/status-message-dapp
