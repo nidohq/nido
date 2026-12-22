@@ -260,14 +260,11 @@ This section is the one home for Nido's package-migration plans.
 - **Deferred:** resolving the factory's verifier through the Stellar
   Registry's import macro (registry-resolved contract imports) instead of
   Nido's own registry client.
-- **Current behaviour in Nido:** the factory (`contracts/factory/src/contract.rs`)
-  declares its own `RegistryInterface` client (`fetch_contract_id(name)`)
-  against a hardcoded `REGISTRY` constant, the unverified testnet Stellar
-  Registry `CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S`.
-  `create_account` resolves only `"verifier"`: the pin set by the
-  constructor or `pin_verifier` if there is one, else an
-  address cached in the factory's instance storage from an earlier lookup,
-  else a registry lookup that it then caches. The Perch account wasm hash
+- **Current behaviour in Nido:** since nido-factory 0.2.1 the factory
+  (`contracts/factory/src/contract.rs`) has no registry client and no
+  registry address: the verifier is a required constructor argument, changed
+  only by `pin_verifier`, and a factory without one (only one upgraded from
+  0.2.0 or earlier) refuses to create accounts. The Perch account wasm hash
   is pinned at build time with Perch's `registry_contract!` from the
   committed `contracts/factory/wasm/perch-account.sha256`, which `just
   perch-infra` writes from `vendor/perch/deployments/<STELLAR_NETWORK>.json`
@@ -276,21 +273,18 @@ This section is the one home for Nido's package-migration plans.
   the wasm must already be installed on the network. A pin from another
   network's manifest still builds: `just check-vendor-drift` and
   `scripts/deploy-factory.sh` (before it deploys) refuse it.
-- **Why it is safe to defer:** the deployed factory has Perch's verifier
-  pinned, so the registry is off the account-creation path; a repointed or
-  failing registry can neither reroute nor block creation
-  (SECURITY_INVARIANTS F5). `scripts/deploy-factory.sh` pins it in the
+- **Why it is safe to defer:** the factory takes its verifier only from the
+  pin, so no registry is on the account-creation path; nothing but the admin
+  can reroute or block creation (SECURITY_INVARIANTS F5). `scripts/deploy-factory.sh` pins it in the
   constructor, installs the account wasm and reads it back from the ledger,
   and checks the *deployed* factory's `account_wasm_hash` against the
   manifest; `scripts/check-perch-drift.sh` checks the committed pin and the
   built `nido_factory.wasm` against the manifest's hash, and `just check-factory`
-  checks the deployed factory's. The residual risk is a
-  factory used before its pin, which trusts whatever the registry returns
-  for `"verifier"`, and a mainnet build, which needs `REGISTRY` changed and
-  the factory rebuilt (MAINNET_READINESS A4).
+  checks the deployed factory's. No residual registry risk remains in the
+  factory; one release serves testnet and mainnet.
 - **Exit criterion:** the factory takes its verifier through a
   registry-resolved import too (`registry_contract!` can derive it from a
-  pinned registry id and verifier hash, replacing `REGISTRY`; nidohq/nido#279), and Nido's
+  pinned registry id and verifier hash; nidohq/nido#279), and Nido's
   wasm is published through `stellar-registry/actions`; or Nido records that
   the build-time pin design stays. Either way, the factory's resolution path
   is reviewed again.

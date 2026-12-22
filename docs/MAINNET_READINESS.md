@@ -66,9 +66,11 @@ Every box here is checked before mainnet.
   such a move needs proof that the consumed code and artifacts are
   unchanged, which a version bump is not.
 - [ ] **A4. Mainnet registry and pins.** A Nido-owned registry instance
-  (`scripts/deploy-registry.sh`, rehearsed on testnet), the factory's
-  `REGISTRY` constant and client fallbacks pointed at it, and the factory
-  constructed with the manifest's verifier pinned (`scripts/deploy-factory.sh`).
+  (`scripts/deploy-registry.sh`, rehearsed on testnet), the wallet's registry
+  client fallbacks pointed at it, and the factory constructed with the
+  manifest's verifier (`scripts/deploy-factory.sh`). Since nido-factory 0.2.1
+  the verifier is a required constructor argument and the factory carries no
+  registry address, so the same release serves mainnet unchanged.
 
 ### Governance and keys
 
@@ -79,7 +81,7 @@ Every box here is checked before mainnet.
     `perch-webauthn-verifier` pinned, which is constructorless and has no
     admin (THREAT_MODEL 7). `scripts/deploy-factory.sh` reads back the pin,
     the manager, and the account hash the factory deploys. Pinning
-    constrains the registry, not the admin: the admin can still upgrade
+    does not constrain the admin: the admin can still upgrade
     (which replaces the pinned account hash and the pin together) or
     repin.
   - **The factory admin is a smart account that enforces a 24-hour delay.**

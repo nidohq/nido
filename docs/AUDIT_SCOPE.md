@@ -114,7 +114,7 @@ the two units is its audit manifest,
 
 | Item | Path or identity | Stream |
 | --- | --- | --- |
-| Factory | `contracts/factory/`: deterministic deployment of `perch-account` with the passkey admin rule at an address derived from a one-time setup key, and the setup key's Ed25519 signature binding the passkey (`create_account`, `get_c_address`); the one-call setup `create_and_enroll` (the account, its first document, its fee-budget entry and that budget's allowance on one passkey assertion, all or nothing) and the fee budget the admin pins for it (`pin_fee_budget`, `fee_budget`); the optional manager whose authorization gates creation; the account wasm hash pinned at build time (`registry_contract!` over the committed `wasm/perch-account.sha256`, written from Perch's deployment manifest), and that every account is deployed from exactly that hash; the admin's immediate changes (`upgrade`, `pin_verifier`, `pin_fee_budget`, `set_manager`, `set_admin`) and their events; the registry fallback for an unpinned verifier | Nido integration |
+| Factory | `contracts/factory/`: deterministic deployment of `perch-account` with the passkey admin rule at an address derived from a one-time setup key, and the setup key's Ed25519 signature binding the passkey (`create_account`, `get_c_address`); the one-call setup `create_and_enroll` (the account, its first document, its fee-budget entry, that budget's allowance and the fee account's grant to the account, on one passkey assertion and the fee account's own authorization, all or nothing) and the fee budget the admin pins for it (`pin_fee_budget`, `fee_budget`); the optional manager whose authorization gates creation; the account wasm hash pinned at build time (`registry_contract!` over the committed `wasm/perch-account.sha256`, written from Perch's deployment manifest), and that every account is deployed from exactly that hash; the admin's immediate changes (`upgrade`, `pin_verifier`, `pin_fee_budget`, `set_manager`, `set_admin`) and their events; the verifier taken only from the pin, and the refusal to create accounts without one (`NoVerifier`) | Nido integration |
 | Name registry | `contracts/name-registry/`: name ownership and release | Nido integration |
 | `admin-sep` 0.27.0 | `admin` and `set_admin` for the factory (which overrides `set_admin` to emit `admin_changed`, and does not use `Upgradable`), and `admin`, `set_admin`, and `upgrade` for the name registry and the multisig and spending-limit policies. About 50 lines. `admin()` reads the stored admin with `unwrap_unchecked`, and `set_admin` requires no authorization while no admin is stored; the factory's constructor stores one. | Explicit dependency review: read in full |
 | Passkey SDK | `packages/passkey-sdk/`: `src/perch/` (statement encodings, recovery builders, document helpers, proving), `src/policyDoc/`, WebAuthn parsing, auth-entry signing | Nido integration |
@@ -237,6 +237,8 @@ specification intends:
    (F7)? `create_and_enroll` signs the same message under
    `nido/bind-enroll/v1`: can either entry point's signature serve the
    other, and does the account's one assertion bind the whole setup (F8)?
+   Can anyone but the fee account have the factory approve from it, or
+   aim that allowance anywhere but the new account (F9)?
 5. **Deployment.** `perch.TESTNET` is checked against Perch's manifest in a
    test, and the manifest against the chain by Perch's `verify-deployment.sh`.
    Is that enough, and should a `PUBLIC_PERCH_DEPLOYMENT` override be checked

@@ -208,9 +208,10 @@ export async function fetchSpendingLimit(
   }
 }
 
-/** Resolve a canonical contract name via the on-chain registry. The factory
- *  uses this same lookup; the frontend mirrors it so SDK helpers can resolve
- *  policy and verifier addresses without going through the factory.
+/** Resolve a canonical contract name via the on-chain registry, so SDK
+ *  helpers can resolve policy and verifier addresses without going through
+ *  the factory. Factories before nido-factory 0.2.1 used this same lookup for
+ *  an unpinned verifier; 0.2.1 and later consult no registry.
  *
  *  Delegates to the SDK's `fetchRegistryAddress` (single source of truth for
  *  registry routing + hardcoded fallbacks), pinned to this frontend's

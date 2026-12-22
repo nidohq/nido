@@ -143,8 +143,7 @@ Before using a manifest:
    WebAuthn verifier pinned, and `MANAGER`, if set, as the address that must
    authorize every `create_account` (none by default; testnet keeps none, so
    creation stays permissionless there). All three are constructor
-   arguments. From the first account on, the registry is off the
-   account-creation path (F5).
+   arguments, and the factory consults no registry for any of them (F5).
 5. Read the verifier pin, the manager, and the account hash the factory
    deploys (`account_wasm_hash`) back, and check the hash against the
    manifest.
@@ -176,7 +175,12 @@ Not done by the script:
    to repoint the registry's `factory` name (`scripts/deploy-registry.sh`
    deploys a registry instance and registers names). The wallet uses the
    deployment's factory, so the registry name matters only to builds without
-   one and to off-chain discovery.
+   one and to off-chain discovery. **Wallet first:** before a factory at
+   0.2.1 or later is served by either route (a `PUBLIC_PERCH_DEPLOYMENT`
+   change or a registry `factory` repoint), the wallet build that reads
+   `create_and_enroll_version` must be live in production, because an older
+   wallet sends the five-argument `create_and_enroll`, a 0.2.1 factory
+   refuses it, and account creation fails.
 9. For one-step setup, have the admin pin the network's fee budget:
    `pin_fee_budget(<perch-fee-budget>)`. The script does not, so until then
    `fee_budget()` is none, `create_and_enroll` is refused, and the wallet
@@ -272,6 +276,10 @@ admin's authorization, then calls the factory's `upgrade`. A dispatch is a
 dry run until `dry_run` is cleared, and it runs in the `testnet-upgrade`
 environment.
 
+**Wallet first.** Upgrading a factory in place to 0.2.1 or later serves it
+to the wallet too, so the ordering rule in §2.2 step 8 applies before the
+dispatch.
+
 **One-time setup.** Already on chain, from Perch's
 [`scripts/bootstrap-registry.sh`](https://github.com/stellar-registry/perch/blob/main/scripts/bootstrap-registry.sh)
 (its step 8, `create-author --project nido` and `names --project nido`):
@@ -318,7 +326,7 @@ Who can change what Nido's users depend on, at this revision:
 | Which accounts are created | The manager, if one is set | Its authorization of each `create_account` or `create_and_enroll` | None | Factory event `account_created` |
 | Whose passkey an account gets | Only the holder of that account's setup key | The setup key's signature over the passkey (F6) | n/a | `account_created` carries the setup key and passkey |
 | An existing account's code, rules, or verifier | Only that account | Its own `schedule_upgrade` / `execute_upgrade` and `apply_doc` | Seven days for an upgrade (U1) | The account's own events |
-| The registry's `verifier` and `factory` names, and the registry itself | The registry owner key | The registry's own entry points | None in Nido's control | Registry address changes (B2). Off the account-creation path for a pinned factory (F5) |
+| The registry's `verifier` and `factory` names, and the registry itself | The registry owner key | The registry's own entry points | None in Nido's control | Registry address changes (B2). Off the account-creation path: the factory consults no registry (F5) |
 | The name service (`contracts/name-registry`) | Name-registry admin | `admin-sep` `set_admin` / `upgrade` | None: its `upgrade` takes effect at once | Its admin and wasm hash (B2) |
 | Nido's pre-Perch policies | Each policy's admin | `admin-sep` `set_admin` / `upgrade` | None | D6 decides whether they stay |
 | Perch's verifier, controller, pool, adapter, compiler, and policies | Nobody: no admin, no upgrade entry point | A new deployment at a new address | n/a | Perch's manifest |
