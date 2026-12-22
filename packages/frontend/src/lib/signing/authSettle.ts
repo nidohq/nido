@@ -225,7 +225,8 @@ export function rpcSettleChain(server = new rpc.Server(RPC_URL)): SettleChain {
   };
 }
 
-const PENDING_KEY = (account: string) => `nido:sign-pending-auth:${account}`;
+/** The storage key of `account`'s pending authorization. */
+export const pendingAuthKey = (account: string) => `nido:sign-pending-auth:${account}`;
 
 /** How long a pending authorization whose use could not be read keeps
  *  blocking the request it was made for. */
@@ -245,18 +246,21 @@ export interface PendingAuth {
  *  whose outcome is not yet known to be final, so that any sign request for
  *  the account waits for it, in any window: the store is the account
  *  origin's `localStorage`. Storing the same authorization again (to add its
- *  transaction's hash) keeps its `createdAt`. */
+ *  transaction's hash) keeps its `createdAt`. An account has one pending
+ *  authorization at a time: while another one is stored, nothing is written
+ *  and the result is `false`. */
 export function stashPendingAuth(
   request: string,
   auth: SignedAuth,
   hash: string | null,
   store: Storage = localStorage,
   now: number = Date.now(),
-): void {
+): boolean {
   const stored = loadPendingAuth(auth.account, store);
-  const createdAt = stored && stored.auth.nonce === auth.nonce ? stored.createdAt : now;
+  if (stored && stored.auth.nonce !== auth.nonce) return false;
+  const createdAt = stored ? stored.createdAt : now;
   store.setItem(
-    PENDING_KEY(auth.account),
+    pendingAuthKey(auth.account),
     JSON.stringify({
       request,
       account: auth.account,
@@ -266,10 +270,11 @@ export function stashPendingAuth(
       createdAt,
     }),
   );
+  return true;
 }
 
 export function loadPendingAuth(account: string, store: Storage = localStorage): PendingAuth | null {
-  const raw = store.getItem(PENDING_KEY(account));
+  const raw = store.getItem(pendingAuthKey(account));
   if (!raw) return null;
   try {
     const v = JSON.parse(raw) as {
@@ -291,8 +296,10 @@ export function loadPendingAuth(account: string, store: Storage = localStorage):
   }
 }
 
-export function clearPendingAuth(account: string, store: Storage = localStorage): void {
-  store.removeItem(PENDING_KEY(account));
+/** Forget `auth` as its account's pending authorization. Another
+ *  authorization stored for the account is left in place. */
+export function clearPendingAuth(auth: SignedAuth, store: Storage = localStorage): void {
+  if (loadPendingAuth(auth.account, store)?.auth.nonce === auth.nonce) store.removeItem(pendingAuthKey(auth.account));
 }
 
 /**

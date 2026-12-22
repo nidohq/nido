@@ -157,6 +157,51 @@ test.describe('@fast sign: approving again after a failed attempt', () => {
     expect(await page.evaluate(() => sessionStorage.getItem('nido:signreq:req1'))).not.toBeNull();
   });
 
+  /** Open `/sign/?req=req1` with nothing pending for the account. */
+  async function openIdle(page: import('@playwright/test').Page) {
+    await page.goto(`${ORIGIN}/account/`, { waitUntil: 'load' });
+    await seedCredential(page, ACCOUNT, SEED_HEX, 'default');
+    await page.evaluate((req) => sessionStorage.setItem('nido:signreq:req1', req), JSON.stringify(REQUEST));
+    await page.goto(`${ORIGIN}/sign/?req=req1`, { waitUntil: 'load' });
+    await expect(page.locator('#approve')).toBeEnabled();
+  }
+  const OTHER_WINDOWS_RECORD = JSON.stringify({
+    request: 'req0',
+    account: ACCOUNT,
+    nonce: '42',
+    expirationLedger: EXPIRES,
+    hash: null,
+    createdAt: Date.now(),
+  });
+
+  test('a window that was already open waits once another window has an approval pending', async ({ page }) => {
+    await fakeRpc(page, { tip: 1_010, consumed: false });
+    await openIdle(page);
+
+    const other = await page.context().newPage();
+    await fakeRpc(other, { tip: 1_010, consumed: false });
+    await other.goto(`${ORIGIN}/account/`, { waitUntil: 'load' });
+    await other.evaluate(([key, record]) => localStorage.setItem(key, record), [PENDING_KEY, OTHER_WINDOWS_RECORD]);
+
+    await expect(page.locator('#error-box')).toContainText(`can still be used until ledger ${EXPIRES}`);
+    await expect(page.locator('#approve')).toBeDisabled();
+    await expect(page.locator('#cancel')).toBeVisible();
+  });
+
+  test('clicking Approve while the account has an approval pending waits instead of signing', async ({ page }) => {
+    await fakeRpc(page, { tip: 1_010, consumed: false });
+    await openIdle(page);
+    // Written from this window, which gets no storage event for it: the
+    // page learns of it only when Approve is clicked.
+    await page.evaluate(([key, record]) => localStorage.setItem(key, record), [PENDING_KEY, OTHER_WINDOWS_RECORD]);
+    await expect(page.locator('#approve')).toBeEnabled();
+
+    await page.locator('#approve').click();
+    await expect(page.locator('#error-box')).toContainText(`can still be used until ledger ${EXPIRES}`);
+    await expect(page.locator('#approve')).toBeDisabled();
+    expect(JSON.parse((await pendingRecord(page))!)).toMatchObject({ request: 'req0', nonce: '42' });
+  });
+
   // Past the expiration and past the last ledger an absent nonce entry still
   // proves anything (expiration - 120 + the 720-ledger minimum TTL).
   const TOO_LATE = EXPIRES + 2_000;

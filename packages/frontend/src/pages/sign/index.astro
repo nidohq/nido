@@ -267,6 +267,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     AuthSettleUndetermined,
     clearPendingAuth,
     loadPendingAuth,
+    pendingAuthKey,
     stashPendingAuth,
     undeterminedAuthReleases,
     waitForAuthToSettle,
@@ -1158,7 +1159,6 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     // so back/forward to `/sign/?req=<id>` can't reload and re-submit it.
     // Only on success — a failed attempt must stay retryable.
     if (reqId) clearSignRequest(reqId);
-    clearPendingAuth(req.account);
     if (req.returnTarget.type === 'dapp') {
       // A dApp return can override the success query (e.g. the session-grant
       // caller sets `?delegation=ok` for delegationHandover.readDelegationReturn).
@@ -1220,6 +1220,8 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     settling = true;
     approve.disabled = true;
     $status.textContent = '';
+    const record = loadPendingAuth(auth.account);
+    const createdAt = record && record.auth.nonce === auth.nonce ? record.createdAt : Date.now();
     const footer = document.querySelector<HTMLElement>('.footer');
     if (footer && collapsed.includes(footer)) {
       footer.classList.remove('hidden');
@@ -1245,14 +1247,12 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     try {
       outcome = await waitForAuthToSettle(auth, { hash, onWait: ({ ledger }) => waiting(ledger) });
     } catch (e) {
-      const stored = loadPendingAuth(auth.account);
       const sameRequest = earlierRequest === undefined;
       if (
         e instanceof AuthSettleUndetermined &&
-        stored &&
-        undeterminedAuthReleases({ expired: e.expired, sameRequest, createdAt: stored.createdAt })
+        undeterminedAuthReleases({ expired: e.expired, sameRequest, createdAt })
       ) {
-        clearPendingAuth(auth.account);
+        clearPendingAuth(auth);
         if (earlierRequest !== undefined) clearSignRequest(earlierRequest);
         release(
           "An earlier attempt's outcome could not be confirmed. Check your account's history to see whether it went through.",
@@ -1265,7 +1265,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       showNotice(`${why} Check your account's history before trying again — retrying could run it twice.`, hash);
       return;
     }
-    clearPendingAuth(auth.account);
+    clearPendingAuth(auth);
     if (outcome.outcome === 'succeeded' && earlierRequest !== undefined) {
       clearSignRequest(earlierRequest);
       release(
@@ -1291,27 +1291,42 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     release(`${failure} Your earlier approval expired unused, so you can approve again.`, null);
   }
 
-  // Any request for this account waits for an earlier attempt's approval
-  // too: this request reloaded, or another one.
-  {
-    const pending = req ? loadPendingAuth(req.account) : null;
-    if (pending) {
-      enterProgressView();
-      if (pending.request === requestIdentity) {
-        void settleBeforeRetry(pending.auth, pending.hash, 'An earlier attempt at this was not confirmed.');
-      } else {
-        void settleBeforeRetry(
-          pending.auth,
-          pending.hash,
-          'An earlier request from this account was not confirmed.',
-          pending.request,
-        );
-      }
+  /** Raised by this page when its signed authorization is not sent because
+   *  the account has another one pending. */
+  class EarlierAuthPending extends Error {}
+
+  /**
+   * Any request for this account waits for an earlier attempt's approval
+   * too: this request reloaded, or another one, from this window or another.
+   * Starts that wait when the account has a pending authorization this
+   * window is not already waiting for, and says whether it did.
+   */
+  function waitForStoredAuth(): boolean {
+    const pending = req && !settling ? loadPendingAuth(req.account) : null;
+    if (!pending) return false;
+    enterProgressView();
+    if (pending.request === requestIdentity) {
+      void settleBeforeRetry(pending.auth, pending.hash, 'An earlier attempt at this was not confirmed.');
+    } else {
+      void settleBeforeRetry(
+        pending.auth,
+        pending.hash,
+        'An earlier request from this account was not confirmed.',
+        pending.request,
+      );
     }
+    return true;
   }
+  waitForStoredAuth();
+  // Another window stored one while this one sat idle with Approve on. A
+  // window in any other state finds it when Approve is clicked.
+  window.addEventListener('storage', (ev) => {
+    if (req && ev.key === pendingAuthKey(req.account) && ev.newValue !== null && !approve.disabled) waitForStoredAuth();
+  });
 
   approve.addEventListener('click', async () => {
     if (reviewPending || reviewRefusal || settling) return;
+    if (waitForStoredAuth()) return;
     approve.disabled = true;
     $err.style.display = 'none';
 
@@ -1352,12 +1367,20 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
           onProgress,
           reviewedInvocationXdr,
           onSigned: (auth) => {
+            if (!stashPendingAuth(requestIdentity, auth, null)) throw new EarlierAuthPending();
             signedAuth = auth;
-            stashPendingAuth(requestIdentity, auth, null);
           },
         });
+        const sent = signedAuth as SignedAuth | null;
+        if (sent) clearPendingAuth(sent);
         returnSuccess(result);
       } catch (err) {
+        if (err instanceof EarlierAuthPending) {
+          closePasskeySheet();
+          exitProgressView();
+          if (!waitForStoredAuth()) approve.disabled = false;
+          return;
+        }
         const e = err as { name?: string; message?: string; code?: string; details?: { hash?: string | null } };
         const msg = e?.message ?? String(err);
         // The transaction failed on the ledger, or its outcome is unknown,
@@ -1372,7 +1395,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
           if (claimName && account) {
             const verdict = await classifyClaim(account, claimName);
             if (verdict.kind === 'own') {
-              clearPendingAuth(reusable.account);
+              clearPendingAuth(reusable);
               settleAlreadyClaimed(verdict.existing);
               return;
             }
@@ -1383,7 +1406,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
           await settleBeforeRetry(reusable, hash, failure);
           return;
         }
-        if (reusable) clearPendingAuth(reusable.account);
+        if (reusable) clearPendingAuth(reusable);
         // A relayer-reported terminal failure is NOT trusted chain evidence, so
         // for a payment it leaves the outcome uncertain and must not re-enable a
         // fresh-payment retry (a lying/faulty relayer could induce a duplicate

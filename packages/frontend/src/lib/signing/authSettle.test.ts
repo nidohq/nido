@@ -224,17 +224,24 @@ describe("pending authorization across a reload", () => {
     stashPendingAuth("req1", AUTH, HASH, store, T0 + HOUR);
     expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req1", auth: AUTH, hash: HASH, createdAt: T0 });
     expect(loadPendingAuth(OTHER, store)).toBeNull();
-    clearPendingAuth(OTHER, store);
+    clearPendingAuth({ ...AUTH, account: OTHER }, store);
     expect(loadPendingAuth(ACCOUNT, store)).not.toBeNull();
-    clearPendingAuth(ACCOUNT, store);
+    clearPendingAuth(AUTH, store);
     expect(loadPendingAuth(ACCOUNT, store)).toBeNull();
   });
 
-  it("dates a later authorization of the account from its own first write", () => {
+  it("keeps one pending authorization per account: another one neither replaces nor removes it", () => {
     const store = memoryStore();
-    stashPendingAuth("req1", AUTH, null, store, T0);
-    stashPendingAuth("req2", { ...AUTH, nonce: 43n }, null, store, T0 + HOUR);
-    expect(loadPendingAuth(ACCOUNT, store)?.createdAt).toBe(T0 + HOUR);
+    const later: SignedAuth = { ...AUTH, nonce: 43n };
+    expect(stashPendingAuth("req1", AUTH, null, store, T0)).toBe(true);
+    expect(stashPendingAuth("req2", later, null, store, T0 + HOUR)).toBe(false);
+    clearPendingAuth(later, store);
+    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req1", auth: AUTH, hash: null, createdAt: T0 });
+    expect(stashPendingAuth("req1", AUTH, HASH, store, T0 + HOUR)).toBe(true);
+
+    clearPendingAuth(AUTH, store);
+    expect(stashPendingAuth("req2", later, null, store, T0 + HOUR)).toBe(true);
+    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req2", auth: later, hash: null, createdAt: T0 + HOUR });
   });
 
   it("treats a record without a creation time as old", () => {
