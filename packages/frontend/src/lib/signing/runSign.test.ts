@@ -89,7 +89,7 @@ describe("runSign", () => {
     }, { reviewedInvocationXdr: "TREE" });
     expect(out).toEqual({ hash: "dapphash" });
     expect(signTransactionXdr).toHaveBeenCalledWith(
-      expect.objectContaining({ txXdr: "RAW", reviewedInvocationXdr: "TREE" }),
+      expect.objectContaining({ txXdr: "RAW", reviewedInvocationXdr: "TREE", signOnly: false }),
     );
   });
   it("dapp raw-xdr, sign-only: returns the signed XDR and submits nothing", async () => {
@@ -101,6 +101,7 @@ describe("runSign", () => {
     }, { reviewedInvocationXdr: "TREE" });
     expect(out).toEqual({ signedXdr: "SIGNEDXDR" });
     expect(relayerSubmitAndConfirm).not.toHaveBeenCalled();
+    expect(signTransactionXdr).toHaveBeenCalledWith(expect.objectContaining({ signOnly: true }));
   });
   it("dapp raw-xdr, sign-only: an account with a fee account uses no fee key", async () => {
     h.path = "fee-account";

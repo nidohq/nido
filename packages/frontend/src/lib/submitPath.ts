@@ -15,7 +15,8 @@
  * Every signing path asks here once per ceremony and threads the answer to
  * the simulation source and the submit, so the two always agree. On every
  * path the signed authorization is valid for the SDK's
- * `DEFAULT_EXPIRATION_OFFSET` ledgers. A dApp's raw transaction signed on `/sign/` takes the
+ * `DEFAULT_EXPIRATION_OFFSET` ledgers, plus an allowance for each further
+ * passkey prompt (`ceremonyExpirationOffset`). A dApp's raw transaction signed on `/sign/` takes the
  * same path as the account's own actions (`signing/runSign.ts`).
  */
 

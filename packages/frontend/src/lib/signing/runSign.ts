@@ -62,8 +62,8 @@ export async function runSign(req: SignRequest, hooks?: RunSignHooks): Promise<R
   };
 
   // Asked once, for the submit. In `sign-only` mode the signed XDR leaves
-  // Nido for the dApp, which submits it however it likes, so no fee account
-  // is asked for.
+  // Nido for the dApp, which submits it however it likes, so it gets the
+  // sign-only expiration and no fee account is asked for.
   const signOnly = req.submitMode === "sign-only";
   const path = signOnly ? "relayer" : submitPathFor(req.account);
   const payer = path === "fee-account" ? enrolledFeeAccount(req.account) : null;
@@ -77,6 +77,7 @@ export async function runSign(req: SignRequest, hooks?: RunSignHooks): Promise<R
     networkPassphrase,
     reviewedInvocationXdr: hooks.reviewedInvocationXdr,
     onStatus,
+    signOnly,
     fee: payer
       ? { salt: feePrfSalt(payer), use: (prfOutput) => void (feeKey = feeKeypairFor(payer, prfOutput)) }
       : undefined,
