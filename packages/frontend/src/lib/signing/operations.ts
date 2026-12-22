@@ -204,9 +204,25 @@ export function operationsError(e: unknown): WalletError {
   if (e instanceof SimulationFailed) {
     return walletError(ErrorCode.INVALID_REQUEST, 'simulation-failed', `The call fails in simulation. ${e.message}`);
   }
-  if (e instanceof AuthTreeRefused) return walletError(ErrorCode.INVALID_REQUEST, 'forbidden-invocation', e.message);
+  // Nido refuses such a tree for every dApp: something it cannot do, not a malformed request.
+  if (e instanceof AuthTreeRefused) return walletError(ErrorCode.UNSUPPORTED, 'forbidden-invocation', e.message);
   if (e instanceof LedgerBoundTooNear) return tooNarrow();
   return walletError(ErrorCode.INTERNAL, 'wallet-error', e instanceof Error ? e.message : String(e));
+}
+
+/** The SEP-43 error for a failed {@link previewOperations}. It only reads
+ *  the chain, so a failure that is not one of the refusals is the RPC's
+ *  (`-2`), not the wallet's. */
+export function operationsPreviewError(e: unknown): WalletError {
+  if (e instanceof OperationsRefused || e instanceof SimulationFailed || e instanceof AuthTreeRefused || e instanceof LedgerBoundTooNear) {
+    return operationsError(e);
+  }
+  return walletError(
+    ErrorCode.EXTERNAL_SERVICE,
+    'rpc-unavailable',
+    'Nido could not read the Stellar network to review this request. Try again in a moment.',
+    [e instanceof Error ? e.message : String(e)],
+  );
 }
 
 /** A request ready to approve. */

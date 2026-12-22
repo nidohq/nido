@@ -284,13 +284,11 @@ export class NidoWallet {
       if (outcome.kind !== 'result') return { error: transportError(outcome.kind) };
       const r = parseWindowResult(outcome.search);
       // The window answers with the requestId, and no hand-over, when an
-      // earlier window holds an approval of this same request. That counts
-      // only with this request's hand-over in this app's record: without
-      // it nothing of the request was sent (the window hands a request over
-      // before any of it leaves), and that approval expires unused.
-      if (r?.kind === 'request' && r.requestId === requestId) {
-        return this.store.get(requestId) ? { requestId } : { error: approvalPending() };
-      }
+      // earlier window holds an approval of this same request. Without the
+      // hand-over (taken above, and the only way this id gets a record)
+      // nothing of the request was sent: the window hands a request over
+      // before any of it leaves, and that approval expires unused.
+      if (r?.kind === 'request' && r.requestId === requestId) return { error: approvalPending() };
       if (r?.kind === 'switch-account') {
         this.env.storage.removeItem(ADDRESS_KEY);
         return { error: switchRequested() };

@@ -58,6 +58,7 @@ import {
   endsRequest,
   ledgerBoundProblem,
   operationsError,
+  operationsPreviewError,
   operationsParams,
   operationsPayer,
   operationsSimulationCheck,
@@ -236,6 +237,8 @@ describe('operationsError', () => {
   it("maps each refusal to the dApp's error, and tells which end the request", () => {
     expect(errorReason(operationsError(new SimulationFailed('trap')))).toBe('simulation-failed');
     expect(errorReason(operationsError(new AuthTreeRefused('no')))).toBe('forbidden-invocation');
+    expect(operationsError(new AuthTreeRefused('no')).code).toBe(ErrorCode.UNSUPPORTED);
+    expect(operationsError(new SimulationFailed('trap')).code).toBe(ErrorCode.INVALID_REQUEST);
     expect(errorReason(operationsError(new LedgerBoundTooNear()))).toBe('preconditions-too-narrow');
     expect(errorReason(operationsError(new HandoverUnconfirmed()))).toBe('dapp-unreachable');
     const other = operationsError(new Error('NotAllowedError'));
@@ -243,6 +246,20 @@ describe('operationsError', () => {
     expect(endsRequest(new HandoverUnconfirmed())).toBe(true);
     expect(endsRequest(new SimulationFailed('x'))).toBe(true);
     expect(endsRequest(new Error('NotAllowedError'))).toBe(false);
+  });
+});
+
+describe('operationsPreviewError', () => {
+  it('keeps the refusals, and answers any other preview failure as the RPC\'s (-2)', () => {
+    expect(operationsPreviewError(new SimulationFailed('trap')).code).toBe(ErrorCode.INVALID_REQUEST);
+    expect(operationsPreviewError(new AuthTreeRefused('no')).code).toBe(ErrorCode.UNSUPPORTED);
+    expect(errorReason(operationsPreviewError(new LedgerBoundTooNear()))).toBe('preconditions-too-narrow');
+    const refused = new OperationsRefused({ code: -5, message: 'fee', ext: ['nido:fee-limit'] });
+    expect(operationsPreviewError(refused)).toBe(refused.error);
+    const down = operationsPreviewError(new TypeError('Failed to fetch'));
+    expect(down.code).toBe(ErrorCode.EXTERNAL_SERVICE);
+    expect(errorReason(down)).toBe('rpc-unavailable');
+    expect(down.ext).toContain('Failed to fetch');
   });
 });
 

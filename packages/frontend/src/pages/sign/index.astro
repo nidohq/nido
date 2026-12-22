@@ -279,8 +279,8 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   import { EXPLORER_BASE, latestLedgerSequence } from '../../lib/network.js';
   import { browserOpenerLink, confirmHandover, errorQuery, postResult, requestQuery, type WalletError } from '@nidohq/wallet-sdk';
   import {
-    operationsError,
     operationsParams,
+    operationsPreviewError,
     previewOperations,
     runSubmitOperations,
     type OperationsPreview,
@@ -843,7 +843,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       reviewedInvocationXdr = opsPreview.invocationXdr;
       passReview();
     } catch (e) {
-      refuseOps(operationsError(e));
+      refuseOps(operationsPreviewError(e));
     }
   }
 
@@ -1475,6 +1475,10 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
         // the network. Approve stays off: this request is not signed twice.
         answerOps(requestQuery(preview.requestId));
         $status.textContent = '';
+        // The record stays until the approval is dead or proven used; this
+        // window releases it then, as a reload of the request would.
+        const pending = loadPendingAuth(account);
+        if (pending && pending.auth.nonce === result.auth.nonce) void releaseWhenSettled(pending);
         const why = result.cause instanceof Error ? result.cause.message : String(result.cause);
         const failure = (result.cause as { name?: string } | null)?.name === 'SubmitFailed'
           ? 'This transaction failed on the network.'
