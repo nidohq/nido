@@ -287,6 +287,9 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   const reqId = params.get('req');
   const req: SignRequest | null =
     (reqId ? loadSignRequest(reqId) : null) ?? signRequestFromParams(params, account);
+  // What tells this request from another one for the same account: its id,
+  // or its query string when it was opened through URL parameters.
+  const requestIdentity = reqId ?? window.location.search;
 
   // When the request was loaded from sessionStorage, pull the dapp origin and
   // return URL into the variables validatedOrigin() reads below, so the existing
@@ -1201,19 +1204,32 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
    * it. Keep Approve off and wait (lib/signing/authSettle.ts) until it has
    * expired with its nonce unused, then let the user approve again; if it was
    * used meanwhile, the request went through, so report that instead.
-   * `earlier` is given when `auth` was signed for another sign request than
-   * this page's: this request then waits the same way, and is not reported
-   * as done when that one went through.
+   * `earlierRequest` is given when `auth` was signed for another sign request
+   * than this page's: this request then waits the same way, is not reported
+   * as done when that one went through, and is let through once `auth` has
+   * expired even if whether it was used could not be read. Cancel stays
+   * available throughout.
    */
   async function settleBeforeRetry(
     auth: SignedAuth,
     hash: string | null,
     failure: string,
-    earlier?: { reqId: string | null },
+    earlierRequest?: string,
   ): Promise<void> {
     settling = true;
     approve.disabled = true;
     $status.textContent = '';
+    const footer = document.querySelector<HTMLElement>('.footer');
+    if (footer && collapsed.includes(footer)) {
+      footer.classList.remove('hidden');
+      collapsed = collapsed.filter((el) => el !== footer);
+    }
+    const release = (notice: string, noticeHash: string | null) => {
+      settling = false;
+      exitProgressView();
+      showNotice(notice, noticeHash);
+      approve.disabled = Boolean(reviewPending || reviewRefusal || validate());
+    };
     const waiting = (ledger: number | null) => {
       const left = ledger === null ? null : Math.max(0, auth.expirationLedger - ledger + 1);
       showNotice(
@@ -1228,21 +1244,27 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     try {
       outcome = await waitForAuthToSettle(auth, { hash, onWait: ({ ledger }) => waiting(ledger) });
     } catch (e) {
+      if (earlierRequest !== undefined && e instanceof AuthSettleUndetermined && e.expired) {
+        clearPendingAuth(auth.account);
+        clearSignRequest(earlierRequest);
+        release(
+          "An earlier attempt's outcome could not be confirmed. Check your account's history to see whether it went through.",
+          hash,
+        );
+        return;
+      }
       // Approve stays off: whether the approval was used is unknown.
       const why = e instanceof AuthSettleUndetermined ? e.message : String(e);
-      showNotice(`${why} Check whether this went through before trying again — retrying could run it twice.`, hash);
+      showNotice(`${why} Check your account's history before trying again — retrying could run it twice.`, hash);
       return;
     }
     clearPendingAuth(auth.account);
-    if (outcome.outcome === 'succeeded' && earlier) {
-      if (earlier.reqId) clearSignRequest(earlier.reqId);
-      settling = false;
-      exitProgressView();
-      showNotice(
+    if (outcome.outcome === 'succeeded' && earlierRequest !== undefined) {
+      clearSignRequest(earlierRequest);
+      release(
         'An earlier request from this account went through. Make sure you still want this one before approving.',
         outcome.hash,
       );
-      approve.disabled = Boolean(reviewPending || reviewRefusal || validate());
       return;
     }
     if (outcome.outcome === 'succeeded') {
@@ -1259,10 +1281,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
       }
       return;
     }
-    settling = false;
-    exitProgressView();
-    showNotice(`${failure} Your earlier approval expired unused, so you can approve again.`, null);
-    approve.disabled = Boolean(reviewPending || reviewRefusal || validate());
+    release(`${failure} Your earlier approval expired unused, so you can approve again.`, null);
   }
 
   // Any request for this account waits for an earlier attempt's approval
@@ -1271,14 +1290,14 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
     const pending = req ? loadPendingAuth(req.account) : null;
     if (pending) {
       enterProgressView();
-      if (pending.reqId !== null && pending.reqId === reqId) {
+      if (pending.request === requestIdentity) {
         void settleBeforeRetry(pending.auth, pending.hash, 'An earlier attempt at this was not confirmed.');
       } else {
         void settleBeforeRetry(
           pending.auth,
           pending.hash,
           'An earlier request from this account was not confirmed.',
-          { reqId: pending.reqId },
+          pending.request,
         );
       }
     }
@@ -1327,7 +1346,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
           reviewedInvocationXdr,
           onSigned: (auth) => {
             signedAuth = auth;
-            stashPendingAuth(reqId, auth, null);
+            stashPendingAuth(requestIdentity, auth, null);
           },
         });
         returnSuccess(result);
@@ -1341,7 +1360,7 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
         const reusable = signedAuth as SignedAuth | null;
         if (reusable && signedAuthMayBeReused(err)) {
           const hash = e.details?.hash ?? null;
-          stashPendingAuth(reqId, reusable, hash);
+          stashPendingAuth(requestIdentity, reusable, hash);
           closePasskeySheet();
           if (claimName && account) {
             const verdict = await classifyClaim(account, claimName);

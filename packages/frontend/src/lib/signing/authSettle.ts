@@ -116,11 +116,15 @@ export type SettleOutcome =
   /** The action went through, in the transaction `hash` when it was found. */
   | { outcome: "succeeded"; hash: string | null };
 
-/** The authorization's fate could not be established. */
+/** The authorization's fate could not be established. `expired` is true
+ *  when a read showed the ledger past its expiration, so it can no longer be
+ *  used, and only whether it was used is unknown. */
 export class AuthSettleUndetermined extends Error {
-  constructor(message: string) {
+  readonly expired: boolean;
+  constructor(message: string, expired: boolean) {
     super(message);
     this.name = "AuthSettleUndetermined";
+    this.expired = expired;
   }
 }
 
@@ -174,10 +178,10 @@ export async function waitForAuthToSettle(
       return { outcome: "succeeded", hash: found ?? null };
     }
     if (s.kind === "undetermined") {
-      throw new AuthSettleUndetermined("The approval expired before Nido could check whether it was used.");
+      throw new AuthSettleUndetermined("The approval expired before Nido could check whether it was used.", true);
     }
   }
-  throw new AuthSettleUndetermined("Nido could not read the network to check whether the approval was used.");
+  throw new AuthSettleUndetermined("Nido could not read the network to check whether the approval was used.", false);
 }
 
 /** Does `envelope` carry `auth` (the account's credentials, with its nonce)? */
@@ -225,35 +229,36 @@ const PENDING_KEY = (account: string) => `nido:sign-pending-auth:${account}`;
 
 /** Remember, for `auth`'s account, a signed authorization that was sent and
  *  whose outcome is not yet known to be final, so that any sign request for
- *  the account waits for it. `reqId` is the sign request it was made for. */
+ *  the account waits for it. `request` identifies the sign request it was
+ *  made for: its id, or the page's query string for a request without one. */
 export function stashPendingAuth(
-  reqId: string | null,
+  request: string,
   auth: SignedAuth,
   hash: string | null,
   store: Storage = sessionStorage,
 ): void {
   store.setItem(
     PENDING_KEY(auth.account),
-    JSON.stringify({ reqId, account: auth.account, nonce: auth.nonce.toString(), expirationLedger: auth.expirationLedger, hash }),
+    JSON.stringify({ request, account: auth.account, nonce: auth.nonce.toString(), expirationLedger: auth.expirationLedger, hash }),
   );
 }
 
 export function loadPendingAuth(
   account: string,
   store: Storage = sessionStorage,
-): { reqId: string | null; auth: SignedAuth; hash: string | null } | null {
+): { request: string; auth: SignedAuth; hash: string | null } | null {
   const raw = store.getItem(PENDING_KEY(account));
   if (!raw) return null;
   try {
     const v = JSON.parse(raw) as {
-      reqId: string | null;
+      request: string;
       account: string;
       nonce: string;
       expirationLedger: number;
       hash: string | null;
     };
     return {
-      reqId: v.reqId ?? null,
+      request: String(v.request),
       auth: { account: v.account, nonce: BigInt(v.nonce), expirationLedger: Number(v.expirationLedger) },
       hash: v.hash ?? null,
     };

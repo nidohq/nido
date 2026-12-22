@@ -180,14 +180,18 @@ describe("waitForAuthToSettle", () => {
 
   it("throws when the reads came too late to tell", async () => {
     const c = chain([{ ledger: 2_000, present: false }], { minTemporaryTtl: async () => 16 });
-    await expect(waitForAuthToSettle(AUTH, { chain: c, sleep: noSleep })).rejects.toBeInstanceOf(AuthSettleUndetermined);
+    const err = await waitForAuthToSettle(AUTH, { chain: c, sleep: noSleep }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AuthSettleUndetermined);
+    // Ledger 2000 is past the expiration (1020): the authorization is dead.
+    expect((err as AuthSettleUndetermined).expired).toBe(true);
   });
 
   it("throws when the chain cannot be read", async () => {
     const c = chain([new Error("rpc down")]);
-    await expect(waitForAuthToSettle(AUTH, { chain: c, sleep: noSleep, maxAttempts: 3 })).rejects.toBeInstanceOf(
-      AuthSettleUndetermined,
-    );
+    const err = await waitForAuthToSettle(AUTH, { chain: c, sleep: noSleep, maxAttempts: 3 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AuthSettleUndetermined);
+    // No read succeeded, so nothing shows the authorization has expired.
+    expect((err as AuthSettleUndetermined).expired).toBe(false);
     expect(c.readNonce).toHaveBeenCalledTimes(3);
   });
 });
@@ -210,19 +214,14 @@ describe("pending authorization across a reload", () => {
   it("keeps the authorization, its request and hash per account until cleared", () => {
     const store = memoryStore();
     stashPendingAuth("req1", AUTH, null, store);
-    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ reqId: "req1", auth: AUTH, hash: null });
+    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req1", auth: AUTH, hash: null });
     stashPendingAuth("req1", AUTH, HASH, store);
-    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ reqId: "req1", auth: AUTH, hash: HASH });
+    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req1", auth: AUTH, hash: HASH });
     expect(loadPendingAuth(OTHER, store)).toBeNull();
     clearPendingAuth(OTHER, store);
     expect(loadPendingAuth(ACCOUNT, store)).not.toBeNull();
     clearPendingAuth(ACCOUNT, store);
     expect(loadPendingAuth(ACCOUNT, store)).toBeNull();
   });
-
-  it("keeps an authorization made for a request without an id", () => {
-    const store = memoryStore();
-    stashPendingAuth(null, AUTH, HASH, store);
-    expect(loadPendingAuth(ACCOUNT, store)).toEqual({ reqId: null, auth: AUTH, hash: HASH });
   });
 });

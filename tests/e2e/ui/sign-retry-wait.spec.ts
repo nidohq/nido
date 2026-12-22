@@ -1,6 +1,6 @@
 import { test, expect, SEED_HEX } from '../../support/fixtures';
 import { seedCredential } from '../../support/auth/seed';
-import { StrKey, xdr } from '@stellar/stellar-sdk';
+import { Account, Address, Networks, Operation, StrKey, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
 
 // After a submit that failed on the ledger (or whose outcome is unknown),
 // /sign/ keeps Approve off until the earlier signed authorization has expired
@@ -70,6 +70,10 @@ async function fakeRpc(page: import('@playwright/test').Page, chain: { tip: numb
   });
 }
 
+const PENDING_KEY = `nido:sign-pending-auth:${ACCOUNT}`;
+const pendingRecord = (page: import('@playwright/test').Page) =>
+  page.evaluate((key) => sessionStorage.getItem(key), PENDING_KEY);
+
 /** Open `/sign/?req=req1` with an earlier signed authorization of the
  *  account still pending, made for the sign request `earlierReqId`. */
 async function openAfterFailedAttempt(page: import('@playwright/test').Page, earlierReqId = 'req1') {
@@ -83,7 +87,7 @@ async function openAfterFailedAttempt(page: import('@playwright/test').Page, ear
     },
     [
       JSON.stringify(REQUEST),
-      JSON.stringify({ reqId: earlierReqId, account: ACCOUNT, nonce: '42', expirationLedger: EXPIRES, hash: null }),
+      JSON.stringify({ request: earlierReqId, account: ACCOUNT, nonce: '42', expirationLedger: EXPIRES, hash: null }),
       ACCOUNT,
       earlierReqId,
     ],
@@ -99,6 +103,8 @@ test.describe('@fast sign: approving again after a failed attempt', () => {
 
     await expect(page.locator('#error-box')).toContainText(`can still be used until ledger ${EXPIRES}`);
     await expect(page.locator('#approve')).toBeDisabled();
+    await expect(page.locator('#cancel')).toBeVisible();
+    await expect(page.locator('#cancel')).toBeEnabled();
     chain.tip = EXPIRES; // still valid through its expiration ledger
     await page.waitForTimeout(3_000);
     await expect(page.locator('#approve')).toBeDisabled();
@@ -106,7 +112,7 @@ test.describe('@fast sign: approving again after a failed attempt', () => {
     chain.tip = EXPIRES + 1;
     await expect(page.locator('#error-box')).toContainText('expired unused, so you can approve again', { timeout: 10_000 });
     await expect(page.locator('#approve')).toBeEnabled();
-    expect(await page.evaluate((a) => sessionStorage.getItem(`nido:sign-pending-auth:${a}`), ACCOUNT)).toBeNull();
+    expect(await pendingRecord(page)).toBeNull();
   });
 
   test('an earlier approval that was used meanwhile reports the request as done', async ({ page }) => {
@@ -145,5 +151,77 @@ test.describe('@fast sign: approving again after a failed attempt', () => {
     expect(new URL(page.url()).pathname).toBe('/sign/');
     expect(await page.evaluate(() => sessionStorage.getItem('nido:signreq:req0'))).toBeNull();
     expect(await page.evaluate(() => sessionStorage.getItem('nido:signreq:req1'))).not.toBeNull();
+  });
+
+  // Past the expiration and past the last ledger an absent nonce entry still
+  // proves anything (expiration - 120 + the 720-ledger minimum TTL).
+  const TOO_LATE = EXPIRES + 2_000;
+
+  test('a new request is let through once an earlier approval has expired, even when its use could not be read', async ({ page }) => {
+    await fakeRpc(page, { tip: TOO_LATE, consumed: false });
+    await openAfterFailedAttempt(page, 'req0');
+
+    await expect(page.locator('#error-box')).toContainText("An earlier attempt's outcome could not be confirmed", { timeout: 10_000 });
+    await expect(page.locator('#approve')).toBeEnabled();
+    await expect(page.locator('#cancel')).toBeVisible();
+    expect(await pendingRecord(page)).toBeNull();
+    expect(await page.evaluate(() => sessionStorage.getItem('nido:signreq:req0'))).toBeNull();
+  });
+
+  test('the same request stays blocked, with Cancel, when its expired approval\'s use could not be read', async ({ page }) => {
+    await fakeRpc(page, { tip: TOO_LATE, consumed: false });
+    await openAfterFailedAttempt(page);
+
+    await expect(page.locator('#error-box')).toContainText("Check your account's history before trying again", { timeout: 10_000 });
+    await expect(page.locator('#approve')).toBeDisabled();
+    await expect(page.locator('#cancel')).toBeVisible();
+    await expect(page.locator('#cancel')).toBeEnabled();
+    expect(await pendingRecord(page)).not.toBeNull();
+
+    await page.locator('#cancel').click();
+    await page.waitForURL((url) => url.pathname === '/account/', { timeout: 10_000 });
+  });
+
+  test('a reloaded request without an id is the same request: an approval used meanwhile is not offered again', async ({ page }) => {
+    const chain = { tip: 1_010, consumed: false };
+    await fakeRpc(page, chain);
+    const tx = new TransactionBuilder(new Account('GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7', '1'), {
+      fee: '100',
+      networkPassphrase: Networks.TESTNET,
+    })
+      .addOperation(
+        Operation.invokeContractFunction({
+          contract: 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
+          function: 'transfer',
+          args: [Address.fromString(ACCOUNT).toScVal()],
+        }),
+      )
+      .setTimeout(0)
+      .build();
+    const search =
+      '?' +
+      new URLSearchParams({
+        kind: 'tx',
+        xdr: tx.toXDR(),
+        dapp: 'https://dapp.example',
+        return: 'https://dapp.example/back',
+      }).toString();
+    await page.goto(`${ORIGIN}/account/`, { waitUntil: 'load' });
+    await seedCredential(page, ACCOUNT, SEED_HEX, 'default');
+    await page.evaluate(
+      ([key, pending]) => sessionStorage.setItem(key, pending),
+      [PENDING_KEY, JSON.stringify({ request: search, account: ACCOUNT, nonce: '42', expirationLedger: EXPIRES, hash: null })],
+    );
+    await page.goto(`${ORIGIN}/sign/${search}`, { waitUntil: 'load' });
+    expect(await page.evaluate(() => window.location.search)).toBe(search);
+    await expect(page.locator('#error-box')).toContainText(`can still be used until ledger ${EXPIRES}`);
+
+    chain.consumed = true;
+    // The mocked RPC lists no transactions, so the hash the dApp needs is not
+    // found: the request is reported as gone through, not offered again.
+    await expect(page.locator('#status')).toContainText('Your approval was used in a transaction that went through', { timeout: 10_000 });
+    await expect(page.locator('#approve')).toBeDisabled();
+    await expect(page.locator('#error-box')).not.toContainText('An earlier request from this account');
+    expect(await pendingRecord(page)).toBeNull();
   });
 });
