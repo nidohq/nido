@@ -521,7 +521,7 @@ export function closeReadsPrf(
 /** F's key where this browser has it, for the record's F: a key this
  *  browser keeps for F, else (prf-v1) the passkey's PRF output, asked for
  *  only when no kept key is F's. */
-async function feeKeyHere(
+export async function feeKeyHere(
   account: string,
   passkey: string,
   record: feeAccount.FeeAccountRecord,

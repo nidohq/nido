@@ -1,7 +1,8 @@
 ---
 // Fees: turn the account's fee account on, see what it holds and what its
-// budget has spent, renew the budget or close it, and after a recovery move
-// it to the new passkey (lib/feeAccount/enroll.ts).
+// budget has spent, renew the budget or close it, move its extra XLM back to
+// the account (lib/feeAccount/sweep.ts), and after a recovery move it to the
+// new passkey (lib/feeAccount/enroll.ts).
 // Only builds that turn the fee account on link here; elsewhere the page
 // says the fee account is not enabled in this build.
 import NidoLayout from '../../layouts/NidoLayout.astro';
@@ -39,6 +40,14 @@ import Icon from '../../components/Icon.astro';
             <dt class="mut">Budget ends</dt><dd id="fees-expires" style="margin:0;"></dd>
           </dl>
         </div>
+        <div id="fees-sweep-confirm" class="alert info" style="margin:14px 0 0;flex-direction:column;align-items:stretch;gap:6px;" hidden>
+          <div id="fees-sweep-moves" style="font-weight:700;font-size:13.5px;"></div>
+          <div id="fees-sweep-stays" style="font-size:12.5px;line-height:1.5;font-weight:500;"></div>
+          <div class="btn-row" style="margin-top:6px;">
+            <button id="fees-sweep-go" type="button" class="btn acc">Move it</button>
+            <button id="fees-sweep-cancel" type="button" class="btn ghost">Cancel</button>
+          </div>
+        </div>
         <div id="fees-progress" class="status mut" style="margin-top:12px;font-size:12.5px;" hidden></div>
         <div class="btn-row" style="margin-top:14px;">
           <button id="fees-move" type="button" class="btn acc" hidden>Move to this passkey</button>
@@ -47,6 +56,8 @@ import Icon from '../../components/Icon.astro';
           <button id="fees-renew" type="button" class="btn acc" hidden>Renew budget</button>
           <button id="fees-close" type="button" class="btn soft" hidden>End the budget for good and stop paying from it</button>
         </div>
+        <button id="fees-sweep" type="button" class="btn soft" style="margin-top:10px;" hidden>Move extra XLM to your Nido</button>
+        <div id="fees-sweep-note" class="mut" style="font-size:12px;margin-top:8px;line-height:1.5;" hidden></div>
       </section>
     </div>
   </div>
@@ -92,9 +103,15 @@ import Icon from '../../components/Icon.astro';
     closedText,
     sweptText,
     payerText,
+    sweepConfirmText,
+    sweepDisabledText,
+    sweepDoneText,
+    sweepProgressText,
+    sweepShown,
     turnOnText,
     type FeeAction,
   } from '../../lib/feeAccount/text.js';
+  import { readSweepPlan, sweepFeeAccount, type SweepPlan } from '../../lib/feeAccount/sweep.js';
   import { relayerEnabled } from '../../lib/relayerClient.js';
   import { toast } from '../../lib/toast.js';
 
@@ -144,6 +161,10 @@ import Icon from '../../components/Icon.astro';
       renew: $('fees-renew'),
       close: $('fees-close'),
     };
+    const sweepButton = $<HTMLButtonElement>('fees-sweep');
+    const sweepGo = $<HTMLButtonElement>('fees-sweep-go');
+    const sweepCancel = $<HTMLButtonElement>('fees-sweep-cancel');
+    const allButtons = [...Object.values(buttons), sweepButton, sweepGo, sweepCancel];
     $('fees-card').hidden = false;
 
     const STEP_TEXT: Record<EnrollStep, string> = {
@@ -162,6 +183,32 @@ import Icon from '../../components/Icon.astro';
     };
 
     let closeProgress: string | null = null;
+    // The sweep the confirmation shows, which is what a confirm sends.
+    let sweepPlan: SweepPlan | null = null;
+    const showSweepConfirm = (shown: boolean) => {
+      $('fees-sweep-confirm').hidden = !shown;
+      sweepButton.hidden = shown || sweepPlan === null;
+    };
+
+    const clearSweep = () => {
+      sweepPlan = null;
+      showSweepConfirm(false);
+      $('fees-sweep-note').hidden = true;
+    };
+
+    async function renderSweep(view: Awaited<ReturnType<typeof readFeeAccountView>>): Promise<void> {
+      clearSweep();
+      if (!sweepShown(view) || !view.record) return;
+      // A failed read leaves the sweep off rather than the whole page.
+      const plan = await readSweepPlan(acct, view.record.feeAccount, view.record.index, chain).catch(() => null);
+      if (!plan) return;
+      sweepPlan = plan;
+      sweepButton.hidden = false;
+      const why = sweepDisabledText(plan);
+      sweepButton.disabled = why !== null;
+      $('fees-sweep-note').textContent = why ?? '';
+      $('fees-sweep-note').hidden = why === null;
+    }
 
     async function render(): Promise<void> {
       const view = await readFeeAccountView(acct, passkey, chain);
@@ -172,6 +219,7 @@ import Icon from '../../components/Icon.astro';
         : 'End the budget for good and stop paying from it';
       const actions = feeActions(view);
       for (const [a, b] of Object.entries(buttons)) b.hidden = !actions.includes(a as FeeAction);
+      await renderSweep(view);
       if (view.toMove > 0) {
         $('fees-state').textContent = MOVE_TEXT.state;
         $('fees-state-detail').textContent = MOVE_TEXT.detail;
@@ -202,7 +250,7 @@ import Icon from '../../components/Icon.astro';
     }
 
     async function run<T>(label: string | ((result: T) => string), work: () => Promise<T>): Promise<void> {
-      for (const b of Object.values(buttons)) b.disabled = true;
+      for (const b of allButtons) b.disabled = true;
       try {
         const result = await work();
         toast({ msg: typeof label === 'string' ? label : label(result), icon: 'check' });
@@ -210,7 +258,8 @@ import Icon from '../../components/Icon.astro';
         toast({ msg: err instanceof Error ? err.message : String(err), icon: 'info', duration: 6000 });
       } finally {
         progress(null);
-        for (const b of Object.values(buttons)) b.disabled = false;
+        clearSweep();
+        for (const b of allButtons) if (b !== sweepButton) b.disabled = false;
         await render().catch(() => undefined);
       }
     }
@@ -259,6 +308,27 @@ import Icon from '../../components/Icon.astro';
               ),
           }),
       );
+    });
+
+    sweepButton.addEventListener('click', () => {
+      if (!sweepPlan || sweepPlan.amount <= 0n) return;
+      const text = sweepConfirmText(sweepPlan);
+      $('fees-sweep-moves').textContent = text.moves;
+      $('fees-sweep-stays').textContent = text.stays;
+      showSweepConfirm(true);
+      sweepGo.focus();
+    });
+    sweepCancel.addEventListener('click', () => {
+      showSweepConfirm(false);
+      sweepButton.focus();
+    });
+    sweepGo.addEventListener('click', () => {
+      const plan = sweepPlan;
+      const record = feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, acct, passkey);
+      if (!plan || !record) return;
+      showSweepConfirm(false);
+      progress(sweepProgressText(closeReadsPrf(acct, passkey, record)));
+      return run(sweepDoneText(plan.amount), () => sweepFeeAccount(acct, passkey, plan.amount, { chain, readPrf }));
     });
 
     await render().catch((err) => {

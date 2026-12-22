@@ -54,8 +54,9 @@ export interface FeeChain {
    *  the call's return value once it has landed. */
   execute(account: string, call: feeAccount.AccountCall, payer: Payer): Promise<xdr.ScVal | undefined>;
   /** Submit `operation` from `fee`, sourced, authorized and paid by F, and
-   *  wait for it to land: its hash. */
-  invokeAs(fee: Keypair, operation: xdr.Operation): Promise<string>;
+   *  wait for it to land: its hash. `checkFee` sees the final fee, in
+   *  stroops, before F signs, and throws to refuse it. */
+  invokeAs(fee: Keypair, operation: xdr.Operation, checkFee?: (fee: bigint) => void): Promise<string>;
 }
 
 /** The native token's `transfer(from, to, amount)`. */
@@ -198,7 +199,7 @@ export function rpcFeeChain(server = new rpc.Server(RPC_URL)): NewAccountChain {
       return landed.status === rpc.Api.GetTransactionStatus.SUCCESS ? landed.returnValue : undefined;
     },
 
-    async invokeAs(fee, operation) {
+    async invokeAs(fee, operation, checkFee) {
       const source = await server.getAccount(fee.publicKey());
       const tx = new TransactionBuilder(new Account(source.accountId(), source.sequenceNumber()), {
         fee: String(FEE_ACCOUNT_INCLUSION_FEE),
@@ -210,7 +211,7 @@ export function rpcFeeChain(server = new rpc.Server(RPC_URL)): NewAccountChain {
       const sim = await server.simulateTransaction(tx);
       if (rpc.Api.isSimulationError(sim)) throw new Error(`Simulation failed: ${sim.error}`);
       if (rpc.Api.isSimulationRestore(sim)) throw new Error('Simulation failed: a ledger entry needs restoring first.');
-      return (await classicSubmitAndPoll(rpc.assembleTransaction(tx, sim).build(), fee, server)).hash;
+      return (await classicSubmitAndPoll(rpc.assembleTransaction(tx, sim).build(), fee, server, checkFee)).hash;
     },
   };
 }

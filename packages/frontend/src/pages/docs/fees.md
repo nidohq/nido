@@ -64,7 +64,15 @@ much of the budget it has spent and when the budget ends. From there you can
 renew a budget that ended or was used up, or close it for good and go back
 to the relayer. Closing also sends the fee account's XLM, above its reserve
 and one call, back to the Nido where this browser has the fee account's key;
-elsewhere the fee account keeps it. A closed budget never refills again;
+elsewhere the fee account keeps it. Without closing anything, "Move extra
+XLM to your Nido" sends the Nido what the fee account holds beyond what it
+needs to keep paying: 0.1 XLM for its next fees on top of its minimum
+balance on the network or, while the budget is live, on top of the 7 XLM a
+refill tops it back up to (which includes that minimum), since a refill would
+otherwise take the difference straight back from the Nido. The page shows what moves and what stays
+before you confirm, and the button is off when there is nothing to move. The
+fee account signs that transfer itself, with the key your passkey gives it,
+as when closing. A closed budget never refills again;
 renewing opens a new one. After a recovery, the new passkey has a new fee account: the Fees page
 moves the budget to it, closing the replaced one first.
 
