@@ -3,9 +3,7 @@
  * rather than per build:
  *
  * - `relayer`: the Channels relayer submits the passkey-signed host function
- *   and pays its fee (`signing/submit.ts` `relayerSubmitAndConfirm`). The
- *   signed authorization leaves the browser, so it is valid for
- *   `RELAYER_EXPIRATION_OFFSET` ledgers only.
+ *   and pays its fee (`signing/submit.ts` `relayerSubmitAndConfirm`).
  * - `classic`: this browser submits over RPC from a Friendbot-funded key it
  *   keeps (`getSubmitter`, `classicSubmitAndPoll`). Testnet builds without a
  *   relayer.
@@ -15,8 +13,9 @@
  *   in a build that turns the fee account on.
  *
  * Every signing path asks here once per ceremony and threads the answer to
- * the simulation source, the signature expiration and the submit, so the
- * three always agree. A dApp's raw transaction signed on `/sign/` takes the
+ * the simulation source and the submit, so the two always agree. On every
+ * path the signed authorization is valid for the SDK's
+ * `DEFAULT_EXPIRATION_OFFSET` ledgers. A dApp's raw transaction signed on `/sign/` takes the
  * same path as the account's own actions (`signing/runSign.ts`).
  */
 

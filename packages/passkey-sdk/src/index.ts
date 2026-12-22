@@ -30,6 +30,8 @@ export {
   operationWithoutAuth,
   credentialAddress,
   DEFAULT_EXPIRATION_OFFSET,
+  MAX_EXPIRATION_OFFSET,
+  expirationOffset,
 } from "./auth.js";
 export type { AuthDigestScheme } from "./auth.js";
 

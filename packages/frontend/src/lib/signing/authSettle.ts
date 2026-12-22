@@ -1,0 +1,259 @@
+/**
+ * After a submit that failed on the ledger, or whose outcome is unknown, the
+ * account's signed authorization may still be used: the failed transaction
+ * published it, and the relayer or the RPC server may hold a copy. Approving
+ * the same action again before that authorization is dead could run it
+ * twice. This module decides when it is dead.
+ *
+ * A signed authorization is dead once the ledger has passed its
+ * `signatureExpirationLedger` and its nonce was never consumed. A consumed
+ * nonce is a temporary ledger entry of the account (`LedgerKeyNonce`) that
+ * the host writes, in a successful transaction only, with a lifetime of at
+ * least `max(expiration, consumedAt + minTemporaryTtl - 1)` ledgers. So
+ * reading the nonce key with `getLedgerEntries` answers the question, as
+ * long as the read is taken while an entry written at any ledger the
+ * authorization could still have been used at would be live
+ * ({@link settlement}).
+ *
+ * A consumed nonce means the action went through in some transaction: the
+ * original (when its hash is known), or another one carrying the same signed
+ * authorization, which is then looked up in the ledger that wrote the nonce.
+ */
+import { Address, FeeBumpTransaction, TransactionBuilder, rpc, xdr, type Transaction, type Operation } from "@stellar/stellar-sdk";
+import { MAX_EXPIRATION_OFFSET, credentialAddress } from "@nidohq/passkey-sdk";
+import { NETWORK_PASSPHRASE, RPC_URL } from "../network.js";
+
+/** The account's signed authorization in a transaction that was sent. */
+export interface SignedAuth {
+  account: string;
+  nonce: bigint;
+  expirationLedger: number;
+}
+
+/** The account's signed authorization in `tx`, or `null` when it carries
+ *  none (not one contract call, or no address credentials for `account`). */
+export function signedAccountAuth(tx: Transaction, account: string): SignedAuth | null {
+  const op = tx.operations[0] as Operation.InvokeHostFunction | undefined;
+  if (tx.operations.length !== 1 || op?.type !== "invokeHostFunction") return null;
+  for (const entry of op.auth ?? []) {
+    const address = credentialAddress(entry);
+    if (!address || Address.fromScAddress(address).toString() !== account) continue;
+    const c = entry.credentials;
+    const creds = c.type === "sorobanCredentialsAddress" ? c.address : xdr.expectUnionVariant(c, "sorobanCredentialsAddressV2").addressV2;
+    return { account, nonce: BigInt(creds.nonce), expirationLedger: creds.signatureExpirationLedger };
+  }
+  return null;
+}
+
+/** The ledger key of `account`'s consumed-nonce entry for `nonce`. */
+export function nonceLedgerKey(account: string, nonce: bigint): xdr.LedgerKey {
+  return xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: Address.fromString(account).toScAddress(),
+      key: xdr.ScVal.scvLedgerKeyNonce(new xdr.ScNonceKey({ nonce: xdr.Int64.fromString(nonce.toString()) })),
+      durability: xdr.ContractDataDurability.temporary,
+    }),
+  );
+}
+
+/** One read of the nonce key, as of ledger `ledger` (the read's own
+ *  `latestLedger`). `consumedAt` is the entry's last-modified ledger. */
+export interface NonceRead {
+  ledger: number;
+  present: boolean;
+  consumedAt?: number;
+}
+
+export type Settlement =
+  /** Still usable, or not yet proven unused: read again. */
+  | { kind: "pending" }
+  /** Expired, and its nonce was never consumed. */
+  | { kind: "unused" }
+  /** Its nonce was consumed: the action went through. */
+  | { kind: "consumed"; ledger?: number }
+  /** The reads came too late to tell. */
+  | { kind: "undetermined" };
+
+/**
+ * What `reads` of the nonce key prove about `auth`.
+ *
+ * - Any read that found the entry: consumed.
+ * - Otherwise the authorization could have been used at any ledger `c` from
+ *   `earliest` (just after the latest absent read taken while it was still
+ *   valid, and never before `expirationLedger - MAX_EXPIRATION_OFFSET + 1`,
+ *   since no signature is built for longer) through `expirationLedger`. An
+ *   entry written at `c` stays live through `c + minTemporaryTtl - 1` and
+ *   through `expirationLedger`, so an absent read at ledger `r` past the
+ *   expiration proves it unused when `r <= earliest + minTemporaryTtl - 1`.
+ *   An absent read past the expiration but later than that cannot tell.
+ */
+export function settlement(auth: SignedAuth, minTemporaryTtl: number, reads: readonly NonceRead[]): Settlement {
+  const found = reads.find((r) => r.present);
+  if (found) return { kind: "consumed", ledger: found.consumedAt };
+  let earliest = auth.expirationLedger - MAX_EXPIRATION_OFFSET + 1;
+  for (const r of reads) if (r.ledger <= auth.expirationLedger) earliest = Math.max(earliest, r.ledger + 1);
+  const after = reads.filter((r) => r.ledger > auth.expirationLedger);
+  if (after.length === 0) return { kind: "pending" };
+  const lastProving = earliest + minTemporaryTtl - 1;
+  return after.some((r) => r.ledger <= lastProving) ? { kind: "unused" } : { kind: "undetermined" };
+}
+
+/** The chain reads {@link waitForAuthToSettle} needs. */
+export interface SettleChain {
+  readNonce(auth: SignedAuth): Promise<NonceRead>;
+  /** The network's minimum lifetime of a temporary entry, in ledgers. */
+  minTemporaryTtl(): Promise<number>;
+  /** The status `getTransaction` reports for `hash`. */
+  transactionStatus(hash: string): Promise<string>;
+  /** The hash of the successful transaction in ledger `ledger` that carries
+   *  `auth`, or `null` when none is found. */
+  findTransaction(auth: SignedAuth, ledger: number): Promise<string | null>;
+}
+
+export type SettleOutcome =
+  /** Dead: approving again cannot run the action twice. */
+  | { outcome: "unused" }
+  /** The action went through, in the transaction `hash` when it was found. */
+  | { outcome: "succeeded"; hash: string | null };
+
+/** The authorization's fate could not be established. */
+export class AuthSettleUndetermined extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AuthSettleUndetermined";
+  }
+}
+
+/**
+ * Read the chain until `auth` is dead or proven used. `hash`, the failed or
+ * unknown submit's own transaction, is checked too: an unknown outcome that
+ * turns out successful settles with it. `onWait` is told the ledger each
+ * read saw. Throws {@link AuthSettleUndetermined} when the reads cannot tell
+ * (they came too late, or kept failing).
+ */
+export async function waitForAuthToSettle(
+  auth: SignedAuth,
+  opts: {
+    hash?: string | null;
+    chain?: SettleChain;
+    onWait?: (info: { ledger: number; expirationLedger: number }) => void;
+    sleep?: (ms: number) => Promise<void>;
+    intervalMs?: number;
+    /** Reads, failed or not, before giving up. */
+    maxAttempts?: number;
+  } = {},
+): Promise<SettleOutcome> {
+  const chain = opts.chain ?? rpcSettleChain();
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const intervalMs = opts.intervalMs ?? 2_000;
+  const maxAttempts = opts.maxAttempts ?? 600;
+  // The original transaction, checked until it is found in either final state.
+  let hash = opts.hash && /^[0-9a-f]{64}$/i.test(opts.hash) ? opts.hash.toLowerCase() : null;
+  const reads: NonceRead[] = [];
+  let minTtl: number | null = null;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) await sleep(intervalMs);
+    try {
+      if (hash) {
+        const status = await chain.transactionStatus(hash);
+        if (status === "SUCCESS") return { outcome: "succeeded", hash };
+        if (status === "FAILED") hash = null;
+      }
+      minTtl ??= await chain.minTemporaryTtl();
+      const read = await chain.readNonce(auth);
+      reads.push(read);
+      opts.onWait?.({ ledger: read.ledger, expirationLedger: auth.expirationLedger });
+    } catch {
+      continue; // a failed read proves nothing; read again
+    }
+    const s = settlement(auth, minTtl, reads);
+    if (s.kind === "unused") return { outcome: "unused" };
+    if (s.kind === "consumed") {
+      const found = s.ledger === undefined ? null : await chain.findTransaction(auth, s.ledger).catch(() => null);
+      return { outcome: "succeeded", hash: found ?? null };
+    }
+    if (s.kind === "undetermined") {
+      throw new AuthSettleUndetermined("The approval expired before Nido could check whether it was used.");
+    }
+  }
+  throw new AuthSettleUndetermined("Nido could not read the network to check whether the approval was used.");
+}
+
+/** Does `envelope` carry `auth` (the account's credentials, with its nonce)? */
+function carries(envelope: xdr.TransactionEnvelope, auth: SignedAuth): boolean {
+  const parsed = TransactionBuilder.fromXdr(envelope, NETWORK_PASSPHRASE);
+  const tx = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed;
+  return signedAccountAuth(tx, auth.account)?.nonce === auth.nonce;
+}
+
+/** {@link SettleChain} over Soroban RPC. */
+export function rpcSettleChain(server = new rpc.Server(RPC_URL)): SettleChain {
+  return {
+    async readNonce(auth) {
+      const res = await server.getLedgerEntries(nonceLedgerKey(auth.account, auth.nonce));
+      const entry = res.entries[0];
+      return { ledger: res.latestLedger, present: Boolean(entry), consumedAt: entry?.lastModifiedLedgerSeq };
+    },
+    async minTemporaryTtl() {
+      const key = xdr.LedgerKey.configSetting(
+        new xdr.LedgerKeyConfigSetting({ configSettingId: xdr.ConfigSettingId.configSettingStateArchival }),
+      );
+      const entry = (await server.getLedgerEntries(key)).entries[0];
+      if (!entry) throw new Error("The network's state archival settings are not readable.");
+      const setting = xdr.expectUnionVariant(entry.val, "configSetting").configSetting;
+      return xdr.expectUnionVariant(setting, "configSettingStateArchival").stateArchivalSettings.minTemporaryTtl;
+    },
+    async transactionStatus(hash) {
+      return (await server.getTransaction(hash)).status;
+    },
+    async findTransaction(auth, ledger) {
+      let page = await server.getTransactions({ startLedger: ledger, pagination: { limit: 200 } });
+      for (;;) {
+        for (const t of page.transactions) {
+          if (t.ledger > ledger) return null;
+          if (t.status === "SUCCESS" && carries(t.envelopeXdr, auth)) return t.txHash;
+        }
+        if (page.transactions.length === 0) return null;
+        page = await server.getTransactions({ pagination: { cursor: page.cursor, limit: 200 } });
+      }
+    },
+  };
+}
+
+const PENDING_KEY = (reqId: string) => `nido:sign-pending-auth:${reqId}`;
+
+/** Remember, for the sign request `reqId`, a signed authorization whose
+ *  submit failed, so a reload of the page waits for it as well. */
+export function stashPendingAuth(
+  reqId: string,
+  auth: SignedAuth,
+  hash: string | null,
+  store: Storage = sessionStorage,
+): void {
+  store.setItem(
+    PENDING_KEY(reqId),
+    JSON.stringify({ account: auth.account, nonce: auth.nonce.toString(), expirationLedger: auth.expirationLedger, hash }),
+  );
+}
+
+export function loadPendingAuth(
+  reqId: string,
+  store: Storage = sessionStorage,
+): { auth: SignedAuth; hash: string | null } | null {
+  const raw = store.getItem(PENDING_KEY(reqId));
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as { account: string; nonce: string; expirationLedger: number; hash: string | null };
+    return {
+      auth: { account: v.account, nonce: BigInt(v.nonce), expirationLedger: Number(v.expirationLedger) },
+      hash: v.hash ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingAuth(reqId: string, store: Storage = sessionStorage): void {
+  store.removeItem(PENDING_KEY(reqId));
+}

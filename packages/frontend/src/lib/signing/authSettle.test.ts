@@ -1,0 +1,218 @@
+import { describe, expect, it, vi } from "vitest";
+import { Account, Address, Networks, Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import {
+  AuthSettleUndetermined,
+  clearPendingAuth,
+  loadPendingAuth,
+  nonceLedgerKey,
+  settlement,
+  signedAccountAuth,
+  stashPendingAuth,
+  waitForAuthToSettle,
+  type NonceRead,
+  type SettleChain,
+  type SignedAuth,
+} from "./authSettle";
+
+const ACCOUNT = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+const OTHER = "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA";
+const SOURCE = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7";
+const AUTH: SignedAuth = { account: ACCOUNT, nonce: 42n, expirationLedger: 1_020 };
+const HASH = "ab".repeat(32);
+
+function txAuthorizedBy(address: string, nonce: bigint, expiration: number) {
+  const call = new xdr.InvokeContractArgs({
+    contractAddress: Address.fromString(OTHER).toScAddress(),
+    functionName: "transfer",
+    args: [],
+  });
+  const entry = new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+      new xdr.SorobanAddressCredentials({
+        address: Address.fromString(address).toScAddress(),
+        nonce,
+        signatureExpirationLedger: expiration,
+        signature: xdr.ScVal.scvSymbol("signed"),
+      }),
+    ),
+    rootInvocation: new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(call),
+      subInvocations: [],
+    }),
+  });
+  return new TransactionBuilder(new Account(SOURCE, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+    .addOperation(
+      Operation.invokeHostFunction({ func: xdr.HostFunction.hostFunctionTypeInvokeContract(call), auth: [entry] }),
+    )
+    .setTimeout(0)
+    .build();
+}
+
+describe("signedAccountAuth", () => {
+  it("reads the account's nonce and expiration from the signed transaction", () => {
+    expect(signedAccountAuth(txAuthorizedBy(ACCOUNT, 42n, 1_020), ACCOUNT)).toEqual(AUTH);
+  });
+
+  it("is null when the transaction carries no authorization of the account", () => {
+    expect(signedAccountAuth(txAuthorizedBy(OTHER, 42n, 1_020), ACCOUNT)).toBeNull();
+  });
+});
+
+describe("nonceLedgerKey", () => {
+  it("is the account's temporary LedgerKeyNonce entry", () => {
+    const key = xdr.expectUnionVariant(nonceLedgerKey(ACCOUNT, 42n), "contractData").contractData;
+    expect(Address.fromScAddress(key.contract).toString()).toBe(ACCOUNT);
+    expect(key.durability).toBe(xdr.ContractDataDurability.temporary);
+    expect(xdr.expectUnionVariant(key.key, "scvLedgerKeyNonce").nonceKey.nonce).toBe(42n);
+  });
+});
+
+describe("settlement", () => {
+  const absent = (ledger: number): NonceRead => ({ ledger, present: false });
+
+  it("is consumed as soon as a read finds the nonce", () => {
+    expect(settlement(AUTH, 720, [absent(1_010), { ledger: 1_012, present: true, consumedAt: 1_011 }])).toEqual({
+      kind: "consumed",
+      ledger: 1_011,
+    });
+  });
+
+  it("stays pending while the authorization is still valid", () => {
+    expect(settlement(AUTH, 720, [absent(1_005), absent(1_019), absent(1_020)])).toEqual({ kind: "pending" });
+  });
+
+  it("is unused once a read past the expiration finds no nonce", () => {
+    expect(settlement(AUTH, 720, [absent(1_005), absent(1_021)])).toEqual({ kind: "unused" });
+    // No read while it was valid: it was built at most 120 ledgers before it
+    // expires, and a nonce written then would still be live.
+    expect(settlement(AUTH, 720, [absent(1_021)])).toEqual({ kind: "unused" });
+  });
+
+  it("cannot tell from a read later than a consumed nonce is sure to live", () => {
+    // A nonce consumed at 901 lives through 916 when temporary entries live 16 ledgers.
+    expect(settlement(AUTH, 16, [absent(1_021)])).toEqual({ kind: "undetermined" });
+    // A read at 1_015 rules out 901..1_015, so one at 1_021 covers the rest.
+    expect(settlement(AUTH, 16, [absent(1_015), absent(1_021)])).toEqual({ kind: "unused" });
+    expect(settlement(AUTH, 16, [absent(1_015), absent(1_040)])).toEqual({ kind: "undetermined" });
+  });
+});
+
+/** A chain whose nonce reads come from `reads`, in order (an `Error`
+ *  rejects that read); the last one repeats. */
+function chain(reads: (NonceRead | Error)[], over: Partial<SettleChain> = {}): SettleChain & { readNonce: ReturnType<typeof vi.fn> } {
+  let i = 0;
+  return {
+    readNonce: vi.fn(async () => {
+      const r = reads[Math.min(i++, reads.length - 1)]!;
+      if (r instanceof Error) throw r;
+      return r;
+    }),
+    minTemporaryTtl: async () => 720,
+    transactionStatus: async () => "FAILED",
+    findTransaction: async () => null,
+    ...over,
+  };
+}
+const noSleep = async () => {};
+
+describe("waitForAuthToSettle", () => {
+  it("does not settle until the ledger is past the expiration with the nonce unused", async () => {
+    const c = chain([
+      { ledger: 1_010, present: false },
+      { ledger: 1_015, present: false },
+      { ledger: 1_020, present: false },
+      { ledger: 1_021, present: false },
+    ]);
+    const seen: number[] = [];
+    const out = await waitForAuthToSettle(AUTH, {
+      hash: HASH,
+      chain: c,
+      sleep: noSleep,
+      onWait: ({ ledger }) => seen.push(ledger),
+    });
+    expect(out).toEqual({ outcome: "unused" });
+    expect(seen).toEqual([1_010, 1_015, 1_020, 1_021]);
+  });
+
+  it("reports success when the original transaction turns out successful", async () => {
+    const c = chain([{ ledger: 1_010, present: false }], {
+      transactionStatus: vi.fn().mockResolvedValueOnce("NOT_FOUND").mockResolvedValue("SUCCESS"),
+    });
+    expect(await waitForAuthToSettle(AUTH, { hash: HASH, chain: c, sleep: noSleep })).toEqual({
+      outcome: "succeeded",
+      hash: HASH,
+    });
+  });
+
+  it("reports success, with the transaction that consumed the nonce, when another one used the authorization", async () => {
+    const findTransaction = vi.fn(async () => "cd".repeat(32));
+    const c = chain([{ ledger: 1_010, present: false }, { ledger: 1_013, present: true, consumedAt: 1_012 }], {
+      findTransaction,
+    });
+    expect(await waitForAuthToSettle(AUTH, { hash: HASH, chain: c, sleep: noSleep })).toEqual({
+      outcome: "succeeded",
+      hash: "cd".repeat(32),
+    });
+    expect(findTransaction).toHaveBeenCalledWith(AUTH, 1_012);
+  });
+
+  it("still reports success when the consuming transaction is not found", async () => {
+    const c = chain([{ ledger: 1_013, present: true, consumedAt: 1_012 }], {
+      findTransaction: async () => {
+        throw new Error("rpc down");
+      },
+    });
+    expect(await waitForAuthToSettle(AUTH, { chain: c, sleep: noSleep })).toEqual({ outcome: "succeeded", hash: null });
+  });
+
+  it("reads again after a failed read", async () => {
+    const c = chain([new Error("rpc down"), { ledger: 1_021, present: false }]);
+    expect(await waitForAuthToSettle(AUTH, { chain: c, sleep: noSleep })).toEqual({ outcome: "unused" });
+    expect(c.readNonce).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops checking the original transaction once it is known to have failed", async () => {
+    const transactionStatus = vi.fn(async () => "FAILED");
+    const c = chain([{ ledger: 1_010, present: false }, { ledger: 1_021, present: false }], { transactionStatus });
+    await waitForAuthToSettle(AUTH, { hash: HASH, chain: c, sleep: noSleep });
+    expect(transactionStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("throws when the reads came too late to tell", async () => {
+    const c = chain([{ ledger: 2_000, present: false }], { minTemporaryTtl: async () => 16 });
+    await expect(waitForAuthToSettle(AUTH, { chain: c, sleep: noSleep })).rejects.toBeInstanceOf(AuthSettleUndetermined);
+  });
+
+  it("throws when the chain cannot be read", async () => {
+    const c = chain([new Error("rpc down")]);
+    await expect(waitForAuthToSettle(AUTH, { chain: c, sleep: noSleep, maxAttempts: 3 })).rejects.toBeInstanceOf(
+      AuthSettleUndetermined,
+    );
+    expect(c.readNonce).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("pending authorization across a reload", () => {
+  function memoryStore(): Storage {
+    const m = new Map<string, string>();
+    return {
+      getItem: (k) => m.get(k) ?? null,
+      setItem: (k, v) => void m.set(k, v),
+      removeItem: (k) => void m.delete(k),
+      clear: () => m.clear(),
+      key: (i) => [...m.keys()][i] ?? null,
+      get length() {
+        return m.size;
+      },
+    };
+  }
+
+  it("keeps the authorization and hash per sign request until cleared", () => {
+    const store = memoryStore();
+    stashPendingAuth("req1", AUTH, HASH, store);
+    expect(loadPendingAuth("req1", store)).toEqual({ auth: AUTH, hash: HASH });
+    expect(loadPendingAuth("req2", store)).toBeNull();
+    clearPendingAuth("req1", store);
+    expect(loadPendingAuth("req1", store)).toBeNull();
+  });
+});

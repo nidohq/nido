@@ -6,7 +6,8 @@
  * - classicSubmitAndPoll: enforce re-sim + fee refit + sign + RPC send + poll,
  *   with an optional check of the refitted fee before signing. Throws
  *   `SubmitOutcomeUnknown` when the transaction was sent and neither a refusal
- *   nor its result could be read.
+ *   nor its result could be read, and `SubmitFailed` when it failed on the
+ *   ledger.
  */
 import { rpc, TransactionBuilder, Keypair, xdr } from "@stellar/stellar-sdk";
 import type { Transaction } from "@stellar/stellar-sdk";
@@ -137,6 +138,21 @@ export class SubmitOutcomeUnknown extends Error {
 }
 
 /**
+ * The transaction (`details.hash`) was included in a ledger and failed. Its
+ * envelope, with the account's signed authorization, is now public, and that
+ * authorization stays usable in another transaction until it expires
+ * (`authSettle.ts`).
+ */
+export class SubmitFailed extends Error {
+  readonly details: { hash: string };
+  constructor(hash: string, status: string) {
+    super(`Tx ${hash} ${status}`);
+    this.name = "SubmitFailed";
+    this.details = { hash };
+  }
+}
+
+/**
  * Whether a failed submit leaves the action's outcome unknown, so that it
  * must not be approved again: `SubmitOutcomeUnknown` always, a `RelayerError`
  * as `relayerOutcomeBlocksRetry` decides.
@@ -145,6 +161,17 @@ export function submitOutcomeBlocksRetry(err: unknown, hasTrustedReconcile = fal
   const e = err as { name?: string; code?: string } | null;
   if (e?.name === "SubmitOutcomeUnknown") return true;
   return e?.name === "RelayerError" && relayerOutcomeBlocksRetry(e.code, hasTrustedReconcile);
+}
+
+/**
+ * Whether the account's signed authorization may still be used after this
+ * failure: the transaction failed on the ledger (`SubmitFailed`), or its
+ * outcome is unknown (`submitOutcomeBlocksRetry`). The same action may then
+ * be approved again only once that authorization is dead
+ * (`authSettle.ts` `waitForAuthToSettle`).
+ */
+export function signedAuthMayBeReused(err: unknown, hasTrustedReconcile = false): boolean {
+  return (err as { name?: string } | null)?.name === "SubmitFailed" || submitOutcomeBlocksRetry(err, hasTrustedReconcile);
 }
 
 export async function classicSubmitAndPoll(
@@ -208,6 +235,6 @@ export async function classicSubmitAndPoll(
     throw new SubmitOutcomeUnknown(hash, `Tx ${hash} was sent, but reading its result failed: ${detail}`);
   }
   if (status === "NOT_FOUND") throw new SubmitOutcomeUnknown(hash, `Tx ${hash} NOT_FOUND`);
-  if (status !== "SUCCESS") throw new Error(`Tx ${hash} ${status}`);
+  if (status !== "SUCCESS") throw new SubmitFailed(hash, status);
   return sendResult;
 }

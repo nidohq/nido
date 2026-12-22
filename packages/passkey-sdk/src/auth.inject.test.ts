@@ -10,7 +10,14 @@ import {
   xdr,
 } from '@stellar/stellar-sdk';
 import { Buffer } from 'buffer';
-import { buildAuthHashAt, DEFAULT_EXPIRATION_OFFSET, injectAuthPayloadXdr } from './auth.js';
+import {
+  buildAuthHash,
+  buildAuthHashAt,
+  DEFAULT_EXPIRATION_OFFSET,
+  expirationOffset,
+  injectAuthPayloadXdr,
+  MAX_EXPIRATION_OFFSET,
+} from './auth.js';
 
 const TESTNET = 'Test SDF Network ; September 2015';
 const ACCOUNT = StrKey.encodeContract(new Uint8Array(32).fill(0xab));
@@ -113,5 +120,38 @@ describe('buildAuthHashAt', () => {
     expect(buildAuthHashAt(unsignedEntry(true), TESTNET, 6_000_000).toString('hex')).not.toBe(
       buildAuthHashAt(unsignedEntry(), TESTNET, 6_000_000).toString('hex'),
     );
+  });
+});
+
+describe('signature expiration offset', () => {
+  it('defaults to 20 ledgers', () => {
+    expect(DEFAULT_EXPIRATION_OFFSET).toBe(20);
+    expect(expirationOffset()).toBe(20);
+    const signed = injectAuthPayloadXdr(txWith(unsignedEntry()), payload.toXdr(), 1_000, undefined);
+    const creds = xdr.expectUnionVariant(wireEntry(signed).credentials, 'sorobanCredentialsAddress').address;
+    expect(creds.signatureExpirationLedger).toBe(1_020);
+  });
+
+  it('clamps a longer offset to 120 ledgers, in the hash and the injector alike', () => {
+    expect(MAX_EXPIRATION_OFFSET).toBe(120);
+    expect(expirationOffset(10_000)).toBe(120);
+    expect(expirationOffset(120)).toBe(120);
+    expect(expirationOffset(21)).toBe(21);
+    const signed = injectAuthPayloadXdr(txWith(unsignedEntry()), payload.toXdr(), 1_000, 10_000);
+    const creds = xdr.expectUnionVariant(wireEntry(signed).credentials, 'sorobanCredentialsAddress').address;
+    expect(creds.signatureExpirationLedger).toBe(1_120);
+    // The digest the signer signs binds the same clamped expiration.
+    expect(buildAuthHash(unsignedEntry(), TESTNET, 1_000, 10_000).toString('hex')).toBe(
+      buildAuthHashAt(unsignedEntry(), TESTNET, 1_120).toString('hex'),
+    );
+    expect(buildAuthHash(unsignedEntry(), TESTNET, 1_000).toString('hex')).toBe(
+      buildAuthHashAt(unsignedEntry(), TESTNET, 1_020).toString('hex'),
+    );
+  });
+
+  it('refuses an offset that is not a positive whole number', () => {
+    for (const bad of [0, -1, 1.5, Number.NaN]) {
+      expect(() => expirationOffset(bad)).toThrow(/positive whole number/);
+    }
   });
 });
