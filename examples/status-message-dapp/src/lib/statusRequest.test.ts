@@ -27,7 +27,11 @@ function wallet(answers: StatusAnswer[]): StatusSource & { reads: number } {
 
 // SEP-43 error codes: -2 an external service failed, -6 unknown request.
 const rpcDown: StatusAnswer = {
-	error: { code: -2, message: "The RPC did not answer.", ext: ["nido:rpc-unavailable"] },
+	error: {
+		code: -2,
+		message: "The RPC did not answer.",
+		ext: ["nido:rpc-unavailable"],
+	},
 }
 const noSleep = async () => {}
 const HASH = "ab".repeat(32)
@@ -36,12 +40,20 @@ describe("followRequest", () => {
 	it("reports each pending answer, then the success and its hash", async () => {
 		const pending: string[] = []
 		const final = await followRequest(
-			wallet([{ status: "pending" }, { status: "pending" }, { status: "success", txHash: HASH }]),
+			wallet([
+				{ status: "pending" },
+				{ status: "pending" },
+				{ status: "success", txHash: HASH },
+			]),
 			"order-1",
 			{ sleep: noSleep, onPending: (s) => pending.push(s.state) },
 		)
 		expect(pending).toEqual(["pending", "pending"])
-		expect(final).toEqual({ state: "success", requestId: "order-1", txHash: HASH })
+		expect(final).toEqual({
+			state: "success",
+			requestId: "order-1",
+			txHash: HASH,
+		})
 	})
 
 	it("keeps a request pending through failed status reads, never failed", async () => {
@@ -62,12 +74,24 @@ describe("followRequest", () => {
 			"order-3",
 			{ sleep: noSleep },
 		)
-		expect(final).toMatchObject({ state: "failed", requestId: "order-3", txHash: HASH })
+		expect(final).toMatchObject({
+			state: "failed",
+			requestId: "order-3",
+			txHash: HASH,
+		})
 	})
 
 	it("ends with nothing for a request the wallet never received", async () => {
 		const final = await followRequest(
-			wallet([{ error: { code: -6, message: "No such request.", ext: ["nido:unknown-request"] } }]),
+			wallet([
+				{
+					error: {
+						code: -6,
+						message: "No such request.",
+						ext: ["nido:unknown-request"],
+					},
+				},
+			]),
 			"order-4",
 			{ sleep: noSleep },
 		)
@@ -120,7 +144,9 @@ describe("updateMessageOperation", () => {
 			throw new Error(invoke.hostFunction.type)
 		}
 		const call = invoke.hostFunction.invokeContract
-		expect(Address.fromScAddress(call.contractAddress).toString()).toBe(contractId)
+		expect(Address.fromScAddress(call.contractAddress).toString()).toBe(
+			contractId,
+		)
 		expect(call.functionName.toString()).toBe("update_message")
 		// contract.rs: `update_message(e, message: &String, author: &Address)`.
 		expect(call.args.map((a) => scValToNative(a))).toEqual(["gm", author])
@@ -140,7 +166,10 @@ describe("pending request record", () => {
 	it("keeps the request until it is cleared", () => {
 		const s = store()
 		savePendingRequest({ requestId: "order-7", account: "CACC" }, s)
-		expect(loadPendingRequest(s)).toEqual({ requestId: "order-7", account: "CACC" })
+		expect(loadPendingRequest(s)).toEqual({
+			requestId: "order-7",
+			account: "CACC",
+		})
 		clearPendingRequest(s)
 		expect(loadPendingRequest(s)).toBeNull()
 	})
@@ -149,7 +178,10 @@ describe("pending request record", () => {
 		const s = store()
 		s.setItem("status-message:pending-request", "{not json")
 		expect(loadPendingRequest(s)).toBeNull()
-		s.setItem("status-message:pending-request", JSON.stringify({ requestId: 7 }))
+		s.setItem(
+			"status-message:pending-request",
+			JSON.stringify({ requestId: 7 }),
+		)
 		expect(loadPendingRequest(s)).toBeNull()
 	})
 })

@@ -304,7 +304,12 @@ export const StatusMessage = () => {
 		setRequest(null)
 		setSaveProgress("Approve the update in the Nido window.")
 		const sent = await nidoWallet.submitOperations(
-			[updateMessageOperation(statusMessage, { message: draft, author: account })],
+			[
+				updateMessageOperation(statusMessage, {
+					message: draft,
+					author: account,
+				}),
+			],
 			{ address: account, requestId },
 		)
 		setSaveState("idle")
@@ -377,7 +382,7 @@ export const StatusMessage = () => {
 	}
 
 	// Delegate a tipping session key scoped to the XLM SAC, capped at 5 XLM per
-	// rolling day. Same wallet round-trip as `delegate` above: the pending
+	// rolling day. A full-page round trip to the wallet: the pending
 	// record persists locally because the wallet replaces the return URL's
 	// query string (see delegationHandover.ts).
 	const enableTipping = async () => {
