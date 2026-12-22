@@ -46,7 +46,6 @@ import {
   type SignerSignature,
   type PasskeySignature,
 } from '@nidohq/passkey-sdk';
-import { signedAccountAuth, type SignedAuth } from '@nidohq/passkey-sdk/settle';
 import {
   readAccountConfiguration,
   ruleAuthInfo,
@@ -57,6 +56,7 @@ import { NO_DEVICE_PASSKEY } from './devicePasskey.js';
 import { mainKeyCosigner, otherDeviceHint } from './pqKey/cosign';
 import { prfEvalExtension, prfResult } from './pqKey/prf';
 import { deriveMessageChallenge } from './messageSigning.js';
+import { signedAccountAuth, type SignedAuth } from './signing/authSettle';
 import { RPC_URL, NETWORK_PASSPHRASE, latestLedgerSequence } from './network.js';
 import {
   accountAuthEntry,
@@ -260,9 +260,12 @@ export async function signTransactionXdr(args: {
   /** An exclusive upper ledger bound: the signed authorization expires
    *  before it (`LedgerBoundTooNear` when that leaves too little time). */
   expiresBefore?: number;
-  /** Handed the signed authorization before it first leaves this page (the
-   *  final simulation); may reject to stop there, with nothing sent. */
-  beforeExpose?: (auth: SignedAuth) => Promise<void>;
+  /** Handed the account's signed authorization before it is first sent
+   *  anywhere (the enforce simulation below is the first request that
+   *  carries it), and awaited: it records the authorization so that a
+   *  failure from then on waits for it to settle (`authSettle.ts`). Throw to
+   *  stop before anything is sent. */
+  onSigned?: (auth: SignedAuth) => void | Promise<void>;
 }): Promise<string> {
   const networkPassphrase = args.networkPassphrase ?? NETWORK_PASSPHRASE;
   const cred = loadCredential(args.account);
@@ -425,11 +428,8 @@ export async function signTransactionXdr(args: {
   // A multi-passkey ceremony asks for no PRF output: the fee account then
   // signs only with a key this browser keeps.
   args.fee?.use(feePrfOutput);
-  if (args.beforeExpose) {
-    const signedAuth = signedAccountAuth(assembledTx, args.account);
-    if (!signedAuth) throw new Error('unreachable: a signed transaction without the account\'s authorization');
-    await args.beforeExpose(signedAuth);
-  }
+  const signedAuth = signedAccountAuth(assembledTx, args.account);
+  if (signedAuth) await args.onSigned?.(signedAuth);
 
   // Re-simulate in enforce mode to recompute the footprint that __check_auth
   // touches, then splice the fresh sorobanData in (see signAndSubmit notes).
@@ -449,7 +449,8 @@ export async function signTransactionXdr(args: {
   }).build();
 
   // Return the signed XDR. The smart account's auth entry now carries the
-  // passkey signature; runSign submits it through `args.path`.
+  // passkey signature; runSign submits it through the account's submit path,
+  // or hands it back to the dApp in sign-only mode.
   return refitted.toXDR();
 }
 

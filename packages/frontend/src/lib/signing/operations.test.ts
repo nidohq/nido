@@ -24,7 +24,7 @@ vi.mock('../walletSign.js', () => {
     signTransactionXdr: vi.fn(async (args: any) => {
       if (h.signError) throw h.signError;
       args.fee?.use(new Uint8Array(32));
-      await args.beforeExpose?.({ account: args.account, nonce: 7n, expirationLedger: 1_020 });
+      await args.onSigned?.({ account: args.account, nonce: 7n, expirationLedger: 1_020 });
       return 'SIGNEDXDR';
     }),
   };
@@ -301,8 +301,9 @@ describe('runSubmitOperations', () => {
         events.push(`confirm:${ho.txHash ?? '-'}`);
         handovers.push(ho);
       }),
-      stash: vi.fn((_a, hash) => (events.push(`stash:${hash ?? '-'}`), true)),
-      clear: vi.fn(() => void events.push('clear')),
+      claim: vi.fn(async () => (events.push('claim'), true)),
+      noteHash: vi.fn(async (_a, hash) => void events.push(`note:${hash}`)),
+      release: vi.fn(async () => void events.push('release')),
       onSent: vi.fn((hash: string) => void events.push(`sent:${hash}`)),
       submit: vi.fn(async (_tx, _kp, _payer, opts) => {
         if (h.submit) return h.submit(opts);
@@ -317,10 +318,10 @@ describe('runSubmitOperations', () => {
     return { d, events, handovers };
   }
 
-  it('hands over before the authorization leaves, and again before the send, then succeeds', async () => {
+  it('claims and hands over before the authorization leaves, and again before the send, then succeeds', async () => {
     const { d, events, handovers } = deps();
     expect(await runSubmitOperations(ACCOUNT, preview, d)).toEqual({ kind: 'success', hash: HASH });
-    expect(events).toEqual(['stash:-', 'confirm:-', `confirm:${HASH}`, `stash:${HASH}`, 'send', `sent:${HASH}`, 'clear']);
+    expect(events).toEqual(['claim', 'confirm:-', `confirm:${HASH}`, `note:${HASH}`, 'send', `sent:${HASH}`, 'release']);
     expect(handovers[0]).toEqual({
       requestId: 'r1',
       account: ACCOUNT,
@@ -346,12 +347,14 @@ describe('runSubmitOperations', () => {
     const { d, events } = deps({ confirm: vi.fn(async () => Promise.reject(new HandoverUnconfirmed())) });
     const r = await runSubmitOperations(ACCOUNT, preview, d);
     expect(r.kind === 'refused' && r.final && errorReason(r.error)).toBe('dapp-unreachable');
-    expect(events).toEqual(['stash:-', 'clear']);
+    // Released: the enforce simulation, the first request carrying the
+    // authorization, comes after the hand-over.
+    expect(events).toEqual(['claim', 'release']);
     expect(d.submit).not.toHaveBeenCalled();
   });
 
   it('waits, handing nothing over, when the account has another approval pending', async () => {
-    const { d } = deps({ stash: vi.fn(() => false) });
+    const { d } = deps({ claim: vi.fn(async () => false) });
     expect(await runSubmitOperations(ACCOUNT, preview, d)).toEqual({ kind: 'earlier-pending' });
     expect(d.confirm).not.toHaveBeenCalled();
   });
@@ -374,21 +377,24 @@ describe('runSubmitOperations', () => {
     };
     const { d, events } = deps();
     const r = await runSubmitOperations(ACCOUNT, preview, d);
-    expect(r).toMatchObject({ kind: 'handed-over', hash: HASH, reusable: true, auth: { nonce: 7n } });
-    expect(events.at(-1)).toBe(`stash:${HASH}`);
+    expect(r).toMatchObject({ kind: 'handed-over', hash: HASH, auth: { nonce: 7n } });
+    expect(events.at(-1)).toBe(`note:${HASH}`);
+    expect(d.release).not.toHaveBeenCalled();
     expect(d.onSent).toHaveBeenCalledWith(HASH);
   });
 
-  it('refuses a fee above the cap at the send, after the hand-over, with nothing sent', async () => {
+  it('refuses a fee above the cap at the send, after the hand-over, and keeps the approval pending', async () => {
     h.submit = async (opts) => {
       opts.checkFee(MAX_TRANSACTION_FEE + 1n);
       throw new Error('unreachable');
     };
     const { d, events } = deps();
     const r = await runSubmitOperations(ACCOUNT, preview, d);
-    expect(r).toMatchObject({ kind: 'handed-over', hash: null, reusable: false });
+    expect(r).toMatchObject({ kind: 'handed-over', hash: null });
     expect(r.kind === 'handed-over' && errorReason((r.cause as OperationsRefused).error)).toBe('fee-limit');
-    expect(events.at(-1)).toBe('clear');
+    // Nothing was sent, but the enforce simulation carried the authorization.
+    expect(events).not.toContain('send');
+    expect(d.release).not.toHaveBeenCalled();
   });
 
   it('sends nothing when the dApp does not take the hand-over of the transaction', async () => {
@@ -399,8 +405,8 @@ describe('runSubmitOperations', () => {
       }),
     });
     const r = await runSubmitOperations(ACCOUNT, preview, d);
-    expect(r).toMatchObject({ kind: 'handed-over', reusable: false });
+    expect(r).toMatchObject({ kind: 'handed-over', hash: null });
     expect(events).not.toContain('send');
-    expect(events.at(-1)).toBe('clear');
+    expect(d.release).not.toHaveBeenCalled();
   });
 });

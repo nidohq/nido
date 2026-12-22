@@ -48,7 +48,7 @@ import { submitPathFor } from '../submitPath';
 import { enrolledFeeAccount, feeKeypairFor, feePrfSalt, type EnrolledFeeAccount } from '../feeAccount/account';
 import { FEE_ACCOUNT_INCLUSION_FEE } from '../feeAccount/config';
 import { feeAccountInvocation, feeAccountSubmitAndPoll } from '../feeAccount/submit';
-import { signedAuthMayBeReused, type SendHooks } from './submit';
+import type { SendHooks } from './submit';
 import type { AuthNode } from './authReview.js';
 
 /** A request Nido refuses, as the SEP-43 error the dApp gets. */
@@ -263,17 +263,20 @@ export type OperationsResult =
   /** The account has another approval pending (`EarlierAuthPending`). */
   | { kind: 'earlier-pending' }
   /** Handed over, then not confirmed: the dApp has the requestId and its
-   *  status. `reusable`: the signed authorization may still be used. */
-  | { kind: 'handed-over'; auth: SignedAuth; hash: string | null; reusable: boolean; cause: unknown };
+   *  status. The signed authorization may have left the window (the enforce
+   *  simulation carries it), so its record stays until it is dead. */
+  | { kind: 'handed-over'; auth: SignedAuth; hash: string | null; cause: unknown };
 
 /** What {@link runSubmitOperations} needs from the page and the network. */
 export interface OperationsDeps {
   /** Hand `h` to the dApp and wait for its ack (`confirmHandover`). */
   confirm(h: Handover): Promise<void>;
-  /** The page's pending-authorization record (`authSettle.ts`): store
-   *  (`false` when another is stored), and forget. */
-  stash(auth: SignedAuth, hash: string | null): boolean;
-  clear(auth: SignedAuth): void;
+  /** The account's pending-authorization record (`authSettle.ts`): claimed
+   *  before the signed authorization is first sent (`false` while another
+   *  is recorded), given the transaction's hash, and released. */
+  claim(auth: SignedAuth): Promise<boolean>;
+  noteHash(auth: SignedAuth, hash: string): Promise<void>;
+  release(auth: SignedAuth): Promise<void>;
   /** The network accepted the transaction: the dApp can be answered. */
   onSent?(hash: string): void;
   onStatus?(msg: string): void;
@@ -285,9 +288,11 @@ export interface OperationsDeps {
 
 /**
  * Sign and submit an approved request: sign the reviewed authorization with
- * the passkey (re-checking the simulation), hand the request over before the
- * signed authorization leaves the window and again before the transaction
- * is sent, then submit from F with the fee capped.
+ * the passkey (re-checking the simulation), claim the account's pending
+ * record and hand the request over before the signed authorization leaves
+ * the window, hand it over again before the transaction is sent, then submit
+ * from F with the fee capped. Once handed over, a failure keeps the record
+ * until the authorization is dead, as every sign request does.
  */
 export async function runSubmitOperations(
   account: string,
@@ -322,12 +327,14 @@ export async function runSubmitOperations(
       fee: { salt: feePrfSalt(preview.payer), use: (prf) => void (feeKey = keypairFor(preview.payer, prf)) },
       checkSimulation: operationsSimulationCheck(preview.checked, account),
       ...(preview.checked.maxLedger !== undefined ? { expiresBefore: preview.checked.maxLedger } : {}),
-      beforeExpose: async (a) => {
-        if (!deps.stash(a, null)) throw new EarlierAuthPending();
+      onSigned: async (a) => {
+        if (!(await deps.claim(a))) throw new EarlierAuthPending();
         try {
           await deps.confirm(handover(a));
         } catch (e) {
-          deps.clear(a);
+          // Nothing has carried the authorization yet (the enforce
+          // simulation comes after this), so it is not pending.
+          await deps.release(a);
           throw e;
         }
         auth = a;
@@ -351,23 +358,21 @@ export async function runSubmitOperations(
       },
       beforeSend: async (h) => {
         await deps.confirm(handover(signedAuth, h));
-        deps.stash(signedAuth, h);
+        await deps.noteHash(signedAuth, h);
       },
       onSent: (h) => {
         sentHash = h;
         deps.onSent?.(h);
       },
     });
-    deps.clear(signedAuth);
+    await deps.release(signedAuth);
     return { kind: 'success', hash };
   } catch (e) {
     if (e instanceof EarlierAuthPending) return { kind: 'earlier-pending' };
     const signedAuth = auth as SignedAuth | null;
     if (!handedOver || !signedAuth) return { kind: 'refused', error: operationsError(e), final: endsRequest(e), cause: e };
     const hash = (e as { details?: { hash?: string } } | null)?.details?.hash ?? sentHash;
-    const reusable = signedAuthMayBeReused(e);
-    if (reusable) deps.stash(signedAuth, hash);
-    else deps.clear(signedAuth);
-    return { kind: 'handed-over', auth: signedAuth, hash, reusable, cause: e };
+    if (hash) await deps.noteHash(signedAuth, hash);
+    return { kind: 'handed-over', auth: signedAuth, hash, cause: e };
   }
 }

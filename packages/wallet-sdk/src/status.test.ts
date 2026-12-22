@@ -52,6 +52,9 @@ function chain(opts: {
       if (opts.fail === 'nonce') throw new Error('rpc down');
       return opts.read ?? { ledger: EXPIRES - 10, present: false };
     },
+    async carryingLedger() {
+      return null;
+    },
     async findTransaction(_auth, ledger) {
       calls.push(`find:${ledger}`);
       return opts.found === undefined ? FOUND : opts.found;

@@ -328,8 +328,9 @@ export async function signAndSubmit(args: {
   /** Submit and pay from this key, or from this browser's Friendbot-funded
    *  submitter (`'classic'`), instead of the account's submit path. */
   submitter?: SubmitterOverride;
-  /** Told the account's signed authorization just before it is submitted. */
-  onSigned?: (auth: SignedAuth) => void;
+  /** Handed the account's signed authorization before it is first sent
+   *  anywhere, and awaited. Throw to stop before anything is sent. */
+  onSigned?: (auth: SignedAuth) => void | Promise<void>;
 }): Promise<rpc.Api.SendTransactionResponse & { authHashHex: string }> {
   const cred = loadCredential(args.account);
   if (!cred) throw new Error(NO_DEVICE_PASSKEY);
@@ -400,7 +401,7 @@ export async function signAndSubmit(args: {
       );
 
   const auth = signedAccountAuth(assembledTx, args.account);
-  if (auth) args.onSigned?.(auth);
+  if (auth) await args.onSigned?.(auth);
   const sent = await submitPrepared({ ...prepared, assembledTx }, args.onProgress, feeKey);
   return { ...sent, authHashHex };
 }

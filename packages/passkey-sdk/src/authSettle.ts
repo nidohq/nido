@@ -19,14 +19,16 @@
  * ({@link settlement}).
  *
  * A consumed nonce means the action went through in some transaction: the
- * original (when its hash is known), or another one carrying the same signed
- * authorization, which is then looked up in the ledger that wrote the nonce
- * ({@link SettleChain.findTransaction}).
+ * original (when its hash is known and it landed in the ledger that wrote
+ * the nonce, {@link SettleChain.carryingLedger}), or another one carrying the
+ * same signed authorization, which is then looked up in that ledger
+ * ({@link SettleChain.findTransaction}). A successful transaction that
+ * merely carries the authorization proves nothing.
  */
 import { Address, FeeBumpTransaction, TransactionBuilder, rpc, xdr, type Operation, type Transaction } from "@stellar/stellar-sdk";
 import { MAX_EXPIRATION_OFFSET, credentialAddress } from "./auth.js";
 
-/** The account's signed authorization in a transaction that was sent. */
+/** The account's signed authorization in a transaction. */
 export interface SignedAuth {
   account: string;
   nonce: bigint;
@@ -108,6 +110,11 @@ export interface SettleChain {
   minTemporaryTtl(): Promise<number>;
   /** The status `getTransaction` reports for `hash`. */
   transactionStatus(hash: string): Promise<string>;
+  /** The ledger of `hash` when it is a successful transaction whose
+   *  envelope carries `auth`, else `null`. Carrying an authorization does not
+   *  prove it was used (a transaction may carry unused entries): this only
+   *  names the transaction once the nonce read shows the nonce consumed. */
+  carryingLedger(hash: string, auth: SignedAuth): Promise<number | null>;
   /** The hash of the successful transaction in ledger `ledger` that carries
    *  `auth`, or `null` when none is found. */
   findTransaction(auth: SignedAuth, ledger: number): Promise<string | null>;
@@ -140,6 +147,12 @@ export function rpcSettleChain(server: rpc.Server, networkPassphrase: string): S
     },
     async transactionStatus(hash) {
       return (await server.getTransaction(hash)).status;
+    },
+    async carryingLedger(hash, auth) {
+      const res = await server.getTransaction(hash);
+      return res.status === rpc.Api.GetTransactionStatus.SUCCESS && carries(res.envelopeXdr, auth, networkPassphrase)
+        ? res.ledger
+        : null;
     },
     async findTransaction(auth, ledger) {
       let page = await server.getTransactions({ startLedger: ledger, pagination: { limit: 200 } });

@@ -215,6 +215,62 @@ describe("relayerSubmitAndConfirm: channels busy", () => {
   });
 });
 
+describe("classicSubmitAndPoll: sequence numbers", () => {
+  function server() {
+    const sent: Transaction[] = [];
+    return {
+      sent,
+      simulateTransaction: async () => ({
+        _parsed: true,
+        latestLedger: 1,
+        minResourceFee: "5000",
+        transactionData: new SorobanDataBuilder().setResourceFee("5000"),
+        result: { auth: [], retval: xdr.ScVal.scvVoid() },
+        events: [],
+      }),
+      sendTransaction: async (tx: Transaction) => {
+        sent.push(tx);
+        return { status: "PENDING", hash: `h${sent.length}` };
+      },
+      getTransaction: async () => ({ status: "SUCCESS" }),
+    };
+  }
+
+  it("never reuses a sequence number a stale read handed back, and signs what it sends", async () => {
+    const submitter = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 9));
+    const s = server();
+    // Both built from the same read (sequence 1 -> sends 2), as when the
+    // second read reaches an RPC node that hasn't seen the first transaction.
+    await classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server);
+    await classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server);
+    expect(s.sent.map((t) => t.sequence)).toEqual(["2", "3"]);
+    const second = s.sent[1]!;
+    // Signed after the sequence moved: one signature, by the submitter.
+    // ed25519 signatures are deterministic, so the expected one can be made here.
+    expect(second.signatures.map((sig) => sig.toXDR("base64"))).toEqual([
+      submitter.signDecorated(second.hash()).toXDR("base64"),
+    ]);
+  });
+
+  it("keeps a sequence number that is already past the last one sent", async () => {
+    const submitter = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 10));
+    const s = server();
+    await classicSubmitAndPoll(fakeSignedTx(), submitter, s as unknown as rpc.Server);
+    const later = TransactionBuilder.cloneFrom(fakeSignedTx(), { fee: "100", networkPassphrase: Networks.TESTNET }).build();
+    const ahead = new (later.constructor as typeof Transaction)(
+      xdr.TransactionEnvelope.envelopeTypeTx(
+        new xdr.TransactionV1Envelope({
+          tx: new xdr.Transaction({ ...xdr.expectUnionVariant(later.toEnvelope(), "envelopeTypeTx").v1.tx, seqNum: 7n }),
+          signatures: [],
+        }),
+      ),
+      Networks.TESTNET,
+    );
+    await classicSubmitAndPoll(ahead, submitter, s as unknown as rpc.Server);
+    expect(s.sent.map((t) => t.sequence)).toEqual(["2", "7"]);
+  });
+});
+
 describe("classicSubmitAndPoll: checking the refitted fee", () => {
   const submitter = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 5));
 
@@ -432,6 +488,14 @@ describe("submitOutcomeBlocksRetry", () => {
     expect(submitOutcomeBlocksRetry(new RelayerError("x", "SUBMIT_UNKNOWN"))).toBe(true);
     expect(submitOutcomeBlocksRetry(new RelayerError("x", "SUBMIT_UNKNOWN"), true)).toBe(false);
     expect(submitOutcomeBlocksRetry(new RelayerError("x", "INVALID_PARAMS"))).toBe(false);
+  });
+
+  it("a relayer result that failed on-chain or is unknown always leaves the signed authorization reusable", () => {
+    for (const code of ["ONCHAIN_FAILED", "SUBMIT_UNKNOWN", "WAIT_TIMEOUT"]) {
+      expect(signedAuthMayBeReused(new RelayerError("x", code))).toBe(true);
+    }
+    expect(signedAuthMayBeReused(new RelayerError("x", "INVALID_PARAMS"))).toBe(false);
+    expect(signedAuthMayBeReused(new Error("refused before sending"))).toBe(false);
   });
 
   it("does not block on an error raised before anything was sent", () => {

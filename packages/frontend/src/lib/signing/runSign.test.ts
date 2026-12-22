@@ -204,22 +204,21 @@ describe("runSign", () => {
 
   // A failed submit waits for the signed authorization to die before the page
   // allows another approval, so the page must learn it before anything is sent.
-  it("dapp raw-xdr: tells onSigned the signed authorization before it is submitted", async () => {
-    const order: string[] = [];
-    vi.mocked(relayerSubmitAndConfirm).mockImplementationOnce(async () => {
-      order.push("submit");
-      return { hash: "dapphash" };
-    });
-    await runSign(dappReq, {
-      reviewedInvocationXdr: "TREE",
-      onSigned: (auth) => order.push(`signed ${auth.account} ${auth.nonce} ${auth.expirationLedger}`),
-    });
-    expect(order).toEqual([`signed ${C1} 7 1020`, "submit"]);
+  it("dapp raw-xdr: hands onSigned to signTransactionXdr, which calls it before the signed authorization is sent", async () => {
+    // signTransactionXdr's own test (walletSignExpiry.test.ts) shows the
+    // call comes before the enforce simulation, the first request to carry it.
+    const onSigned = vi.fn();
+    await runSign(dappReq, { reviewedInvocationXdr: "TREE", onSigned });
+    expect(vi.mocked(signTransactionXdr).mock.calls[0]![0]).toEqual(
+      expect.objectContaining({ onSigned, signOnly: false }),
+    );
+    expect(onSigned).not.toHaveBeenCalled();
   });
 
-  it("dapp raw-xdr, sign-only: nothing is submitted, so onSigned is not told", async () => {
+  it("dapp raw-xdr, sign-only: nothing is submitted, so no onSigned is handed on", async () => {
     const onSigned = vi.fn();
     await runSign({ ...dappReq, submitMode: "sign-only" }, { reviewedInvocationXdr: "TREE", onSigned });
+    expect((vi.mocked(signTransactionXdr).mock.calls[0]![0] as { onSigned?: unknown }).onSigned).toBeUndefined();
     expect(onSigned).not.toHaveBeenCalled();
   });
 

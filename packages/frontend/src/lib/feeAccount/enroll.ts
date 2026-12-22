@@ -47,6 +47,7 @@ import { NATIVE_SAC_ID } from '../network';
 import { currentUserAgent, prfBlockedHere } from '../pqKey/prf';
 import { FeeKeyUnavailable } from './account';
 import { approveOperation, transferFromCall, transferOperation, type FeeChain, type Payer } from './chain';
+import { settled } from './readBack';
 import {
   BUDGET_CALL_FEE,
   BUDGET_DEFAULTS,
@@ -145,7 +146,9 @@ async function openEntry(account: string, fee: string, payer: Payer, chain: FeeC
   const ret = await chain.execute(account, feeAccount.openCall(FEE_BUDGET_CONTRACT, config), payer);
   if (!ret) throw new Error('Opening the fee budget returned no entry, so nothing was approved.');
   const index = feeAccount.decodeCount(ret);
-  const read = (await chain.entries(account))[index];
+  const readEntry = async () => (await chain.entries(account))[index];
+  await settled(async () => (await readEntry()) !== undefined);
+  const read = await readEntry();
   if (!read || !feeAccount.sameConfig(read.config, config) || read.closed || read.spent !== 0n) {
     throw new Error('The fee budget on chain is not the one this wallet opened, so nothing was approved.');
   }
@@ -188,7 +191,7 @@ async function approveAllowance(account: string, fee: string, payer: () => Promi
     }),
     await payer(),
   );
-  if (!(await covers())) {
+  if (!(await settled(covers))) {
     throw new Error("The fee budget's allowance did not reach the chain.");
   }
 }
@@ -211,7 +214,7 @@ async function grantToAccount(account: string, kp: Keypair, chain: FeeChain): Pr
   };
   if (await covers()) return;
   await chain.invokeAs(kp, approveOperation(fee, account, FEE_GRANT_AMOUNT, expirationLedger));
-  if (!(await covers())) throw new Error("The fee account's grant to your Nido did not reach the chain.");
+  if (!(await settled(covers))) throw new Error("The fee account's grant to your Nido did not reach the chain.");
 }
 
 /** What the account can take back from a replaced F `old` through its
@@ -557,7 +560,7 @@ export async function closeFeeBudget(
       if (!(err instanceof FeeKeyUnavailable)) throw err;
       await chain.execute(account, call, 'classic');
     }
-    if (!(await closed())) throw new Error("Closing the fee budget did not reach the chain.");
+    if (!(await settled(closed))) throw new Error("Closing the fee budget did not reach the chain.");
   }
   let swept: bigint | null = null;
   if (kp) {

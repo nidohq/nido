@@ -92,6 +92,7 @@ function wallet(env: BrowserEnv, chain?: Partial<SettleChain>, seen: string[] = 
         transactionStatus: async () => 'NOT_FOUND',
         minTemporaryTtl: async () => 17_280,
         readNonce: async (): Promise<NonceRead> => ({ ledger: 990, present: false }),
+        carryingLedger: async () => null,
         findTransaction: async () => null,
         ...chain,
       };

@@ -3,17 +3,20 @@ import { moveLegacyNidoKeys } from "@nidohq/passkey-sdk";
 import { Account, Address, Networks, Operation, TransactionBuilder, rpc, xdr } from "@stellar/stellar-sdk";
 import {
   AuthSettleUndetermined,
-  clearPendingAuth,
+  claimPendingAuth,
   loadPendingAuth,
+  notePendingAuthHash,
   pendingAuthKey,
   nonceLedgerKey,
   PENDING_AUTH_MAX_AGE_MS,
   rpcSettleChain,
   settlement,
+  releasePendingAuth,
   signedAccountAuth,
-  stashPendingAuth,
   undeterminedAuthReleases,
   waitForAuthToSettle,
+  webLocks,
+  type LockRunner,
   type NonceRead,
   type SettleChain,
   type SignedAuth,
@@ -114,6 +117,7 @@ function chain(reads: (NonceRead | Error)[], over: Partial<Omit<SettleChain, "re
     }),
     minTemporaryTtl: async () => 720,
     transactionStatus: async () => "FAILED",
+    carryingLedger: async () => null,
     findTransaction: async () => null,
     ...over,
   };
@@ -139,14 +143,75 @@ describe("waitForAuthToSettle", () => {
     expect(seen).toEqual([1_010, 1_015, 1_020, 1_021]);
   });
 
-  it("reports success when the original transaction turns out successful", async () => {
-    const c = chain([{ ledger: 1_010, present: false }], {
+  it("reports the original transaction once the nonce read shows the nonce consumed in its ledger", async () => {
+    const findTransaction = vi.fn(async () => "cd".repeat(32));
+    const c = chain([{ ledger: 1_010, present: false }, { ledger: 1_013, present: true, consumedAt: 1_012 }], {
       transactionStatus: vi.fn().mockResolvedValueOnce("NOT_FOUND").mockResolvedValue("SUCCESS"),
+      carryingLedger: async () => 1_012,
+      findTransaction,
     });
     expect(await waitForAuthToSettle(AUTH, { hash: HASH, chain: c, sleep: noSleep })).toEqual({
       outcome: "succeeded",
       hash: HASH,
     });
+    expect(findTransaction).not.toHaveBeenCalled();
+  });
+
+  it("does not report success from a successful transaction that carries the authorization unused", async () => {
+    // A transaction may carry authorization entries it never uses: without
+    // the nonce entry, the authorization dies unused.
+    const c = chain([{ ledger: 1_010, present: false }, { ledger: 1_021, present: false }], {
+      transactionStatus: async () => "SUCCESS",
+      carryingLedger: async () => 1_005,
+    });
+    expect(await waitForAuthToSettle(AUTH, { hash: HASH, chain: c, sleep: noSleep })).toEqual({ outcome: "unused" });
+  });
+
+  it("does not settle from an unrelated successful envelope that carries the unused authorization (real RPC reads)", async () => {
+    const unusedAuth = (txAuthorizedBy(ACCOUNT, 42n, 1_020).operations[0] as Operation.InvokeHostFunction).auth;
+    const unrelated = new xdr.InvokeContractArgs({
+      contractAddress: Address.fromString(OTHER).toScAddress(),
+      functionName: "get_status",
+      args: [],
+    });
+    const unrelatedTx = new TransactionBuilder(new Account(SOURCE, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .addOperation(
+        Operation.invokeHostFunction({ func: xdr.HostFunction.hostFunctionTypeInvokeContract(unrelated), auth: unusedAuth }),
+      )
+      .setTimeout(0)
+      .build();
+    const rpcChain = rpcSettleChain({
+      getTransaction: async () => ({ status: "SUCCESS", ledger: 1_005, envelopeXdr: unrelatedTx.toEnvelope() }),
+    } as unknown as rpc.Server);
+    const c = chain([{ ledger: 1_021, present: false }], {
+      transactionStatus: rpcChain.transactionStatus,
+      carryingLedger: rpcChain.carryingLedger,
+    });
+    expect(await waitForAuthToSettle(AUTH, { hash: HASH, chain: c, sleep: noSleep })).toEqual({ outcome: "unused" });
+  });
+
+  it("reports the transaction that consumed the nonce when the original one landed in another ledger", async () => {
+    const findTransaction = vi.fn(async () => "cd".repeat(32));
+    const c = chain([{ ledger: 1_013, present: true, consumedAt: 1_012 }], {
+      transactionStatus: async () => "SUCCESS",
+      carryingLedger: async () => 1_009,
+      findTransaction,
+    });
+    expect(await waitForAuthToSettle(AUTH, { hash: HASH, chain: c, sleep: noSleep })).toEqual({
+      outcome: "succeeded",
+      hash: "cd".repeat(32),
+    });
+    expect(findTransaction).toHaveBeenCalledWith(AUTH, 1_012);
+  });
+
+  it("still reads the nonce on every attempt when the original transaction cannot be read", async () => {
+    const transactionStatus = vi.fn(async () => {
+      throw new Error("cannot parse result meta");
+    });
+    const c = chain([{ ledger: 1_010, present: false }, { ledger: 1_021, present: false }], { transactionStatus });
+    expect(await waitForAuthToSettle(AUTH, { hash: HASH, chain: c, sleep: noSleep })).toEqual({ outcome: "unused" });
+    expect(c.readNonce).toHaveBeenCalledTimes(2);
+    expect(transactionStatus).toHaveBeenCalledTimes(2);
   });
 
   it("reports success, with the transaction that consumed the nonce, when another one used the authorization", async () => {
@@ -219,36 +284,123 @@ describe("pending authorization across a reload", () => {
   const T0 = 1_700_000_000_000;
   const HOUR = 60 * 60 * 1000;
 
-  it("keeps the authorization, its request and hash per account until cleared", () => {
+  /** Web Locks' semantics for one origin: holders of a name run one at a
+   *  time, in request order, whichever window asked. */
+  function originLocks(): LockRunner {
+    const tails = new Map<string, Promise<unknown>>();
+    return <T>(name: string, fn: () => T | Promise<T>) => {
+      const run = (tails.get(name) ?? Promise.resolve()).then(fn);
+      tails.set(name, run.catch(() => undefined));
+      return run;
+    };
+  }
+
+  it("keeps the authorization, its request and hash per account until released", async () => {
     const store = memoryStore();
-    stashPendingAuth("req1", AUTH, null, store, T0);
+    const lock = originLocks();
+    expect(await claimPendingAuth("req1", AUTH, { store, lock, now: T0 })).toBe(true);
     expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req1", auth: AUTH, hash: null, createdAt: T0 });
-    stashPendingAuth("req1", AUTH, HASH, store, T0 + HOUR);
+    await notePendingAuthHash(AUTH, HASH, { store, lock });
     expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req1", auth: AUTH, hash: HASH, createdAt: T0 });
     expect(loadPendingAuth(OTHER, store)).toBeNull();
-    clearPendingAuth({ ...AUTH, account: OTHER }, store);
+    await releasePendingAuth({ ...AUTH, account: OTHER }, { store, lock });
     expect(loadPendingAuth(ACCOUNT, store)).not.toBeNull();
-    clearPendingAuth(AUTH, store);
+    await releasePendingAuth(AUTH, { store, lock });
     expect(loadPendingAuth(ACCOUNT, store)).toBeNull();
   });
 
-  it("keeps one pending authorization per account: another one neither replaces nor removes it", () => {
+  it("keeps one pending authorization per account: another one neither replaces nor removes it", async () => {
     const store = memoryStore();
+    const lock = originLocks();
     const later: SignedAuth = { ...AUTH, nonce: 43n };
-    expect(stashPendingAuth("req1", AUTH, null, store, T0)).toBe(true);
-    expect(stashPendingAuth("req2", later, null, store, T0 + HOUR)).toBe(false);
-    clearPendingAuth(later, store);
+    expect(await claimPendingAuth("req1", AUTH, { store, lock, now: T0 })).toBe(true);
+    expect(await claimPendingAuth("req2", later, { store, lock, now: T0 + HOUR })).toBe(false);
+    await releasePendingAuth(later, { store, lock });
+    await notePendingAuthHash(later, HASH, { store, lock });
     expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req1", auth: AUTH, hash: null, createdAt: T0 });
-    expect(stashPendingAuth("req1", AUTH, HASH, store, T0 + HOUR)).toBe(true);
+    expect(await claimPendingAuth("req1", AUTH, { store, lock, now: T0 + HOUR })).toBe(true);
+    expect(loadPendingAuth(ACCOUNT, store)?.createdAt).toBe(T0);
 
-    clearPendingAuth(AUTH, store);
-    expect(stashPendingAuth("req2", later, null, store, T0 + HOUR)).toBe(true);
+    await releasePendingAuth(AUTH, { store, lock });
+    expect(await claimPendingAuth("req2", later, { store, lock, now: T0 + HOUR })).toBe(true);
     expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req2", auth: later, hash: null, createdAt: T0 + HOUR });
+  });
+
+  it("a late release of one nonce never removes the record of another", async () => {
+    const store = memoryStore();
+    const lock = originLocks();
+    const later: SignedAuth = { ...AUTH, nonce: 43n };
+    await claimPendingAuth("req1", AUTH, { store, lock, now: T0 });
+    // Another window settles AUTH, releases it, and claims its own.
+    await releasePendingAuth(AUTH, { store, lock });
+    await claimPendingAuth("req2", later, { store, lock, now: T0 });
+    // The first window's release arrives late.
+    await releasePendingAuth(AUTH, { store, lock });
+    expect(loadPendingAuth(ACCOUNT, store)?.auth).toEqual(later);
+  });
+
+  describe("two windows claiming at once", () => {
+    /** One origin's storage, shared by both windows. The first read runs
+     *  `onFirstRead` before answering: the other window acts in the gap
+     *  between this window's read and its write. */
+    function racingStore(onFirstRead: () => void): Storage {
+      const store = memoryStore();
+      let first = true;
+      return {
+        ...store,
+        getItem: (k: string) => {
+          const snapshot = store.getItem(k);
+          if (first) {
+            first = false;
+            onFirstRead();
+          }
+          return snapshot;
+        },
+        setItem: store.setItem,
+        removeItem: store.removeItem,
+      } as Storage;
+    }
+
+    it("admits exactly one pending authorization under the account's lock", async () => {
+      const lock = originLocks();
+      const later: SignedAuth = { ...AUTH, nonce: 43n };
+      let second: Promise<boolean> | undefined;
+      const store = racingStore(() => {
+        second = claimPendingAuth("req2", later, { store, lock, now: T0 });
+      });
+      const first = await claimPendingAuth("req1", AUTH, { store, lock, now: T0 });
+      expect([first, await second!]).toEqual([true, false]);
+      expect(loadPendingAuth(ACCOUNT, store)?.auth).toEqual(AUTH);
+    });
+
+    it("would admit both without a lock, which is why the claim takes one", async () => {
+      const unlocked: LockRunner = async (_name, fn) => fn();
+      const later: SignedAuth = { ...AUTH, nonce: 43n };
+      let second: Promise<boolean> | undefined;
+      const store = racingStore(() => {
+        second = claimPendingAuth("req2", later, { store, lock: unlocked, now: T0 });
+      });
+      const first = await claimPendingAuth("req1", AUTH, { store, lock: unlocked, now: T0 });
+      expect([first, await second!]).toEqual([true, true]);
+    });
+  });
+
+  it("locks through the Web Locks API, exclusively and per account", async () => {
+    const request = vi.fn(async (_name: string, _opts: LockOptions, cb: () => Promise<unknown>) => cb());
+    const lock = webLocks({ request } as unknown as LockManager);
+    const store = memoryStore();
+    expect(await claimPendingAuth("req1", AUTH, { store, lock, now: T0 })).toBe(true);
+    await releasePendingAuth(AUTH, { store, lock });
+    expect(request).toHaveBeenCalledTimes(2);
+    for (const [name, opts] of request.mock.calls) {
+      expect(name).toBe(`nido:sign-pending-auth:${ACCOUNT}`);
+      expect(opts).toEqual({ mode: "exclusive" });
+    }
   });
 
   // passkey-sdk moves every un-namespaced `nido:` key on each page load
   // (moveLegacyNidoKeys): a record under such a key is gone after a reload.
-  it("is still found after the page-load move of un-namespaced nido keys", () => {
+  it("is still found after the page-load move of un-namespaced nido keys", async () => {
     const data = new Map<string, string>();
     const store = {
       get length() { return data.size; },
@@ -258,7 +410,7 @@ describe("pending authorization across a reload", () => {
       removeItem: (k: string) => void data.delete(k),
       clear: () => data.clear(),
     } as Storage;
-    expect(stashPendingAuth("req1", AUTH, null, store, T0)).toBe(true);
+    expect(await claimPendingAuth("req1", AUTH, { store, lock: originLocks(), now: T0 })).toBe(true);
     moveLegacyNidoKeys(store);
     expect(loadPendingAuth(ACCOUNT, store)).toEqual({ request: "req1", auth: AUTH, hash: null, createdAt: T0 });
   });
@@ -290,6 +442,28 @@ describe("pending authorization across a reload", () => {
       expect(undeterminedAuthReleases(same, T0 + 24 * HOUR)).toBe(false);
       expect(undeterminedAuthReleases(same, T0 + 24 * HOUR + 1)).toBe(true);
     });
+  });
+});
+
+describe("rpcSettleChain carryingLedger", () => {
+  const serverWith = (res: { status: string; ledger?: number; envelopeXdr?: xdr.TransactionEnvelope }) =>
+    ({ getTransaction: vi.fn(async () => res) }) as unknown as rpc.Server;
+
+  it("is the ledger of a successful transaction that carries the authorization, also inside a fee bump", async () => {
+    const tx = txAuthorizedBy(ACCOUNT, 42n, 1_020);
+    expect(await rpcSettleChain(serverWith({ status: "SUCCESS", ledger: 1_012, envelopeXdr: tx.toEnvelope() })).carryingLedger(HASH, AUTH)).toBe(1_012);
+    const bump = TransactionBuilder.buildFeeBumpTransaction(SOURCE, "200", tx, Networks.TESTNET);
+    expect(await rpcSettleChain(serverWith({ status: "SUCCESS", ledger: 1_012, envelopeXdr: bump.toEnvelope() })).carryingLedger(HASH, AUTH)).toBe(1_012);
+  });
+
+  it("is null for a successful transaction with another nonce or account, and for a failed one", async () => {
+    const otherNonce = txAuthorizedBy(ACCOUNT, 41n, 1_020).toEnvelope();
+    const otherAccount = txAuthorizedBy(OTHER, 42n, 1_020).toEnvelope();
+    const failed = txAuthorizedBy(ACCOUNT, 42n, 1_020).toEnvelope();
+    expect(await rpcSettleChain(serverWith({ status: "SUCCESS", envelopeXdr: otherNonce })).carryingLedger(HASH, AUTH)).toBeNull();
+    expect(await rpcSettleChain(serverWith({ status: "SUCCESS", envelopeXdr: otherAccount })).carryingLedger(HASH, AUTH)).toBeNull();
+    expect(await rpcSettleChain(serverWith({ status: "FAILED", envelopeXdr: failed })).carryingLedger(HASH, AUTH)).toBeNull();
+    expect(await rpcSettleChain(serverWith({ status: "NOT_FOUND" })).carryingLedger(HASH, AUTH)).toBeNull();
   });
 });
 

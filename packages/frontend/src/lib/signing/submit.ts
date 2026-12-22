@@ -9,7 +9,7 @@
  *   nor its result could be read, and `SubmitFailed` when it failed on the
  *   ledger.
  */
-import { rpc, TransactionBuilder, Keypair, xdr } from "@stellar/stellar-sdk";
+import { rpc, TransactionBuilder, Keypair, xdr, Transaction as TransactionCls } from "@stellar/stellar-sdk";
 import type { Transaction } from "@stellar/stellar-sdk";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import {
@@ -168,10 +168,27 @@ export function submitOutcomeBlocksRetry(err: unknown, hasTrustedReconcile = fal
  * failure: the transaction failed on the ledger (`SubmitFailed`), or its
  * outcome is unknown (`submitOutcomeBlocksRetry`). The same action may then
  * be approved again only once that authorization is dead
- * (`authSettle.ts` `waitForAuthToSettle`).
+ * (`authSettle.ts` `waitForAuthToSettle`). /sign/ waits that way after any
+ * failure once the authorization is recorded, and uses this only to word
+ * the notice.
  */
-export function signedAuthMayBeReused(err: unknown, hasTrustedReconcile = false): boolean {
-  return (err as { name?: string } | null)?.name === "SubmitFailed" || submitOutcomeBlocksRetry(err, hasTrustedReconcile);
+export function signedAuthMayBeReused(err: unknown): boolean {
+  return (err as { name?: string } | null)?.name === "SubmitFailed" || submitOutcomeBlocksRetry(err);
+}
+
+// The last sequence number each submitter key sent from this page. A read
+// from an RPC node a ledger behind can hand back the sequence of a
+// transaction already sent from here, and the network refuses a reused one
+// (txBAD_SEQ). Passkey authorization doesn't cover the sequence number, so a
+// transaction built on a stale read is moved past it before it is signed.
+const sentSequence = new Map<string, bigint>();
+
+function withSourceSequence(tx: Transaction, sequence: bigint): Transaction {
+  const v1 = xdr.expectUnionVariant(tx.toEnvelope(), "envelopeTypeTx").v1;
+  const env = xdr.TransactionEnvelope.envelopeTypeTx(
+    new xdr.TransactionV1Envelope({ tx: new xdr.Transaction({ ...v1.tx, seqNum: sequence }), signatures: [] }),
+  );
+  return new TransactionCls(env, NETWORK_PASSPHRASE);
 }
 
 /** Hooks around the one send of {@link classicSubmitAndPoll}. */
@@ -216,7 +233,11 @@ export async function classicSubmitAndPoll(
   // cloneFrom carries operations across as-is (including the signed auth
   // entries on our InvokeHostFunction op). build() emits a new Transaction
   // with the right footprint AND our signature intact.
-  const refitted_tx = refittedBuilder.build();
+  let refitted_tx = refittedBuilder.build();
+  const usedSequence = sentSequence.get(submitter.publicKey());
+  if (usedSequence !== undefined && BigInt(refitted_tx.sequence) <= usedSequence) {
+    refitted_tx = withSourceSequence(refitted_tx, usedSequence + 1n);
+  }
   checkFee?.(BigInt(refitted_tx.fee));
   refitted_tx.sign(submitter);
   await hooks?.beforeSend?.(bytesToHex(refitted_tx.hash()));
@@ -225,6 +246,9 @@ export async function classicSubmitAndPoll(
     const detail = err instanceof Error ? err.message : String(err);
     throw new SubmitOutcomeUnknown(sentHash, `Tx ${sentHash} was sent, but the network's answer was lost: ${detail}`);
   });
+  if (sendResult.status === "PENDING" || sendResult.status === "DUPLICATE") {
+    sentSequence.set(submitter.publicKey(), BigInt(refitted_tx.sequence));
+  }
   if (sendResult.status === "ERROR") {
     const detail = sendResult.errorResult?.toXDR("base64") ?? "unknown";
     throw new Error(`Submit rejected: ${detail}`);

@@ -21,16 +21,18 @@ import { NETWORK_PASSPHRASE, RPC_URL } from "../network.js";
 import { submitPathFor } from "../submitPath";
 import { enrolledFeeAccount, feeKeypairFor, feePrfSalt } from "../feeAccount/account";
 import { feeAccountInvocation, feeAccountSubmitAndPoll } from "../feeAccount/submit";
-import { signedAccountAuth, type SignedAuth } from "./authSettle";
+import type { SignedAuth } from "./authSettle";
 
 export interface RunSignHooks {
   onProgress?: (p: { phase: string; detail?: string }) => void;
   /** For a dApp transaction: the authorization tree the user reviewed
    *  (`previewTransactionAuth`'s `invocationXdr`). Required on that path. */
   reviewedInvocationXdr?: string;
-  /** Told the account's signed authorization just before it is submitted,
-   *  so a failed submit can wait for it to die (`authSettle.ts`). */
-  onSigned?: (auth: SignedAuth) => void;
+  /** Handed the account's signed authorization before it is first sent
+   *  anywhere, and awaited, so that a failure from then on can wait for it
+   *  to die (`authSettle.ts`). Throw to stop before anything is sent. Not
+   *  called in `sign-only` mode, where Nido does not submit. */
+  onSigned?: (auth: SignedAuth) => void | Promise<void>;
 }
 
 /** The submitted transaction's hash, or (`sign-only`) the signed XDR. */
@@ -78,6 +80,7 @@ export async function runSign(req: SignRequest, hooks?: RunSignHooks): Promise<R
     reviewedInvocationXdr: hooks.reviewedInvocationXdr,
     onStatus,
     signOnly,
+    onSigned: signOnly ? undefined : hooks?.onSigned,
     fee: payer
       ? { salt: feePrfSalt(payer), use: (prfOutput) => void (feeKey = feeKeypairFor(payer, prfOutput)) }
       : undefined,
@@ -86,8 +89,6 @@ export async function runSign(req: SignRequest, hooks?: RunSignHooks): Promise<R
   if (signOnly) return { signedXdr: signed };
 
   const tx = TransactionBuilder.fromXDR(signed, networkPassphrase);
-  const auth = signedAccountAuth(tx as Transaction, req.account);
-  if (auth) hooks?.onSigned?.(auth);
 
   if (payer) {
     if (!feeKey) throw new Error("unreachable: fee-account path without its key");
