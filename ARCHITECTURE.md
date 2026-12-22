@@ -23,7 +23,7 @@ This file describes how the pieces fit. The audit package around it:
 
 Recovery semantics are Perch's, and Perch's specification is the single
 source of truth for them:
-[Perch recovery spec](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/docs/recovery/spec.md)
+[Perch recovery spec](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/docs/recovery/spec.md)
 (`vendor/perch/docs/recovery/spec.md`). This file summarizes it only as far
 as Nido's integration needs; "§" and "D" numbers below are that spec's
 sections and decisions.
@@ -83,7 +83,7 @@ graph TB
 
 | Contract | Path | Role |
 | --- | --- | --- |
-| `nido-factory` | `contracts/factory/` | `create_account(setup_pk, key, setup_sig)` deploys a `perch-account` at the address `get_c_address(setup_pk)` predicts, with one constructor rule: the passkey `key` as admin, scoped to the account itself, checked by Perch's WebAuthn verifier. The address derives from a one-time setup key alone: a Nido passkey's RP ID is the account's own subdomain, so the address has to exist before the passkey (Perch's own factory, whose addresses commit to the admin signers, cannot serve this). The factory deploys only if the setup key signed `key`, so only the setup key's holder chooses the passkey at its address. If a manager is set, its authorization is required too; it decides admission, never whose account it is. `create_and_enroll(setup_pk, key, setup_sig, doc, enrollment)` does the same and, in the same call, the account's setup: its first document (`apply_doc`, none for a passkey-only account), its entry in the fee budget the admin pinned (`open`), and that budget's native-token allowance (`approve`). The factory requires the new account's authorization right after deploying it, so one passkey assertion over the factory's call covers all three, and any failure leaves no account (SECURITY_INVARIANTS F8). The factory pins the release's account wasm hash at build time (Perch's `registry_contract!` over a pin written from Perch's deployment manifest) and deploys every account from it, and is constructed with the verifier pinned, which takes the registry off the creation path. Its admin (`admin-sep`) can upgrade the factory, repin the verifier, pin the fee budget, and set the manager, each at once and announced by an event; any delay is the admin smart account's. It has no authority over a deployed account (THREAT_MODEL 8). |
+| `nido-factory` | `contracts/factory/` | `create_account(setup_pk, key, setup_sig)` deploys a `perch-account` at the address `get_c_address(setup_pk)` predicts, with one constructor rule: the passkey `key` as admin, scoped to the account itself, checked by Perch's WebAuthn verifier. The address derives from a one-time setup key alone: a Nido passkey's RP ID is the account's own subdomain, so the address has to exist before the passkey (Perch's own factory, whose addresses commit to the admin signers, cannot serve this). The factory deploys only if the setup key signed `key`, so only the setup key's holder chooses the passkey at its address. If a manager is set, its authorization is required too; it decides admission, never whose account it is. `create_and_enroll(setup_pk, key, setup_sig, doc, enrollment, grant)` does the same and, in the same call, the account's setup: its first document (`apply_doc`, none for a passkey-only account), its entry in the fee budget the admin pinned (`open`), and that budget's native-token allowance (`approve`). The factory requires the new account's authorization right after deploying it, so one passkey assertion over the factory's call covers all three, and any failure leaves no account (SECURITY_INVARIANTS F8). Last, it has the fee account approve the new account over the native token on `grant`'s terms, which the fee account authorizes itself (SECURITY_INVARIANTS F9). The factory pins the release's account wasm hash at build time (Perch's `registry_contract!` over a pin written from Perch's deployment manifest) and deploys every account from it, and is constructed with the verifier pinned; it consults no registry (SECURITY_INVARIANTS F5). Its admin (`admin-sep`) can upgrade the factory, repin the verifier, pin the fee budget, and set the manager, each at once and announced by an event; any delay is the admin smart account's. It has no authority over a deployed account (THREAT_MODEL 8). |
 | `nido-name-registry` | `contracts/name-registry/` | Human-readable names for accounts. |
 | `nido-multisig-policy`, `nido-spending-limit-policy`, `nido-preauth-sweep-policy` | `contracts/*-policy/` | OZ policies a Perch document cannot attach (the compiler attaches only Perch's interpreter and spending limit), so no account the factory mints can install them. Whether to retire or port them is an open product question (MAINNET_READINESS D6). |
 | `nido-status-message` | `contracts/status-message/` | Demo contract for the example dApp. Excluded from mainnet (MAINNET_READINESS E3). |
@@ -91,7 +91,7 @@ graph TB
 ### Contracts Nido consumes from Perch
 
 Perch deploys these, not Nido. Perch's
-[testnet manifest](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/deployments/testnet.json)
+[testnet manifest](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/deployments/testnet.json)
 (`vendor/perch/deployments/testnet.json`) records each by wasm hash and
 address; [DEPLOYED.md](DEPLOYED.md) lists them. Nido's tests run those exact
 bytes, fetched by hash (see [docs/SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md)).
@@ -245,7 +245,7 @@ controller.
 **Who can change the document.** `apply_doc` is the only write path, and it
 has two authorization paths (§15, entry-point table, `apply_doc` row; the
 `apply_doc` doc comment in
-[`perch-smart-account/src/lib.rs`](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/crates/perch-smart-account/src/lib.rs)
+[`perch-smart-account/src/lib.rs`](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/crates/perch-smart-account/src/lib.rs)
 (`vendor/perch/crates/perch-smart-account/src/lib.rs`)):
 
 - **Owner authorization**: any ordinary rule scoped to the account, in
@@ -301,7 +301,7 @@ stateDiagram-v2
   The controller builds it from its own state. Guardians authorize its digest
   from their own accounts; the circuit binds it through its `statement_hash`
   public input
-  ([Perch statement encoding](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/docs/recovery/statement.md)
+  ([Perch statement encoding](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/docs/recovery/statement.md)
   (`vendor/perch/docs/recovery/statement.md`)).
 - The target document is derived on chain from the source document (for a
   compromise, the enrolled baseline) and the replacement set. Nobody supplies

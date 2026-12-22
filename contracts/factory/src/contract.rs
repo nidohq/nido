@@ -2,18 +2,17 @@ use admin_sep::Administratable;
 use soroban_sdk::{
     address_payload::AddressPayload, contract, contracterror, contractevent, contractimpl,
     contracttype, deploy::DeployerWithAddress, token::TokenClient, Address, Bytes, BytesN, Env,
-    String, Symbol,
 };
 use soroban_sdk_tools::{contractstorage, InstanceItem};
 use stellar_accounts::smart_account::Signer;
 
-// A pinned name is resolved directly from the pin without consulting the
-// registry (`Self::resolve`), so there is no "registry disagrees with the
-// pin" condition to report. Every way `create_account` can fail (no
+// The WebAuthn verifier is always the pinned one: the constructor requires
+// it, and the factory carries no registry or other network-specific address,
+// so one wasm serves every network. Every way `create_account` can fail (no
 // manager authorization, a setup signature that does not verify, a setup
-// key already used, an unresolvable registry name for an unpinned name)
-// surfaces as the host's or the registry's own error. `create_and_enroll`
-// adds the one failure that is the factory's own: no fee budget pinned.
+// key already used) surfaces as the host's own error, except the factory's
+// own two: no verifier pinned (only a factory upgraded from a release that
+// allowed one), and, for `create_and_enroll`, no fee budget pinned.
 
 #[contracterror]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +20,10 @@ use stellar_accounts::smart_account::Signer;
 pub enum FactoryError {
     /// `create_and_enroll` needs the admin to have pinned a fee budget.
     NoFeeBudget = 1,
+    /// No verifier is pinned. The constructor requires one, so only a factory
+    /// upgraded from a release that allowed none can lack it; the admin pins
+    /// one with `pin_verifier`.
+    NoVerifier = 2,
 }
 
 // The Perch smart-account wasm (`perch-account`) every account is deployed
@@ -41,15 +44,6 @@ perch_registry_resolve::registry_contract! {
     hash_file: "wasm/perch-account.sha256",
 }
 
-/// Stellar Registry "unverified" testnet contract — the one that holds
-/// bare-name → contract-id mappings. Calling `fetch_contract_id("verifier")`
-/// on it returns the registered `WebAuthn` verifier; `resolve` below relies on
-/// that for unpinned names.
-///
-/// For mainnet or an alternate registry build, change this constant and
-/// redeploy the factory.
-const REGISTRY: &str = "CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S";
-
 /// An account's deploy salt is `sha256(SETUP_DOMAIN || setup_pk)`.
 const SETUP_DOMAIN: &[u8] = b"nido/setup/v1";
 
@@ -66,14 +60,6 @@ const ENROLL_BIND_DOMAIN: &[u8] = b"nido/bind-enroll/v1";
 /// The native asset as XDR (`Asset::Native`), whose Stellar asset contract
 /// is the token every entry `create_and_enroll` opens is in.
 const NATIVE_ASSET_XDR: [u8; 4] = [0, 0, 0, 0];
-
-mod registry {
-    use soroban_sdk::*;
-    #[contractclient(name = "RegistryClient")]
-    pub trait RegistryInterface {
-        fn fetch_contract_id(name: String) -> Address;
-    }
-}
 
 /// The one `perch-account` entry point `create_and_enroll` calls on the
 /// account it just deployed (Perch `docs/account-interface.md`, `apply_doc`).
@@ -151,12 +137,10 @@ pub struct AdminChanged {
 pub struct Config {
     // The `admin` is not stored here: admin/set_admin come from the shared
     // `admin-sep` crate, which owns its own `ADMIN` key.
-    /// The address for the `"verifier"` registry name. `None` = unpinned:
-    /// resolve from the registry and trust it. Once set (by the constructor
-    /// or `pin_verifier`), `resolve("verifier")` returns this address
-    /// directly and never consults the registry, so a repointed, broken, or
-    /// unreachable registry can neither swap the passkey verifier under new
-    /// accounts nor block their creation.
+    /// The `WebAuthn` verifier every new account's passkey signer names. Set
+    /// by the constructor and changed only by `pin_verifier`. Never looked up
+    /// anywhere else, so nothing outside the factory can swap the verifier
+    /// under new accounts or block their creation.
     pinned_verifier: InstanceItem<Address>,
     /// The address that must authorize every `create_account`. `None` =
     /// anyone may create an account.
@@ -180,6 +164,23 @@ pub struct Enrollment {
     pub target: i128,
     pub expires: u32,
 }
+
+/// The allowance `create_and_enroll` has the fee account (`Enrollment.fee`)
+/// grant the new account over the native token: `approve(fee, account,
+/// amount, expires)`. It lets the account take back what its fee account
+/// holds, as after a recovery replaces the fee account (nido#469). The
+/// wallet asks for more than the fee account will ever hold, until the
+/// latest ledger the network lets an allowance live to.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Grant {
+    pub amount: i128,
+    pub expires: u32,
+}
+
+/// What `create_and_enroll_version` reports: 2 since it also makes the fee
+/// account's `Grant`. Factories from before have no such view.
+pub const CREATE_AND_ENROLL_VERSION: u32 = 2;
 
 /// `perch-fee-budget`'s `Config`, field for field (a `#[contracttype]`
 /// struct is encoded as a map keyed by field name).
@@ -232,23 +233,15 @@ impl Administratable for Contract {
 
 #[contractimpl]
 impl Contract {
-    /// `verifier` pins the `WebAuthn` verifier from the first account on
-    /// (`None` leaves it to the registry). `manager` must authorize every
-    /// `create_account` (`None` lets anyone).
+    /// `verifier` pins the `WebAuthn` verifier from the first account on.
+    /// `manager` must authorize every `create_account` (`None` lets anyone).
     // `#[contractimpl]` entry point: the SDK's XDR-based ABI takes owned
     // `Address` by value. `set_admin` on first call (no admin yet) skips the
     // auth check.
     #[allow(clippy::needless_pass_by_value)]
-    pub fn __constructor(
-        e: &Env,
-        admin: Address,
-        verifier: Option<Address>,
-        manager: Option<Address>,
-    ) {
+    pub fn __constructor(e: &Env, admin: Address, verifier: Address, manager: Option<Address>) {
         Self::set_admin(e, &admin);
-        if let Some(verifier) = verifier {
-            Self::store_verifier(e, verifier);
-        }
+        Self::store_verifier(e, verifier);
         if manager.is_some() {
             Self::store_manager(e, manager);
         }
@@ -294,7 +287,8 @@ impl Contract {
         Config::get_fee_budget(e)
     }
 
-    /// The pinned `verifier` address, or `None` if unpinned.
+    /// The pinned `verifier` address (`None` only on a factory upgraded from a
+    /// release that allowed none).
     pub fn pinned_verifier(e: &Env) -> Option<Address> {
         Config::get_pinned_verifier(e)
     }
@@ -315,6 +309,7 @@ impl Contract {
     /// `sha256("nido/bind/v1" || network_id || factory_id || key)`, so only
     /// the holder of the setup key chooses the passkey at its address; the
     /// manager, if one is set, decides only whether the account is created.
+    /// Refused with `NoVerifier` while no verifier is pinned.
     // `#[contractimpl]` entry point; SDK ABI requires owned arguments.
     #[allow(clippy::needless_pass_by_value)]
     pub fn create_account(
@@ -322,22 +317,22 @@ impl Contract {
         setup_pk: BytesN<32>,
         key: BytesN<65>,
         setup_sig: BytesN<64>,
-    ) -> Address {
+    ) -> Result<Address, FactoryError> {
         Self::deploy(e, setup_pk, key, &setup_sig, BIND_DOMAIN)
     }
 
-    /// `create_account`, then the new account's whole setup in the same
-    /// call: its first document `doc` (none for a passkey-only account), a
-    /// fee-budget entry on `enrollment`'s terms in the pinned fee budget,
-    /// and its allowance to that budget for the entry's cap until it
-    /// expires. All or nothing: any step that fails leaves no account.
+    /// `create_account`, then the new account's whole setup in one call:
+    /// its first document `doc` (none for a passkey-only account), an entry
+    /// on `enrollment`'s terms in the pinned fee budget, its allowance to
+    /// that budget for the entry's cap until it expires, and the fee
+    /// account's allowance to it on `grant`'s terms. All or nothing.
     ///
-    /// The account authorizes it once, right after it is deployed: its
-    /// authorization of this call covers the factory's call into it
-    /// (`apply_doc`) and its role as treasury (`open`) and allowance owner
-    /// (`approve`), so its passkey signs this call, with every argument, in
-    /// one assertion. The constructor's admin rule checks that assertion,
-    /// before `doc` lands.
+    /// The account authorizes this call, with every argument, right after
+    /// it is deployed; that covers `apply_doc`, `open` and its `approve`,
+    /// so its passkey signs once. The fee account authorizes it too, at the
+    /// root, which covers its own `approve`: as the transaction's source it
+    /// needs no signature. Only the fee account can have the factory approve
+    /// from it, only for the account created here, on the terms it signed.
     ///
     /// `setup_sig` is the setup key's signature over
     /// `sha256("nido/bind-enroll/v1" || network_id || factory_id || key)`.
@@ -351,10 +346,12 @@ impl Contract {
         setup_sig: BytesN<64>,
         doc: Option<Bytes>,
         enrollment: Enrollment,
+        grant: Grant,
     ) -> Result<Address, FactoryError> {
         let fee_budget = Config::get_fee_budget(e).ok_or(FactoryError::NoFeeBudget)?;
-        let account = Self::deploy(e, setup_pk, key, &setup_sig, ENROLL_BIND_DOMAIN);
+        let account = Self::deploy(e, setup_pk, key, &setup_sig, ENROLL_BIND_DOMAIN)?;
         account.require_auth();
+        enrollment.fee.require_auth();
         if let Some(doc) = doc {
             account::AccountClient::new(e, &account).apply_doc(&doc, &0, &Some(0));
         }
@@ -362,24 +359,29 @@ impl Contract {
             .deployer()
             .with_stellar_asset(Bytes::from_array(e, &NATIVE_ASSET_XDR))
             .deployed_address();
+        let fee = enrollment.fee;
         let config = BudgetConfig {
             treasury: account.clone(),
             token: token.clone(),
-            fee: enrollment.fee.clone(),
-            executor: enrollment.fee,
+            fee: fee.clone(),
+            executor: fee.clone(),
             cap: enrollment.cap,
             low: enrollment.low,
             target: enrollment.target,
             expires: enrollment.expires,
         };
         fee_budget::FeeBudgetClient::new(e, &fee_budget).open(&config);
-        TokenClient::new(e, &token).approve(
-            &account,
-            &fee_budget,
-            &enrollment.cap,
-            &enrollment.expires,
-        );
+        let token = TokenClient::new(e, &token);
+        token.approve(&account, &fee_budget, &enrollment.cap, &enrollment.expires);
+        token.approve(&fee, &account, &grant.amount, &grant.expires);
         Ok(account)
+    }
+
+    /// Which `create_and_enroll` this factory has: 2, the one that also
+    /// makes the fee account's `Grant`. A factory without this view has the
+    /// first, and the wallet then has the fee account grant it separately.
+    pub fn create_and_enroll_version(_e: &Env) -> u32 {
+        CREATE_AND_ENROLL_VERSION
     }
 
     /// The address `create_account` deploys to for `setup_pk`.
@@ -402,13 +404,13 @@ impl Contract {
         key: BytesN<65>,
         setup_sig: &BytesN<64>,
         domain: &[u8],
-    ) -> Address {
+    ) -> Result<Address, FactoryError> {
         if let Some(manager) = Config::get_manager(e) {
             manager.require_auth();
         }
         e.crypto()
             .ed25519_verify(&setup_pk, &Self::binding(e, domain, &key).into(), setup_sig);
-        let verifier = Self::resolve(e, "verifier");
+        let verifier = Config::get_pinned_verifier(e).ok_or(FactoryError::NoVerifier)?;
         let admin_signers = soroban_sdk::vec![e, Signer::External(verifier, key.to_bytes())];
         let account =
             Self::deployer(e, &setup_pk).deploy_v2(Self::account_wasm_hash(e), (&admin_signers,));
@@ -418,7 +420,7 @@ impl Contract {
             key,
         }
         .publish(e);
-        account
+        Ok(account)
     }
 
     fn store_verifier(e: &Env, verifier: Address) {
@@ -458,29 +460,6 @@ impl Contract {
         e.deployer()
             .with_current_contract(e.crypto().sha256(&preimage).to_bytes())
     }
-
-    fn resolve(env: &Env, name: &str) -> Address {
-        if let Some(pinned) = Self::pinned_for(env, name) {
-            return pinned;
-        }
-        let key = Symbol::new(env, name);
-        if let Some(addr) = env.storage().instance().get::<_, Address>(&key) {
-            return addr;
-        }
-        let client = registry::RegistryClient::new(env, &Address::from_str(env, REGISTRY));
-        let addr = client.fetch_contract_id(&String::from_str(env, name));
-        env.storage().instance().set(&key, &addr);
-        addr
-    }
-
-    /// The pinned address for `name`, or `None` if unpinned. Only
-    /// `"verifier"` is pinnable (the only name `resolve` looks up).
-    fn pinned_for(env: &Env, name: &str) -> Option<Address> {
-        match name {
-            "verifier" => Config::get_pinned_verifier(env),
-            _ => None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -497,7 +476,8 @@ mod test {
         Address as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke,
     };
     use soroban_sdk::{
-        contract, contractclient, contractimpl, Env, Event as _, Executable, IntoVal, TryFromVal,
+        contract, contractclient, contractimpl, Env, Event as _, Executable, IntoVal, String,
+        Symbol, TryFromVal,
     };
 
     /// The bytes of the account wasm the factory pins, as `just perch-infra`
@@ -511,39 +491,6 @@ mod test {
     /// copy), installed beside the pinned one.
     const PREVIOUS_ACCOUNT_WASM: &[u8] =
         include_bytes!("../../../crates/integration-tests/fixtures/old-perch-account.wasm");
-
-    // Minimal mock: every `fetch_contract_id` call returns a fixed address.
-    #[contract]
-    struct MockRegistry;
-
-    #[contractimpl]
-    impl MockRegistry {
-        // `#[contractimpl]` entry point; SDK ABI requires owned `Address`.
-        #[allow(clippy::needless_pass_by_value)]
-        pub fn __constructor(env: &Env, fixed: Address) {
-            env.storage()
-                .instance()
-                .set(&Symbol::new(env, "fixed"), &fixed);
-        }
-        pub fn fetch_contract_id(env: &Env, _name: String) -> Address {
-            env.storage()
-                .instance()
-                .get::<_, Address>(&Symbol::new(env, "fixed"))
-                .unwrap()
-        }
-    }
-
-    /// A registry that panics on every lookup: proves a pinned name never
-    /// reaches it.
-    #[contract]
-    struct PanicRegistry;
-
-    #[contractimpl]
-    impl PanicRegistry {
-        pub fn fetch_contract_id(_env: &Env, _name: String) -> Address {
-            panic!("registry consulted")
-        }
-    }
 
     /// Stands in for the `WebAuthn` verifier at account construction: OZ's
     /// `add_context_rule` canonicalizes every External signer's key through
@@ -588,25 +535,25 @@ mod test {
         perch_account::hash(env)
     }
 
-    /// A permissionless factory administered by `admin`, unpinned.
+    /// A permissionless factory administered by `admin`, its verifier pinned
+    /// to a placeholder address (enough for calls that create no account).
     fn factory(env: &Env, admin: &Address) -> Address {
-        env.register(Contract, (admin.clone(), None::<Address>, None::<Address>))
+        env.register(
+            Contract,
+            (admin.clone(), Address::generate(env), None::<Address>),
+        )
     }
 
-    /// A permissionless factory whose registry resolves `"verifier"` to a
-    /// stub verifier, with the pinned account wasm installed. Returns the
-    /// factory, the verifier, and the admin.
+    /// A permissionless factory pinning a stub verifier, with the pinned
+    /// account wasm installed. Returns the factory, the verifier, and the
+    /// admin.
     fn setup(env: &Env) -> (Address, Address, Address) {
         env.mock_all_auths();
         let verifier = perch_testkit::verifiers::deploy(env, StubVerifier);
-        env.register_at(
-            &Address::from_str(env, REGISTRY),
-            MockRegistry,
-            (verifier.clone(),),
-        );
         install_account(env);
         let admin = Address::generate(env);
-        (factory(env, &admin), verifier, admin)
+        let factory = env.register(Contract, (admin.clone(), verifier.clone(), None::<Address>));
+        (factory, verifier, admin)
     }
 
     /// The verifier named by the admin rule of an account the factory made.
@@ -695,22 +642,6 @@ mod test {
         }
     }
 
-    #[test]
-    fn resolve_caches_after_first_lookup() {
-        let env = Env::default();
-        env.mock_all_auths();
-        let registry_addr = Address::from_str(&env, REGISTRY);
-        let expected = Address::generate(&env);
-        env.register_at(&registry_addr, MockRegistry, (expected.clone(),));
-
-        let factory_addr = factory(&env, &Address::generate(&env));
-        let first = env.as_contract(&factory_addr, || Contract::resolve(&env, "verifier"));
-        env.register_at(&registry_addr, PanicRegistry, ());
-        let second = env.as_contract(&factory_addr, || Contract::resolve(&env, "verifier"));
-        assert_eq!(first, expected);
-        assert_eq!(first, second, "the second lookup is served from the cache");
-    }
-
     /// The address is the deploy address for salt
     /// `sha256("nido/setup/v1" || setup_pk)`: one address per setup key,
     /// known before any passkey exists.
@@ -747,7 +678,11 @@ mod test {
         env.register_at(
             &factory,
             Contract,
-            (Address::generate(&env), None::<Address>, None::<Address>),
+            (
+                Address::generate(&env),
+                Address::generate(&env),
+                None::<Address>,
+            ),
         );
         let binding = env.as_contract(&factory, || {
             Contract::binding(&env, BIND_DOMAIN, &key(&env, 4))
@@ -775,7 +710,7 @@ mod test {
         env.register_at(
             &factory,
             Contract,
-            (Address::generate(&env), Some(verifier), None::<Address>),
+            (Address::generate(&env), verifier, None::<Address>),
         );
         let pk = BytesN::from_array(
             &env,
@@ -808,7 +743,11 @@ mod test {
         env.register_at(
             &factory,
             Contract,
-            (Address::generate(&env), None::<Address>, None::<Address>),
+            (
+                Address::generate(&env),
+                Address::generate(&env),
+                None::<Address>,
+            ),
         );
         let binding = env.as_contract(&factory, || {
             Contract::binding(&env, ENROLL_BIND_DOMAIN, &key(&env, 4))
@@ -833,7 +772,7 @@ mod test {
         env.register_at(
             &factory,
             Contract,
-            (Address::generate(&env), Some(verifier), None::<Address>),
+            (Address::generate(&env), verifier, None::<Address>),
         );
         let budget = env.register(MockBudget, ());
         native_token(&env);
@@ -854,7 +793,8 @@ mod test {
                 &key(&env, 4),
                 &setup_sig,
                 &None,
-                &enrollment(&env, &fee)
+                &enrollment(&env, &fee),
+                &grant(&env),
             ),
             client.get_c_address(&pk)
         );
@@ -1042,7 +982,7 @@ mod test {
         let manager = Address::generate(&env);
         let id = env.register(
             Contract,
-            (admin.clone(), Some(verifier.clone()), Some(manager.clone())),
+            (admin.clone(), verifier.clone(), Some(manager.clone())),
         );
         let client = ContractClient::new(&env, &id);
         assert_eq!(client.admin(), admin);
@@ -1050,9 +990,7 @@ mod test {
         assert_eq!(client.manager(), Some(manager.clone()));
 
         let open = factory(&env, &admin);
-        let open_client = ContractClient::new(&env, &open);
-        assert_eq!(open_client.pinned_verifier(), None);
-        assert_eq!(open_client.manager(), None);
+        assert_eq!(ContractClient::new(&env, &open).manager(), None);
     }
 
     #[test]
@@ -1084,6 +1022,7 @@ mod test {
         let client = ContractClient::new(&env, &id);
         let code = id.executable();
         let wasm = install_account(&env);
+        let pinned = client.pinned_verifier();
         let verifier = Address::generate(&env);
         let manager = Some(Address::generate(&env));
         let new_admin = Address::generate(&env);
@@ -1124,7 +1063,7 @@ mod test {
         assert!(client.try_set_admin(&new_admin).is_err(), "no auth");
 
         assert_eq!(id.executable(), code);
-        assert_eq!(client.pinned_verifier(), None);
+        assert_eq!(client.pinned_verifier(), pinned);
         assert_eq!(client.manager(), None);
         assert_eq!(client.fee_budget(), None);
         assert_eq!(client.admin(), admin);
@@ -1146,12 +1085,12 @@ mod test {
     #[test]
     fn a_verifier_pin_applies_to_accounts_created_afterwards() {
         let env = Env::default();
-        let (factory, registry_verifier, _) = setup(&env);
+        let (factory, first_verifier, _) = setup(&env);
         let client = ContractClient::new(&env, &factory);
         let pinned = perch_testkit::verifiers::deploy(&env, StubVerifier);
 
         let before = mint(&env, &factory, 20);
-        assert_eq!(verifier_of(&env, &before), registry_verifier);
+        assert_eq!(verifier_of(&env, &before), first_verifier);
 
         client.pin_verifier(&pinned);
         assert_eq!(
@@ -1165,7 +1104,7 @@ mod test {
         assert_eq!(verifier_of(&env, &mint(&env, &factory, 21)), pinned);
         assert_eq!(
             verifier_of(&env, &before),
-            registry_verifier,
+            first_verifier,
             "an existing account keeps its verifier"
         );
     }
@@ -1281,7 +1220,7 @@ mod test {
         let verifier = perch_testkit::verifiers::deploy(&env, StubVerifier);
         let factory = env.register(
             Contract,
-            (Address::generate(&env), Some(verifier), None::<Address>),
+            (Address::generate(&env), verifier, None::<Address>),
         );
         let setup = setup_key(31);
         let key = key(&env, 31);
@@ -1295,25 +1234,34 @@ mod test {
         client.create_account(&setup_pk(&env, &setup), &key, &sig);
     }
 
-    /// With the verifier pinned, `create_account` never constructs the
-    /// registry client: a registry that panics on any lookup is unreachable,
-    /// and the account's passkey signer names the pinned verifier.
+    /// The account's passkey signer names the pinned verifier, the only one
+    /// the factory knows.
     #[test]
-    fn pinned_resolve_never_consults_registry() {
+    fn the_account_names_the_pinned_verifier() {
         let env = Env::default();
-        env.register_at(&Address::from_str(&env, REGISTRY), PanicRegistry, ());
-        install_account(&env);
-        let pinned = perch_testkit::verifiers::deploy(&env, StubVerifier);
-        let factory = env.register(
-            Contract,
-            (
-                Address::generate(&env),
-                Some(pinned.clone()),
-                None::<Address>,
-            ),
-        );
+        let (factory, verifier, _) = setup(&env);
+        assert_eq!(verifier_of(&env, &mint(&env, &factory, 43)), verifier);
+    }
 
-        assert_eq!(verifier_of(&env, &mint(&env, &factory, 43)), pinned);
+    /// A factory with no verifier pinned (only one upgraded from a release
+    /// whose constructor allowed none) refuses to create accounts with
+    /// `NoVerifier`, rather than looking a verifier up anywhere.
+    #[test]
+    fn without_a_pinned_verifier_create_account_fails() {
+        let env = Env::default();
+        let (factory, _, _) = setup(&env);
+        env.as_contract(&factory, || Config::new(&env).pinned_verifier.remove());
+        let setup = setup_key(44);
+        let key = key(&env, 44);
+        let sig = sign(&env, &setup, &factory, &key);
+        assert_eq!(
+            ContractClient::new(&env, &factory).try_create_account(
+                &setup_pk(&env, &setup),
+                &key,
+                &sig
+            ),
+            Err(Ok(FactoryError::NoVerifier))
+        );
     }
 
     /// Records the entry `create_and_enroll` opens, requiring the treasury's
@@ -1361,6 +1309,15 @@ mod test {
             low: 20_000_000,
             target: 70_000_000,
             expires: env.ledger().sequence() + 3_000_000,
+        }
+    }
+
+    /// The wallet's grant: more than a fee account will hold, until the
+    /// latest ledger an allowance may live to.
+    fn grant(env: &Env) -> Grant {
+        Grant {
+            amount: 1 << 62,
+            expires: env.ledger().max_live_until_ledger(),
         }
     }
 
@@ -1419,6 +1376,7 @@ mod test {
                 &sign_enroll(&env, &setup, &factory, &key),
                 &None,
                 &enrollment(&env, &fee),
+                &grant(&env),
             ),
             Err(Ok(FactoryError::NoFeeBudget))
         );
@@ -1444,7 +1402,7 @@ mod test {
         let terms = enrollment(&env, &fee);
         let sig = sign_enroll(&env, &setup, &factory, &key);
 
-        let account = client.create_and_enroll(&pk, &key, &sig, &None, &terms);
+        let account = client.create_and_enroll(&pk, &key, &sig, &None, &terms, &grant(&env));
         // One authorization by the account: of this call, with the open and
         // the approve beneath it.
         let auths = env.auths();
@@ -1490,7 +1448,7 @@ mod test {
                 treasury: account.clone(),
                 token: token.clone(),
                 fee: fee.clone(),
-                executor: fee,
+                executor: fee.clone(),
                 cap: terms.cap,
                 low: terms.low,
                 target: terms.target,
@@ -1499,6 +1457,67 @@ mod test {
         );
         let native = soroban_sdk::token::TokenClient::new(&env, &token);
         assert_eq!(native.allowance(&account, &budget), terms.cap);
+
+        // The fee account authorizes once too, of this same call, with only
+        // its own grant to the account beneath it, and the grant is on chain.
+        let grant = grant(&env);
+        let fees: std::vec::Vec<_> = auths.iter().filter(|(a, _)| *a == fee).collect();
+        assert_eq!(fees.len(), 1, "the fee account authorizes exactly once");
+        let (_, root) = fees[0];
+        let soroban_sdk::testutils::AuthorizedFunction::Contract((root_contract, root_fn, _)) =
+            &root.function
+        else {
+            panic!("not a contract call")
+        };
+        assert_eq!(
+            (root_contract, root_fn),
+            (&factory, &Symbol::new(&env, "create_and_enroll"))
+        );
+        let [sub] = root.sub_invocations.as_slice() else {
+            panic!("one call beneath the fee account's authorization")
+        };
+        assert_eq!(
+            sub.function,
+            soroban_sdk::testutils::AuthorizedFunction::Contract((
+                token.clone(),
+                Symbol::new(&env, "approve"),
+                soroban_sdk::vec![
+                    &env,
+                    fee.into_val(&env),
+                    account.into_val(&env),
+                    grant.amount.into_val(&env),
+                    grant.expires.into_val(&env),
+                ],
+            ))
+        );
+        assert_eq!(native.allowance(&fee, &account), grant.amount);
+        assert_eq!(client.create_and_enroll_version(), 2);
+    }
+
+    /// `create_and_enroll` refuses the same way, with the error code
+    /// `create_account` returns, and leaves no account.
+    #[test]
+    fn without_a_pinned_verifier_create_and_enroll_fails() {
+        let env = Env::default();
+        let (factory, _, _) = enroll_setup(&env);
+        env.as_contract(&factory, || Config::new(&env).pinned_verifier.remove());
+        let client = ContractClient::new(&env, &factory);
+        let setup = setup_key(45);
+        let pk = setup_pk(&env, &setup);
+        let key = key(&env, 45);
+        let fee = Address::generate(&env);
+        assert_eq!(
+            client.try_create_and_enroll(
+                &pk,
+                &key,
+                &sign_enroll(&env, &setup, &factory, &key),
+                &None,
+                &enrollment(&env, &fee),
+                &grant(&env),
+            ),
+            Err(Ok(FactoryError::NoVerifier))
+        );
+        assert!(client.get_c_address(&pk).executable().is_none());
     }
 
     /// The two entry points' setup signatures are not interchangeable: a
@@ -1520,10 +1539,10 @@ mod test {
 
         assert!(client.try_create_account(&pk, &key, &enroll_sig).is_err());
         assert!(client
-            .try_create_and_enroll(&pk, &key, &create_sig, &None, &terms)
+            .try_create_and_enroll(&pk, &key, &create_sig, &None, &terms, &grant(&env))
             .is_err());
         assert!(client.get_c_address(&pk).executable().is_none());
-        client.create_and_enroll(&pk, &key, &enroll_sig, &None, &terms);
+        client.create_and_enroll(&pk, &key, &enroll_sig, &None, &terms, &grant(&env));
     }
 
     /// With a manager set, `create_and_enroll` needs the manager's
@@ -1543,6 +1562,7 @@ mod test {
         let key = key(&env, 43);
         let fee = Address::generate(&env);
         let terms = enrollment(&env, &fee);
+        let grant = grant(&env);
         let sig = sign_enroll(&env, &setup, &factory, &key);
         let account = client.get_c_address(&pk);
         let this_call = call(
@@ -1554,23 +1574,24 @@ mod test {
                 sig.clone(),
                 None::<Bytes>,
                 terms.clone(),
+                grant.clone(),
             )
                 .into_val(&env),
         );
 
         env.set_auths(&[]);
         assert!(client
-            .try_create_and_enroll(&pk, &key, &sig, &None, &terms)
+            .try_create_and_enroll(&pk, &key, &sig, &None, &terms, &grant)
             .is_err());
         assert!(account.executable().is_none(), "after no auth");
         assert!(client
             .mock_auths(&by(&stranger, &this_call))
-            .try_create_and_enroll(&pk, &key, &sig, &None, &terms)
+            .try_create_and_enroll(&pk, &key, &sig, &None, &terms, &grant)
             .is_err());
         assert!(account.executable().is_none(), "after a stranger's auth");
 
         env.mock_all_auths();
-        client.create_and_enroll(&pk, &key, &sig, &None, &terms);
+        client.create_and_enroll(&pk, &key, &sig, &None, &terms, &grant);
         assert!(env.auths().iter().any(|(a, _)| *a == manager));
     }
 }

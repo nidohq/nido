@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { Address, Keypair, StrKey, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { feeAccount, nidoKey } from "@nidohq/passkey-sdk";
 import { FeeKeyUnavailable } from "./account";
 import { allowanceLedgerKey, decodeAllowance, type FeeChain, type Payer } from "./chain";
+import { readBack } from "./readBack";
 import {
   budgetCallPayer,
   budgetState,
@@ -61,6 +62,11 @@ interface Call {
 }
 
 /** An in-memory chain: the account's entries and allowance, G balances. */
+// Read-backs retry without waiting here.
+beforeEach(() => {
+  readBack.delayMs = 0;
+});
+
 function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; entries?: feeAccount.BudgetStatus[] } = {}) {
   const state = {
     ledger: opts.ledger ?? 1000,
@@ -89,6 +95,9 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     grants: new Map<string, { amount: bigint; expires: number }>(),
     /** Drop F's `approve`, to test its read-back. */
     dropGrant: false,
+    /** Reads of F's grant that miss it after it is made, as from an RPC node
+     *  a ledger behind. */
+    staleGrantReads: 0,
     /** The account's `transfer_from` calls: what it took back, from which F. */
     reclaimed: [] as { from: string; to: string; amount: bigint }[],
   };
@@ -105,6 +114,10 @@ function fakeChain(opts: { ledger?: number; balances?: Record<string, bigint>; e
     feeGrant: async (fee, account) => {
       expect(account).toBe(ACCOUNT);
       const g = state.grants.get(fee);
+      if (g && state.staleGrantReads > 0) {
+        state.staleGrantReads--;
+        return { amount: 0n, expirationLedger: 0 };
+      }
       return g ? { amount: g.amount, expirationLedger: g.expires } : { amount: 0n, expirationLedger: 0 };
     },
     execute: async (account, call, payer): Promise<xdr.ScVal | undefined> => {
@@ -1013,6 +1026,14 @@ describe("the fee account's grant to the account (nido#469)", () => {
     c.allowanceExpires = 50_000;
     await enroll(c);
     expect(c.grants.get(F)).toEqual({ amount: FEE_GRANT_AMOUNT, expires: 50_000 });
+  });
+
+  it("waits for F's grant when the first reads after it miss it", async () => {
+    const c = fakeChain();
+    c.staleGrantReads = 3;
+    await enroll(c);
+    expect(c.grants.get(F)?.amount).toBe(FEE_GRANT_AMOUNT);
+    expect(c.staleGrantReads).toBe(0);
   });
 
   it("does not mark the account enrolled when F's grant does not reach the chain", async () => {

@@ -28,7 +28,6 @@ const {
 // page/subdomain; per-name cards need an edge function (tracked separately).
 const ogImage = new URL("/og-image.png", Astro.site).href;
 const canonical = new URL(Astro.url.pathname, Astro.site).href;
-const exampleDappUrl = import.meta.env.PUBLIC_EXAMPLE_DAPP_URL as string | undefined;
 ---
 
 <!doctype html>
@@ -95,13 +94,6 @@ const exampleDappUrl = import.meta.env.PUBLIC_EXAMPLE_DAPP_URL as string | undef
           <main id="main-content" class="col col-app"><slot /></main>
         </div>
       )}
-      {shell !== "focused" && exampleDappUrl && (
-        <footer class="site-footer">
-          <a href={exampleDappUrl} target="_blank" rel="noopener">
-            Example app ↗
-          </a>
-        </footer>
-      )}
     </div>
   </body>
 </html>
@@ -144,22 +136,6 @@ const exampleDappUrl = import.meta.env.PUBLIC_EXAMPLE_DAPP_URL as string | undef
 
   #webview-warning p {
     margin: 0.25rem 0;
-  }
-
-  /* Global link to the live example app (status-message on GitHub Pages). */
-  .site-footer {
-    text-align: center;
-    padding: 1.25rem 1rem 2rem;
-    font-size: 0.85rem;
-  }
-  .site-footer a {
-    color: inherit;
-    opacity: 0.7;
-    text-decoration: none;
-  }
-  .site-footer a:hover {
-    opacity: 1;
-    text-decoration: underline;
   }
 </style>
 

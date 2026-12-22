@@ -18,15 +18,23 @@
  *    document, and holds the auth the network asks for to exactly this setup
  *    (`perch.checkCreateAndEnrollAuth`). "Fund your Nido" then asks for
  *    `onestepFundingMinimum` of that simulation: what F keeps, the call's
- *    fee once signed, and F's grant to the account.
- * 3. After the call lands, `finishNewFeeAccount` (create.ts) finds the entry
- *    open and the allowance approved, so F only grants the account its
- *    allowance and then sends the account everything above what it keeps,
- *    net of that transfer's own fee: F ends at its keep, and a hybrid
- *    account gets what setup did not cost (nido#489).
+ *    fee once signed, and F's grant to the account where the call does not
+ *    make it.
+ * 3. A factory whose `create_and_enroll_version` is 2 or more also has F
+ *    grant the account its allowance (nido#469) in the same call
+ *    (`onestepGrant`): F authorizes the call at its root through its
+ *    source-account credentials, so the grant costs no prompt and no
+ *    transaction of its own. An earlier factory (no such view) takes no
+ *    grant, and F makes it afterwards, as before.
+ * 4. After the call lands, `finishNewFeeAccount` (create.ts) finds the entry
+ *    open and the allowance approved, and the grant made where the call
+ *    made it; F makes the grant only where it is not on chain, and then
+ *    sends the account everything above what it keeps, net of that
+ *    transfer's own fee: F ends at its keep, and a hybrid account gets what
+ *    setup did not cost (nido#489).
  *
  * A call that fails leaves nothing: no account, no document, no entry, no
- * allowance. The same setup key retries it.
+ * allowance, no grant. The same setup key retries it.
  */
 
 import { Buffer } from 'buffer';
@@ -39,6 +47,7 @@ import {
   FEE_ACCOUNT_INCLUSION_FEE,
   FEE_ACCOUNT_KEEPS,
   FEE_BUDGET_CONTRACT,
+  FEE_GRANT_AMOUNT,
   MAX_ENTRY_TTL,
   feeAccountEnabled,
 } from './config';
@@ -51,6 +60,9 @@ export interface FactoryReads {
   manager: string | null;
   /** `account_wasm_hash()`, hex. */
   accountWasmHash: string | null;
+  /** `create_and_enroll_version()`: 2 where the call also makes F's grant;
+   *  1 where the factory has no such view (it predates the grant). */
+  createAndEnrollVersion: number;
 }
 
 /** Read the factory's one-step reads with `read` (a read-only simulation
@@ -59,15 +71,17 @@ export async function readFactory(
   factory: string,
   read: (contract: string, fn: string) => Promise<unknown>,
 ): Promise<FactoryReads> {
-  const [feeBudget, manager, hash] = await Promise.all([
+  const [feeBudget, manager, hash, version] = await Promise.all([
     read(factory, 'fee_budget'),
     read(factory, 'manager'),
     read(factory, 'account_wasm_hash'),
+    read(factory, 'create_and_enroll_version'),
   ]);
   return {
     feeBudget: typeof feeBudget === 'string' ? feeBudget : null,
     manager: typeof manager === 'string' ? manager : null,
     accountWasmHash: hash instanceof Uint8Array ? Buffer.from(hash).toString('hex') : null,
+    createAndEnrollVersion: typeof version === 'number' ? version : 1,
   };
 }
 
@@ -116,6 +130,15 @@ export function onestepEnrollment(account: string, fee: string, ledger: number):
   return { fee, cap: c.cap, low: c.low, target: c.target, expires: c.expires };
 }
 
+/** F's grant to the account for one-step setup at `ledger` (nido#469), where
+ *  the factory takes it (`create_and_enroll_version` 2 or more): as much as
+ *  `grantToAccount` asks for, until the latest ledger the network lets an
+ *  allowance live to from `ledger` on. `undefined` for an earlier factory. */
+export function onestepGrant(reads: Pick<FactoryReads, 'createAndEnrollVersion'>, ledger: number): perch.Grant | undefined {
+  if (reads.createAndEnrollVersion < 2) return undefined;
+  return { amount: FEE_GRANT_AMOUNT, expires: ledger + MAX_ENTRY_TTL - 1 };
+}
+
 /** A first document's bytes as `apply_doc` takes them; `null` for none. */
 export function docBytes(doc: PolicyDoc | null): Uint8Array | null {
   return doc ? Buffer.from(canonicalJson(doc), 'utf8') : null;
@@ -128,6 +151,8 @@ export interface OnestepArgs {
   key: Uint8Array;
   doc: Uint8Array | null;
   enrollment: perch.Enrollment;
+  /** F's grant, where the factory makes it (`onestepGrant`). */
+  grant?: perch.Grant;
 }
 
 /** A simulated, checked one-step call: assembled for F to sign and submit
@@ -140,6 +165,8 @@ export interface PreparedOnestep {
   contexts: number;
   /** The simulation's resource fee, unsigned, in stroops. */
   resourceFee: bigint;
+  /** Whether the call makes F's grant, so F need not make it after. */
+  grants: boolean;
 }
 
 /** Simulate one-step setup (recording, classic address credentials) from
@@ -171,6 +198,7 @@ export async function prepareOnestep(
     args: perch.createAndEnrollArgs(call),
     doc: args.doc,
     enrollment: args.enrollment,
+    grant: args.grant,
   });
   return {
     tx: rpc.assembleTransaction(tx, sim).build(),
@@ -178,6 +206,7 @@ export async function prepareOnestep(
     latestLedger: sim.latestLedger,
     contexts,
     resourceFee: BigInt(sim.minResourceFee),
+    grants: args.grant !== undefined,
   };
 }
 
@@ -201,9 +230,12 @@ export const GRANT_FEE = 4_000_000n;
 export const TRANSFER_FEE = 1_000_000n;
 
 /** What F must hold before one-step setup, from the simulation's resource
- *  fee: what it keeps, the call once signed with F's bid, and F's grant. */
-export function onestepFundingMinimum(resourceFee: bigint): bigint {
-  return FEE_ACCOUNT_KEEPS + signedFeeBound(resourceFee) + BigInt(FEE_ACCOUNT_INCLUSION_FEE) + GRANT_FEE;
+ *  fee: what it keeps, the call once signed with F's bid, and F's grant
+ *  transaction unless the call `grants` itself. */
+export function onestepFundingMinimum(resourceFee: bigint, grants = false): bigint {
+  return (
+    FEE_ACCOUNT_KEEPS + signedFeeBound(resourceFee) + BigInt(FEE_ACCOUNT_INCLUSION_FEE) + (grants ? 0n : GRANT_FEE)
+  );
 }
 
 /** What F must hold before setup where the factory takes one step (`takes`,
@@ -212,7 +244,9 @@ export function onestepFundingMinimum(resourceFee: bigint): bigint {
  *  throws: only the factory chooses today's steps. */
 export async function onestepPlan(
   takes: boolean,
-  simulate: () => Promise<Pick<PreparedOnestep, 'resourceFee'>>,
+  simulate: () => Promise<Pick<PreparedOnestep, 'resourceFee' | 'grants'>>,
 ): Promise<bigint | null> {
-  return takes ? onestepFundingMinimum((await simulate()).resourceFee) : null;
+  if (!takes) return null;
+  const { resourceFee, grants } = await simulate();
+  return onestepFundingMinimum(resourceFee, grants);
 }

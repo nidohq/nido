@@ -52,7 +52,7 @@ fn register(w: &World, label: &str, admin: &Account, manager: Option<&Account>) 
         FACTORY_WASM,
         (
             admin.address.clone(),
-            Some(w.verifier.clone()),
+            w.verifier.clone(),
             manager.map(|m| m.address.clone()),
         ),
     );

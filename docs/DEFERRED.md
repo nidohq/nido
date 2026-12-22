@@ -7,7 +7,7 @@ audited code.
 
 Perch owns the first eight items and keeps the authoritative entry for each in
 its own register,
-[`docs/DEFERRED.md`](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/docs/DEFERRED.md)
+[`docs/DEFERRED.md`](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/docs/DEFERRED.md)
 (`vendor/perch/docs/DEFERRED.md`). The sections below give Nido's side of
 each. The last item is Nido's.
 
@@ -43,7 +43,7 @@ check on `apply_doc`.
   regenerated parity vectors, followed by a review of the changed identity
   and integration surfaces.
 - **Owner:** Perch. Nido owns the wallet and factory migration.
-- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/docs/DEFERRED.md#canon-v2-structured-document-identity)
+- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/docs/DEFERRED.md#canon-v2-structured-document-identity)
   (`vendor/perch/docs/DEFERRED.md`).
 
 ## Canonical value spellings
@@ -61,7 +61,7 @@ check on `apply_doc`.
   it in `perch-ir` and perch-js with parity vectors, and bumps `CANON_VERSION`
   with CANON v2.
 - **Owner:** Perch, with Nido for the perch-js/SDK builders.
-- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/docs/DEFERRED.md#canonical-value-spellings)
+- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/docs/DEFERRED.md#canonical-value-spellings)
   (`vendor/perch/docs/DEFERRED.md`).
 
 ## Versioned policy backend and larger limits
@@ -88,7 +88,7 @@ check on `apply_doc`.
   existing funded accounts reach a new backend (each owner's seven-day
   upgrade, then re-application).
 - **Owner:** Perch, with Nido for the account migration decision.
-- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/docs/DEFERRED.md#versioned-policy-backend-and-larger-limits)
+- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/docs/DEFERRED.md#versioned-policy-backend-and-larger-limits)
   (`vendor/perch/docs/DEFERRED.md`).
 
 ## Revision-bound ordinary signatures
@@ -118,7 +118,7 @@ check on `apply_doc`.
   sign page, the Wallets Kit module, session keys) adopt them; the changed
   signing surface is reviewed.
 - **Owner:** Perch, with Nido for its signers.
-- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/docs/DEFERRED.md#revision-bound-ordinary-signatures)
+- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/docs/DEFERRED.md#revision-bound-ordinary-signatures)
   (`vendor/perch/docs/DEFERRED.md`).
 
 ## Stable numeric rule IDs
@@ -137,7 +137,7 @@ check on `apply_doc`.
   signature-validity semantics; Nido relies on them only after that
   definition is reviewed.
 - **Owner:** Perch.
-- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/docs/DEFERRED.md#stable-numeric-rule-ids)
+- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/docs/DEFERRED.md#stable-numeric-rule-ids)
   (`vendor/perch/docs/DEFERRED.md`).
 
 ## Persistent spending budgets across replacements
@@ -165,7 +165,7 @@ check on `apply_doc`.
   and state semantics with its own audit. Until then, Nido states the reset
   in its threat model and in the wallet's explanation of caps.
 - **Owner:** Perch, with Nido for the threat model and wallet wording.
-- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/docs/DEFERRED.md#persistent-spending-budgets-across-replacements)
+- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/docs/DEFERRED.md#persistent-spending-budgets-across-replacements)
   (`vendor/perch/docs/DEFERRED.md`).
 
 ## Additional formal models
@@ -184,7 +184,7 @@ check on `apply_doc`.
 - **Exit criterion:** set by Perch; a new model's coverage statement says
   what it establishes and what it does not.
 - **Owner:** Perch.
-- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/docs/DEFERRED.md#additional-formal-models)
+- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/docs/DEFERRED.md#additional-formal-models)
   (`vendor/perch/docs/DEFERRED.md`).
 
 ## OZ quiet-events fork pull requests
@@ -212,7 +212,7 @@ check on `apply_doc`.
   fork's main) and both repositories move to it after a diff review against
   the audited rev, or the accepted risk of staying on the rev is recorded.
 - **Owner:** Perch.
-- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/docs/DEFERRED.md#oz-quiet-events-fork-pull-requests)
+- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/docs/DEFERRED.md#oz-quiet-events-fork-pull-requests)
   (`vendor/perch/docs/DEFERRED.md`); the three fork pull requests above.
 
 ## npm publishing of perch-zk and the contract clients
@@ -250,7 +250,7 @@ This section is the one home for Nido's package-migration plans.
   then becomes publishable. Until then no Nido release publishes it
   ([SUPPLY_CHAIN.md](./SUPPLY_CHAIN.md#npm)).
 - **Owner:** Perch publishes; Nido migrates.
-- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/ac7b9e20ebb0f0da3641c220018d1577f8a0e899/docs/DEFERRED.md#npm-publishing-of-perch-zk-and-the-contract-clients)
+- **Tracking:** [Perch entry](https://github.com/stellar-registry/perch/blob/7c635e8f9c29a63550817136023e20fb62de651f/docs/DEFERRED.md#npm-publishing-of-perch-zk-and-the-contract-clients)
   (`vendor/perch/docs/DEFERRED.md`);
   [nidohq/nido#208](https://github.com/nidohq/nido/issues/208) (Perch
   consumability gaps).
@@ -260,14 +260,11 @@ This section is the one home for Nido's package-migration plans.
 - **Deferred:** resolving the factory's verifier through the Stellar
   Registry's import macro (registry-resolved contract imports) instead of
   Nido's own registry client.
-- **Current behaviour in Nido:** the factory (`contracts/factory/src/contract.rs`)
-  declares its own `RegistryInterface` client (`fetch_contract_id(name)`)
-  against a hardcoded `REGISTRY` constant, the unverified testnet Stellar
-  Registry `CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S`.
-  `create_account` resolves only `"verifier"`: the pin set by the
-  constructor or `pin_verifier` if there is one, else an
-  address cached in the factory's instance storage from an earlier lookup,
-  else a registry lookup that it then caches. The Perch account wasm hash
+- **Current behaviour in Nido:** since nido-factory 0.2.1 the factory
+  (`contracts/factory/src/contract.rs`) has no registry client and no
+  registry address: the verifier is a required constructor argument, changed
+  only by `pin_verifier`, and a factory without one (only one upgraded from
+  0.2.0 or earlier) refuses to create accounts. The Perch account wasm hash
   is pinned at build time with Perch's `registry_contract!` from the
   committed `contracts/factory/wasm/perch-account.sha256`, which `just
   perch-infra` writes from `vendor/perch/deployments/<STELLAR_NETWORK>.json`
@@ -276,21 +273,18 @@ This section is the one home for Nido's package-migration plans.
   the wasm must already be installed on the network. A pin from another
   network's manifest still builds: `just check-vendor-drift` and
   `scripts/deploy-factory.sh` (before it deploys) refuse it.
-- **Why it is safe to defer:** the deployed factory has Perch's verifier
-  pinned, so the registry is off the account-creation path; a repointed or
-  failing registry can neither reroute nor block creation
-  (SECURITY_INVARIANTS F5). `scripts/deploy-factory.sh` pins it in the
+- **Why it is safe to defer:** the factory takes its verifier only from the
+  pin, so no registry is on the account-creation path; nothing but the admin
+  can reroute or block creation (SECURITY_INVARIANTS F5). `scripts/deploy-factory.sh` pins it in the
   constructor, installs the account wasm and reads it back from the ledger,
   and checks the *deployed* factory's `account_wasm_hash` against the
   manifest; `scripts/check-perch-drift.sh` checks the committed pin and the
   built `nido_factory.wasm` against the manifest's hash, and `just check-factory`
-  checks the deployed factory's. The residual risk is a
-  factory used before its pin, which trusts whatever the registry returns
-  for `"verifier"`, and a mainnet build, which needs `REGISTRY` changed and
-  the factory rebuilt (MAINNET_READINESS A4).
+  checks the deployed factory's. No residual registry risk remains in the
+  factory; one release serves testnet and mainnet.
 - **Exit criterion:** the factory takes its verifier through a
   registry-resolved import too (`registry_contract!` can derive it from a
-  pinned registry id and verifier hash, replacing `REGISTRY`; nidohq/nido#279), and Nido's
+  pinned registry id and verifier hash; nidohq/nido#279), and Nido's
   wasm is published through `stellar-registry/actions`; or Nido records that
   the build-time pin design stays. Either way, the factory's resolution path
   is reviewed again.

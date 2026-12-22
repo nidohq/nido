@@ -2,21 +2,21 @@
   "schema": 1,
   "network": "mainnet",
   "network_passphrase": "Public Global Stellar Network ; September 2015",
-  "factory": "CA4EB7Z2QFF37KPOSERA5JKOQUG7EOO7HNEVSEUAS7XLERUUSN6AL22A",
-  "wasm_hash": "fd1f8ed4aea604fba34d33250e5bc866dc0a7825b8d3d39475c6d9ec084e3333",
-  "account_wasm_hash": "b7cbceb23296d8fb4ee06f1aa4fbf05ca2b92479019e498c2f610ecf2581215c",
+  "factory": "CBJJQ3SLH2EOZ5EEZYVWBRLA5SBE7XSILIFYKP5PS3ENBOHSIJESZDYY",
+  "wasm_hash": "5ef476e204761bc3439c22e104131e041e6b30680a2e275aaf2deeb939aff51a",
+  "account_wasm_hash": "284d940a78f3affbd364c573b6ce8eb63ce074037c93326ff9ee398a1ed6efb6",
   "pinned_verifier": "CAJYT3CE5LZ65BXR4E5EHVLXX3BAYKS6XJL5AQU25FOBRDXXBLS6TTP7",
   "manager": null,
   "admin": "GAMPJROHOAW662FINQ4XQOY2ULX5IEGYXCI4SMZYE75EHQBR6PSTJG3M",
   "source": {
-    "commit": "19be772e97952eae54eb9d452f46093d3da331e1",
+    "commit": "173fc0779ab82bf957b809c090201e6c538ad890",
     "dirty": false,
-    "perch_commit": "aeb9cdb80b02c0d7d8f537cce5d0cd5afd00ae6c"
+    "perch_commit": "7c635e8f9c29a63550817136023e20fb62de651f"
   },
   "toolchain": {
     "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
     "stellar": "stellar 27.1.0 (8e402ea28202950b272fbabc34caad4d2f64fe87)",
     "scaffold": "stellar-scaffold 0.0.27 (6f1f06c3e8d2cf82573ec214b20d1550e9ce326b)"
   },
-  "deployed_at": "2026-12-14T23:11:41Z"
+  "deployed_at": "2026-12-21T20:02:27Z"
 }

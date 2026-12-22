@@ -29,8 +29,9 @@
  * Where the factory takes one-step setup (onestep.ts), step 3 is one
  * transaction that also applies the first document, opens the entry and
  * approves the allowance, one passkey prompt, and step 4 finds both on
- * chain: F grants the account its allowance, then sends it everything above
- * what F keeps, net of the transfer's own fee, with no prompt.
+ * chain: F grants the account its allowance unless that call already made
+ * the grant (onestep.ts), then sends it everything above what F keeps, net
+ * of the transfer's own fee, with no prompt.
  *
  * Every step can run again: F is created once, the starting balance moves
  * only while F holds more than it keeps, and enrollment adopts the entry an
@@ -221,9 +222,11 @@ export async function finishNewFeeAccount(
   const fee = kp.publicKey();
 
   if ((await liveEntryFor(account, fee, chain)) >= 0) {
-    // One-step setup opened the entry and approved the allowance: F grants
-    // the account its own, then sends it all F does not keep, net of the
-    // transfer's fee, so F ends at its keep.
+    // One-step setup opened the entry and approved the allowance, and made
+    // F's grant where the factory takes it (create_and_enroll_version 2):
+    // F grants the account its own only where that read finds none, then
+    // sends it all F does not keep, net of the transfer's fee, so F ends at
+    // its keep.
     const record = await openAndApprove(account, passkey, kp, source, { chain, store, onStep: deps.onStep });
     const amount = surplusAbove(await chain.balance(fee), FEE_ACCOUNT_KEEPS + TRANSFER_FEE);
     if (amount > 0n) await chain.invokeAs(kp, transferOperation(fee, account, amount));

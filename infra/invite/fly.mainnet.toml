@@ -35,9 +35,12 @@ primary_region = "iad"
 [env]
   RPC_URL = "https://mainnet.sorobanrpc.com"
   NETWORK_PASSPHRASE = "Public Global Stellar Network ; September 2015"
-  CODE_TTL_MS = "604800000"
+  # 90 days: mainnet codes go to existing Nido users, who may take a while
+  # to move to a new account. Set when a code is issued, so codes made
+  # before a change keep their old expiry.
+  CODE_TTL_MS = "7776000000"
   POLL_INTERVAL_MS = "5000"
-  FUND_AMOUNT_XLM = "12"
+  FUND_AMOUNT_XLM = "16"
 
 [http_service]
   internal_port = 8080

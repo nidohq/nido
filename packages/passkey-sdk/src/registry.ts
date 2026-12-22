@@ -31,8 +31,7 @@ const DEFAULT_NETWORK_PASSPHRASE = Networks.TESTNET;
  * Unverified registry on testnet — the one holding bare-name → contract-id
  * mappings. The verified registry (CAMLHK…) doesn't dispatch prefixed names
  * natively; the CLI does that client-side. We target unverified directly so
- * `fetch_contract_id("factory")` resolves without a prefix. This mirrors the
- * factory contract's own `REGISTRY` constant.
+ * `fetch_contract_id("factory")` resolves without a prefix.
  */
 const DEFAULT_REGISTRY_ID =
   "CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S";

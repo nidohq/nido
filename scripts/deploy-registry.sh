@@ -4,15 +4,14 @@
 # contract names (factory / verifier) into it (MAINNET_READINESS A4).
 #
 # WHY
-#   On mainnet there is no shared registry we control. The factory both reads
-#   `verifier` FROM a registry (`Self::resolve`) and is published
-#   INTO one as `factory`. Rather than trust an external registry, we deploy our
-#   own instance whose owner key lives under the multisig. A factory that PINS
-#   `verifier` (MAINNET_READINESS A4; scripts/deploy-factory.sh pins it in
-#   the constructor) keeps the registry off the account-creation critical
-#   path entirely: a repoint can neither reroute nor block new accounts. The
-#   registry then matters only for off-chain discovery
-#   (`fetch_contract_id("factory")`) and unpinned names.
+#   On mainnet there is no shared registry we control. The wallet looks names
+#   up in a registry, and the factory is published INTO one as `factory`.
+#   Rather than trust an external registry, we deploy our own instance whose
+#   owner key lives under the multisig. The factory itself consults no
+#   registry (SECURITY_INVARIANTS F5: its verifier is a constructor argument,
+#   which scripts/deploy-factory.sh passes), so a repoint can neither reroute
+#   nor block new accounts. The registry matters only for off-chain discovery
+#   (`fetch_contract_id("factory")`, `fetch_contract_id("verifier")`).
 #
 # WHAT (the registry contract is EXTERNAL — we do not build it)
 #   The registry is AhaLabs' smart-deploy contract, referenced elsewhere only by
@@ -29,7 +28,7 @@
 #   both: pass constructor args after `--`, and override the register verb with
 #   $REGISTER_VERB if the reference registry uses something other than
 #   `update_contract_address` for a NEW name. REHEARSE THE FULL FLOW ON TESTNET
-#   (deploy → register → `factory.resolve`) before running it against mainnet.
+#   (deploy → register → read each name back with `fetch_contract_id`) before running it against mainnet.
 #
 # Usage:
 #   ./scripts/deploy-registry.sh <keys-alias> [network] [-- <ctor args...>]
@@ -159,10 +158,9 @@ cat <<EOF
   Next:
     1. Record the registry id + wasm hash in DEPLOYED.md, and list the registry
        in AUDIT_SCOPE.md / SUPPLY_CHAIN.md as a trusted mainnet-critical contract.
-    2. Set the factory REGISTRY constant (contracts/factory/src/contract.rs) and
-       the SDK/frontend fallbacks (packages/passkey-sdk/src/registry.ts,
+    2. Set the SDK/frontend fallbacks (packages/passkey-sdk/src/registry.ts,
        packages/frontend/src/lib/policyChainFetch.ts) to this registry id; rebuild.
-    3. Deploy the factory with the verifier pinned (MAINNET_READINESS A4):
-       scripts/deploy-factory.sh passes it to the constructor. With the pin, the
-       registry is off the account-creation critical path.
+       The factory needs no change: it carries no registry address.
+    3. Deploy the factory (MAINNET_READINESS A4): scripts/deploy-factory.sh
+       passes the verifier to the constructor. The factory consults no registry.
 EOF
