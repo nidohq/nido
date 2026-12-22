@@ -1201,9 +1201,9 @@ import PasskeySheet from '../../components/PasskeySheet.astro';
   }
 
   /**
-   * After a submit that failed on the ledger or whose outcome is unknown, the
-   * account's signed authorization (`auth`) may still be used by whoever holds
-   * it. Keep Approve off and wait (lib/signing/authSettle.ts) until it has
+   * After any failure once the account's signed authorization (`auth`) was
+   * recorded as pending, it may still be used by whoever holds it. Keep
+   * Approve off and wait (lib/signing/authSettle.ts) until it has
    * expired with its nonce unused, then let the user approve again; if it was
    * used meanwhile, the request went through, so report that instead.
    * `earlierRequest` is given when `auth` was signed for another sign request

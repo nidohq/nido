@@ -168,7 +168,9 @@ export function submitOutcomeBlocksRetry(err: unknown, hasTrustedReconcile = fal
  * failure: the transaction failed on the ledger (`SubmitFailed`), or its
  * outcome is unknown (`submitOutcomeBlocksRetry`). The same action may then
  * be approved again only once that authorization is dead
- * (`authSettle.ts` `waitForAuthToSettle`).
+ * (`authSettle.ts` `waitForAuthToSettle`). /sign/ waits that way after any
+ * failure once the authorization is recorded, and uses this only to word
+ * the notice.
  */
 export function signedAuthMayBeReused(err: unknown): boolean {
   return (err as { name?: string } | null)?.name === "SubmitFailed" || submitOutcomeBlocksRetry(err);

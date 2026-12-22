@@ -1,9 +1,11 @@
 /**
- * After a submit that failed on the ledger, or whose outcome is unknown, the
- * account's signed authorization may still be used: the failed transaction
- * published it, and the relayer or the RPC server may hold a copy. Approving
- * the same action again before that authorization is dead could run it
- * twice. This module decides when it is dead.
+ * Once the account's signed authorization has been sent anywhere (the
+ * enforce simulation is the first request that carries it), a failure leaves
+ * it usable: a failed transaction published it, and the relayer or the RPC
+ * server may hold a copy. Approving the same action again before that
+ * authorization is dead could run it twice. This module decides when it is
+ * dead, and keeps the account's record of it from before it is first sent
+ * until then ({@link claimPendingAuth}).
  *
  * A signed authorization is dead once the ledger has passed its
  * `signatureExpirationLedger` and its nonce was never consumed. A consumed
@@ -16,14 +18,16 @@
  * ({@link settlement}).
  *
  * A consumed nonce means the action went through in some transaction: the
- * original (when its hash is known), or another one carrying the same signed
- * authorization, which is then looked up in the ledger that wrote the nonce.
+ * original (when its hash is known and it landed in the ledger that wrote
+ * the nonce), or another one carrying the same signed authorization, which
+ * is then looked up in that ledger. A successful transaction that merely
+ * carries the authorization proves nothing.
  */
 import { Address, FeeBumpTransaction, TransactionBuilder, rpc, xdr, type Transaction, type Operation } from "@stellar/stellar-sdk";
 import { MAX_EXPIRATION_OFFSET, credentialAddress, nidoKey } from "@nidohq/passkey-sdk";
 import { NETWORK_PASSPHRASE, RPC_URL } from "../network.js";
 
-/** The account's signed authorization in a transaction that was sent. */
+/** The account's signed authorization in a transaction. */
 export interface SignedAuth {
   account: string;
   nonce: bigint;
@@ -141,8 +145,9 @@ export class AuthSettleUndetermined extends Error {
  * by the relayer), is a hint only: it is the hash reported for a consumed
  * nonce when it succeeded, carries `auth` and landed in the ledger the nonce
  * was consumed in. The nonce read is made on every attempt, whatever happens
- * to that check. `onWait` is told the ledger each read saw. Throws {@link AuthSettleUndetermined} when the reads cannot tell
- * (they came too late, or kept failing).
+ * to that check. `onWait` is told the ledger each read saw. Throws
+ * {@link AuthSettleUndetermined} when the reads cannot tell (they came too
+ * late, or kept failing).
  */
 export async function waitForAuthToSettle(
   auth: SignedAuth,
