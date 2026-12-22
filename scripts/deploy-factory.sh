@@ -12,8 +12,9 @@
 #      `nido` registry (root -> nido), download those bytes, and check they
 #      hash to it and carry the manifest's account hash, before anything is
 #      deployed: a release built for another network's or Perch commit's pin
-#      is refused here. Releases are attested builds published by
-#      release.yml (RUNBOOKS §2.5); nothing is built locally.
+#      is refused here. Releases are release.yml's attested builds,
+#      published by it or by scripts/publish-factory.sh (RUNBOOKS §2.5);
+#      nothing is built locally.
 #   3. Work out the address the deploy will get: the registry deploys a named
 #      contract from itself with salt sha256(<name>), so the address is
 #      fixed by the registry and the name (`factory`). EXPECTED_FACTORY is
