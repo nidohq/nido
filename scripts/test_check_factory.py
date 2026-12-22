@@ -5,7 +5,8 @@ perch-account against what the chain says the factory deploys.
 Each case runs the script in a fake checkout (the two scripts it needs, a
 Perch submodule that is a git repo holding one manifest, and a factory
 record) with a fake `stellar` on PATH answering the instance read and the
-`account_wasm_hash` simulation. RPC_URL is set, so nothing is probed. Run:
+`account_wasm_hash` and `create_and_enroll_version` simulations. RPC_URL is
+set, so nothing is probed. Run:
 python3 scripts/test_check_factory.py
 """
 

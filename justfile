@@ -128,7 +128,8 @@ deploy-factory identity network="testnet":
 
 # Check the factory record against the chain: the deployed factory's wasm,
 # the account hash it deploys (also against the manifest), its pinned
-# verifier, its admin, its manager, and its fee budget. Read-only.
+# verifier, its admin, its manager, its fee budget, and its
+# create_and_enroll version. Read-only.
 # See scripts/check-factory.sh.
 check-factory network="testnet":
     ./scripts/check-factory.sh {{network}}

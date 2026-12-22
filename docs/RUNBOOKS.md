@@ -267,8 +267,8 @@ The version is explicit, so the release's `binver` meta plays no part.
 `PERCH_CI_KEY` set it also simulates the signed authorization (`perch-deploy
 publish --dry-run`). Either run prints a JSON summary; a real publish also
 writes the receipt CI would have attached. **Before publishing, compare the
-`--plan` fee with the author account's balance (`GAMPJROH…`, which pays),
-and stop if the fee looks wrong.**
+`--plan` fee with the balance of the author's admin key account
+(`GAMPJROH…`, which pays), and stop if the fee looks wrong.**
 
 The factory wasm is the same on both networks. 0.2.1 compiles in no
 registry or other network-specific address: the verifier is a required
@@ -301,11 +301,11 @@ The deploy pins the verifier as a constructor argument, pins the fee budget
 everything back and writes `factory.testnet.json`. If a step fails, run the
 same command again. Then do step 8 and commit the record.
 
-**Mainnet.** The steps are the same, with the same asset, once
-`vendor/perch` is at the Perch mainnet stack (7c635e8). That commit's
-mainnet manifest names the account `284d940a…`; the older pin names
-another, and the script refuses the asset against it. `ADMIN`/`MANAGER` are
-set as §3 requires:
+**Mainnet.** The steps are the same, with the same asset. `vendor/perch`
+must be at the Perch mainnet stack (7c635e8, as on `main`) or later: its
+mainnet manifest names the account `284d940a…`; an older pin names another,
+and the script refuses the asset against it. `ADMIN`/`MANAGER` are set as §3
+requires:
 
 ```sh
 just publish-factory mainnet 0.2.1 --plan
