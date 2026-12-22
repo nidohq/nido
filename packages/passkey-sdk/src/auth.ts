@@ -19,7 +19,8 @@ import type { PasskeySignature } from "./types.js";
  *  that a copy of the signed entry is soon useless. The window counts from
  *  the simulation the signature is built from, so it must also cover the
  *  passkey prompt, whose WebAuthn timeout is 60 s (about 12 ledgers at ~5 s
- *  per ledger). This is the single source
+ *  per ledger). A ceremony with more than one prompt gets 12 more ledgers
+ *  for each further prompt (`ceremonyExpirationOffset`). This is the single source
  *  of truth: `buildAuthHash` and every injector below default to it, and it
  *  is exported so callers pass the SAME value to the hash builder and the
  *  injector — a mismatch makes `__check_auth` recompute a different digest
@@ -38,6 +39,19 @@ export const MAX_EXPIRATION_OFFSET = 120;
 export function expirationOffset(requested: number = DEFAULT_EXPIRATION_OFFSET): number {
   if (!Number.isInteger(requested) || requested < 1) return DEFAULT_EXPIRATION_OFFSET;
   return Math.min(requested, MAX_EXPIRATION_OFFSET);
+}
+
+/** One passkey prompt's WebAuthn timeout (60 s) in ledgers of about 5 s. */
+const PROMPT_TIMEOUT_LEDGERS = 12;
+
+/** The offset for a ceremony of `prompts` passkey prompts in a row, all
+ *  counted from the same simulation: {@link DEFAULT_EXPIRATION_OFFSET} for
+ *  one prompt, plus one prompt timeout for each further prompt, clamped to
+ *  {@link MAX_EXPIRATION_OFFSET}. A count that is not a number of at least 1
+ *  is taken as 1. */
+export function ceremonyExpirationOffset(prompts: number): number {
+  const further = Number.isFinite(prompts) && prompts >= 1 ? Math.floor(prompts) - 1 : 0;
+  return expirationOffset(DEFAULT_EXPIRATION_OFFSET + PROMPT_TIMEOUT_LEDGERS * further);
 }
 
 /**

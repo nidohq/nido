@@ -32,6 +32,7 @@ export {
   DEFAULT_EXPIRATION_OFFSET,
   MAX_EXPIRATION_OFFSET,
   expirationOffset,
+  ceremonyExpirationOffset,
 } from "./auth.js";
 export type { AuthDigestScheme } from "./auth.js";
 

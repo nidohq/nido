@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { Account, Address, Networks, Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { Account, Address, Networks, Operation, TransactionBuilder, rpc, xdr } from "@stellar/stellar-sdk";
 import {
   AuthSettleUndetermined,
   clearPendingAuth,
   loadPendingAuth,
   nonceLedgerKey,
+  rpcSettleChain,
   settlement,
   signedAccountAuth,
   stashPendingAuth,
@@ -223,5 +224,67 @@ describe("pending authorization across a reload", () => {
     clearPendingAuth(ACCOUNT, store);
     expect(loadPendingAuth(ACCOUNT, store)).toBeNull();
   });
+});
+
+describe("rpcSettleChain findTransaction", () => {
+  type Listed = { ledger: number; status: string; txHash: string; envelopeXdr: xdr.TransactionEnvelope };
+  const listed = (ledger: number, status: string, txHash: string, tx: { toEnvelope(): xdr.TransactionEnvelope }): Listed => ({
+    ledger,
+    status,
+    txHash,
+    envelopeXdr: tx.toEnvelope(),
+  });
+  /** A server whose `getTransactions` answers with `pages` in turn, then
+   *  with empty pages. */
+  function serverListing(...pages: Listed[][]) {
+    const getTransactions = vi.fn(async (_req: unknown) => ({
+      transactions: pages.shift() ?? [],
+      cursor: "next",
+    }));
+    return { server: { getTransactions } as unknown as rpc.Server, getTransactions };
+  }
+  const matching = () => txAuthorizedBy(ACCOUNT, 42n, 1_020);
+
+  it("finds the successful transaction in the ledger that carries the authorization", async () => {
+    const { server, getTransactions } = serverListing([
+      listed(1_015, "SUCCESS", "other-nonce", txAuthorizedBy(ACCOUNT, 41n, 1_020)),
+      listed(1_015, "SUCCESS", "other-account", txAuthorizedBy(OTHER, 42n, 1_020)),
+      listed(1_015, "SUCCESS", "match", matching()),
+    ]);
+    expect(await rpcSettleChain(server).findTransaction(AUTH, 1_015)).toBe("match");
+    expect(getTransactions.mock.calls[0]![0]).toMatchObject({ startLedger: 1_015 });
+  });
+
+  it("finds it inside a fee-bump transaction", async () => {
+    const bump = TransactionBuilder.buildFeeBumpTransaction(SOURCE, "200", matching(), Networks.TESTNET);
+    const { server } = serverListing([listed(1_015, "SUCCESS", "bump", bump)]);
+    expect(await rpcSettleChain(server).findTransaction(AUTH, 1_015)).toBe("bump");
+  });
+
+  it("skips a failed transaction that carries the authorization", async () => {
+    const { server } = serverListing([
+      listed(1_015, "FAILED", "failed", matching()),
+      listed(1_015, "SUCCESS", "landed", matching()),
+    ]);
+    expect(await rpcSettleChain(server).findTransaction(AUTH, 1_015)).toBe("landed");
+  });
+
+  it("reads the next page of the same ledger", async () => {
+    const { server, getTransactions } = serverListing(
+      [listed(1_015, "SUCCESS", "other-nonce", txAuthorizedBy(ACCOUNT, 41n, 1_020))],
+      [listed(1_015, "SUCCESS", "match", matching())],
+    );
+    expect(await rpcSettleChain(server).findTransaction(AUTH, 1_015)).toBe("match");
+    expect(getTransactions.mock.calls[1]![0]).toMatchObject({ pagination: { cursor: "next" } });
+  });
+
+  it("is null once the listing passes the ledger, or ends, without a match", async () => {
+    const past = serverListing([
+      listed(1_015, "SUCCESS", "other-nonce", txAuthorizedBy(ACCOUNT, 41n, 1_020)),
+      listed(1_016, "SUCCESS", "later-ledger", matching()),
+    ]);
+    expect(await rpcSettleChain(past.server).findTransaction(AUTH, 1_015)).toBeNull();
+    const ended = serverListing([listed(1_015, "SUCCESS", "other-account", txAuthorizedBy(OTHER, 42n, 1_020))]);
+    expect(await rpcSettleChain(ended.server).findTransaction(AUTH, 1_015)).toBeNull();
   });
 });

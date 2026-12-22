@@ -34,7 +34,7 @@ import {
   injectAuthPayloadXdr,
   injectPasskeySignature,
   injectSignedAuthPayload,
-  DEFAULT_EXPIRATION_OFFSET,
+  ceremonyExpirationOffset,
   webAuthnSigDataBytes,
   identifyAssertionSigner,
   parseAssertionResponse,
@@ -282,10 +282,11 @@ export async function signTransactionXdr(args: {
   // SECURITY (F6): whoever holds the signed entry (the relayer, the RPC
   // server, a dApp in sign-only mode, anyone reading a failed transaction)
   // can submit it until it expires, so it is valid for only
-  // DEFAULT_EXPIRATION_OFFSET ledgers on every path. The offset MUST be
+  // DEFAULT_EXPIRATION_OFFSET ledgers, plus one prompt's timeout for each
+  // further passkey prompt of a multi-passkey ceremony. The offset MUST be
   // identical between buildAuthHash and the injector(s) or the digest the
   // contract recomputes won't match this signature.
-  const expirationOffset = DEFAULT_EXPIRATION_OFFSET;
+  const expirationOffset = ceremonyExpirationOffset(requiredSignatures);
   const signaturePayload = buildAuthHash(authEntry, networkPassphrase, lastLedger, expirationOffset);
   // Sign in the account's own digest dialect (addr_oz_v1 for a redeployed
   // account, oz_rule_ids for one minted before the redeploy).
