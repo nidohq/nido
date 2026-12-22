@@ -56,6 +56,7 @@ export type ErrorReason =
   | 'preconditions-expired'
   | 'invalid-request-id'
   | 'duplicate-request-id'
+  | 'request-in-progress'
   | 'approval-pending'
   | 'not-connected'
   // submitOperations: what the wallet's simulation of the call found
@@ -77,6 +78,7 @@ export type ErrorReason =
   | 'timeout'
   | 'dapp-unreachable'
   | 'wallet-error'
+  | 'storage-unavailable'
   | 'rpc-unavailable'
   | 'unknown-request'
   | 'outcome-unknown';

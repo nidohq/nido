@@ -112,7 +112,8 @@ type PopupOutcome =
   | { kind: 'result'; search: string }
   | { kind: 'closed' }
   | { kind: 'timeout' }
-  | { kind: 'blocked' };
+  | { kind: 'blocked' }
+  | { kind: 'busy' };
 
 const NETWORK_NAMES: Record<string, string> = {
   [Networks.PUBLIC]: 'PUBLIC',
@@ -127,6 +128,11 @@ export class NidoWallet {
   private readonly env: BrowserEnv;
   private readonly store: OperationsStore;
   private readonly settleChain: (rpcUrl: string, networkPassphrase: string) => SettleChain;
+  /** Whether a window of this wallet is waiting for its answer. Every
+   *  window has the same name, so a second one would take over the first and
+   *  its answer would reach both callers: while one waits, another call
+   *  that needs a window is refused. */
+  private windowOpen = false;
 
   constructor(params: NidoWalletParams) {
     if (!params?.base) throw new Error('NidoWallet needs the Nido deployment `base` domain, e.g. "nido.fyi".');
@@ -160,7 +166,11 @@ export class NidoWallet {
     if (outcome.kind !== 'result') return { error: transportError(outcome.kind) };
     const r = parseWindowResult(outcome.search);
     if (r?.kind === 'address') {
-      this.env.storage.setItem(ADDRESS_KEY, r.address);
+      try {
+        this.env.storage.setItem(ADDRESS_KEY, r.address);
+      } catch (e) {
+        return { error: storageUnavailable(e) };
+      }
       return { address: r.address };
     }
     return { error: r?.kind === 'error' ? r.error : unexpectedAnswer() };
@@ -216,7 +226,7 @@ export class NidoWallet {
     const r = parseWindowResult(outcome.search);
     if (r?.kind === 'signed') return { signedAuthEntry: r.result, signerAddress: account.address };
     if (r?.kind === 'switch-account') {
-      this.env.storage.removeItem(ADDRESS_KEY);
+      this.forgetAddress();
       return { error: switchRequested() };
     }
     return { error: r?.kind === 'error' ? r.error : unexpectedAnswer() };
@@ -241,7 +251,13 @@ export class NidoWallet {
     );
     if (!checked.ok) return { error: checked.error };
     const requestId = opts?.requestId ?? this.env.randomUUID();
-    if (!this.store.begin(requestId)) {
+    let begun: boolean;
+    try {
+      begun = this.store.begin(requestId);
+    } catch (e) {
+      return { error: storageUnavailable(e) };
+    }
+    if (!begun) {
       return {
         error: walletError(
           ErrorCode.INVALID_REQUEST,
@@ -290,12 +306,16 @@ export class NidoWallet {
       // before any of it leaves, and that approval expires unused.
       if (r?.kind === 'request' && r.requestId === requestId) return { error: approvalPending() };
       if (r?.kind === 'switch-account') {
-        this.env.storage.removeItem(ADDRESS_KEY);
+        this.forgetAddress();
         return { error: switchRequested() };
       }
       return { error: r?.kind === 'error' ? r.error : unexpectedAnswer() };
     } finally {
-      this.store.end(requestId);
+      try {
+        this.store.end(requestId);
+      } catch {
+        // The in-flight mark then lapses on its own (`IN_FLIGHT_MAX_AGE_MS`).
+      }
     }
   }
 
@@ -319,13 +339,26 @@ export class NidoWallet {
     }
     const answer = await operationsStatus(record, chain);
     if (!answer.ok) return { error: answer.error };
-    if (answer.checkedThrough !== undefined) this.store.noteChecked(requestId, answer.checkedThrough);
     const status = answer.status;
-    if (status.status !== 'pending') this.store.finish(requestId, status);
+    try {
+      if (answer.checkedThrough !== undefined) this.store.noteChecked(requestId, answer.checkedThrough);
+      if (status.status !== 'pending') this.store.finish(requestId, status);
+    } catch {
+      // The status stands; a later call reads the chain again.
+    }
     return status.status !== 'pending' && status.txHash ? { status: status.status, txHash: status.txHash } : { status: status.status };
   }
 
   // --- internals ---
+
+  /** Forget the connected account, for an answer that is an error anyway. */
+  private forgetAddress(): void {
+    try {
+      this.env.storage.removeItem(ADDRESS_KEY);
+    } catch {
+      // The account stays connected; the dApp's next getAddress replaces it.
+    }
+  }
 
   private connected(): string | null {
     const v = this.env.storage.getItem(ADDRESS_KEY);
@@ -348,7 +381,8 @@ export class NidoWallet {
   /**
    * Open `url` and wait for the window at `expectedOrigin` to answer. Only
    * messages from that window and origin count. A hand-over is passed to
-   * `onHandover` and acknowledged when it returns true.
+   * `onHandover` and acknowledged when it returns true. `busy`, with no
+   * window, while another one waits for its answer.
    */
   private popup(
     url: string,
@@ -356,16 +390,19 @@ export class NidoWallet {
     opts: { closeOnResult: boolean; onHandover?: (h: Handover) => boolean },
   ): Promise<PopupOutcome> {
     const env = this.env;
+    if (this.windowOpen) return Promise.resolve({ kind: 'busy' });
     return new Promise((resolve) => {
       const popup = env.open(url);
       if (!popup) {
         resolve({ kind: 'blocked' });
         return;
       }
+      this.windowOpen = true;
       let done = false;
       const finish = (outcome: PopupOutcome) => {
         if (done) return;
         done = true;
+        this.windowOpen = false;
         stop();
         env.clearInterval(watch);
         env.clearTimeout(timer);
@@ -406,6 +443,15 @@ function switchRequested(): WalletError {
   );
 }
 
+function storageUnavailable(e: unknown): WalletError {
+  return walletError(
+    ErrorCode.INTERNAL,
+    'storage-unavailable',
+    "Nido could not write to this site's local storage, which may be full or turned off.",
+    [e instanceof Error ? e.message : String(e)],
+  );
+}
+
 function approvalPending(): WalletError {
   return walletError(
     ErrorCode.INVALID_REQUEST,
@@ -425,8 +471,14 @@ function unexpectedAnswer(): WalletError {
   return walletError(ErrorCode.INTERNAL, 'wallet-error', 'The Nido window gave an answer this app could not read.');
 }
 
-function transportError(kind: 'closed' | 'timeout' | 'blocked'): WalletError {
+function transportError(kind: 'closed' | 'timeout' | 'blocked' | 'busy'): WalletError {
   switch (kind) {
+    case 'busy':
+      return walletError(
+        ErrorCode.INVALID_REQUEST,
+        'request-in-progress',
+        'A Nido window is already open for this app. Wait for its answer, then try again.',
+      );
     case 'blocked':
       return walletError(ErrorCode.INTERNAL, 'popup-blocked', 'The Nido window was blocked. Allow pop-ups for this site and try again.');
     case 'closed':

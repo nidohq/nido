@@ -34,7 +34,16 @@ class FakePopup implements PopupLike {
   }
 }
 
-function fakeEnv(opts: { block?: boolean } = {}) {
+/** Storage whose writes throw while `failWrites` is set, as a full quota does. */
+class FlakyStorage extends MemoryStorage {
+  failWrites = false;
+  override setItem(key: string, value: string) {
+    if (this.failWrites) throw new Error('QuotaExceededError');
+    super.setItem(key, value);
+  }
+}
+
+function fakeEnv(opts: { block?: boolean; storage?: MemoryStorage } = {}) {
   const opened: string[] = [];
   const popups: FakePopup[] = [];
   let handler: ((e: MessageLike) => void) | null = null;
@@ -57,7 +66,7 @@ function fakeEnv(opts: { block?: boolean } = {}) {
     clearTimeout: () => {},
     setInterval: (fn) => intervals.push(fn),
     clearInterval: () => {},
-    storage: new MemoryStorage(),
+    storage: opts.storage ?? new MemoryStorage(),
     origin: DAPP,
     href: `${DAPP}/app`,
     randomUUID: () => `uuid-${++uuid}`,
@@ -160,6 +169,18 @@ describe('NidoWallet.getAddress', () => {
     expect(Object.keys(await p)).toEqual(['address']);
   });
 
+  it("answers -1, not a rejection, when the picked account can't be stored", async () => {
+    const storage = new FlakyStorage();
+    const t = fakeEnv({ storage });
+    const w = wallet(t.env);
+    storage.failWrites = true;
+    const p = w.getAddress();
+    t.result(`?nido_address=${ACCOUNT}`, APEX);
+    const r = await p;
+    expect(r.error?.code).toBe(ErrorCode.INTERNAL);
+    expect(errorReason(r.error!)).toBe('storage-unavailable');
+  });
+
   it('reports a blocked, closed or silent window', async () => {
     expect(errorReason((await wallet(fakeEnv({ block: true }).env).getAddress()).error!)).toBe('popup-blocked');
     const closed = fakeEnv();
@@ -198,7 +219,65 @@ describe('NidoWallet.signAuthEntry', () => {
   });
 });
 
+describe('NidoWallet: one window at a time', () => {
+  it('answers a second window call made while one is open with -3 at once', async () => {
+    const t = fakeEnv();
+    const w = wallet(t.env);
+    const both = Promise.all([w.signAuthEntry('ENTRY1'), w.signAuthEntry('ENTRY2')]);
+    expect(t.opened).toHaveLength(1);
+    expect(new URL(t.opened[0]!).search).toContain('ENTRY1');
+    t.result('?nido_signed=SIG1&kind=authEntry');
+    const [first, second] = await both;
+    expect(first).toEqual({ signedAuthEntry: 'SIG1', signerAddress: ACCOUNT });
+    expect(second.error?.code).toBe(ErrorCode.INVALID_REQUEST);
+    expect(errorReason(second.error!)).toBe('request-in-progress');
+    // Once the first window answered, the next call opens one again.
+    const again = w.signAuthEntry('ENTRY2');
+    expect(t.opened).toHaveLength(2);
+    t.result('?nido_signed=SIG2&kind=authEntry');
+    expect(await again).toEqual({ signedAuthEntry: 'SIG2', signerAddress: ACCOUNT });
+  });
+
+  it("refuses submitOperations without taking its requestId, and leaves windowless methods alone", async () => {
+    const t = fakeEnv();
+    const w = wallet(t.env);
+    const picker = w.getAddress();
+    const refused = await w.submitOperations([OP], { requestId: 'r' });
+    expect(errorReason(refused.error!)).toBe('request-in-progress');
+    expect(errorReason((await w.signTransaction('AAAA')).error!)).toBe('contract-account-source');
+    expect((await w.getNetwork()).network).toBe('TESTNET');
+    expect(t.opened).toHaveLength(1);
+    t.closeWindow();
+    expect((await picker).error?.code).toBe(ErrorCode.USER_REJECTED);
+    // A closed window frees the slot, and the id was never taken.
+    const p = w.submitOperations([OP], { requestId: 'r' });
+    expect(t.opened).toHaveLength(2);
+    t.send(handoverMessage(handover({ requestId: 'r' })));
+    t.result(requestQuery('r'));
+    expect(await p).toEqual({ requestId: 'r' });
+  });
+
+  it('a blocked window frees the slot at once', async () => {
+    const t = fakeEnv({ block: true });
+    const w = wallet(t.env);
+    expect(errorReason((await w.signAuthEntry('E')).error!)).toBe('popup-blocked');
+    expect(errorReason((await w.signAuthEntry('E')).error!)).toBe('popup-blocked');
+    expect(t.opened).toHaveLength(2);
+  });
+});
+
 describe('NidoWallet.submitOperations', () => {
+  it("answers -1, opening no window, when the request can't be recorded", async () => {
+    const storage = new FlakyStorage();
+    const t = fakeEnv({ storage });
+    const w = wallet(t.env);
+    storage.failWrites = true;
+    const r = await w.submitOperations([OP], { requestId: 'r' });
+    expect(r.error?.code).toBe(ErrorCode.INTERNAL);
+    expect(errorReason(r.error!)).toBe('storage-unavailable');
+    expect(t.opened).toHaveLength(0);
+  });
+
   it('refuses a request it can check itself, without a window', async () => {
     const t = fakeEnv();
     const w = wallet(t.env);
@@ -381,6 +460,34 @@ describe('NidoWallet.getOperationsStatus', () => {
     // Too late to tell on its own, but the poll at 995 narrows the window.
     read = { ledger: 1_000 + 17_280 - 10, present: false };
     expect(await w.getOperationsStatus('uuid-1')).toEqual({ status: 'failed', txHash: 'f'.repeat(64) });
+  });
+
+  it("returns the status it read even when it can't be stored", async () => {
+    const storage = new FlakyStorage();
+    const t = fakeEnv({ storage });
+    let status = 'NOT_FOUND';
+    const w = wallet(t.env, { transactionStatus: async () => status });
+    const p = w.submitOperations([OP]);
+    t.send(handoverMessage(handover({ txHash: 'f'.repeat(64) })));
+    t.result(requestQuery('uuid-1'));
+    await p;
+    storage.failWrites = true;
+    expect(await w.getOperationsStatus('uuid-1')).toEqual({ status: 'pending' });
+    status = 'SUCCESS';
+    expect(await w.getOperationsStatus('uuid-1')).toEqual({ status: 'success', txHash: 'f'.repeat(64) });
+  });
+
+  it('answers while a window is open', async () => {
+    const t = fakeEnv();
+    const w = wallet(t.env, { transactionStatus: async () => 'SUCCESS' });
+    const p = w.submitOperations([OP]);
+    t.send(handoverMessage(handover({ txHash: 'f'.repeat(64) })));
+    t.result(requestQuery('uuid-1'));
+    await p;
+    const picker = w.getAddress();
+    expect(await w.getOperationsStatus('uuid-1')).toEqual({ status: 'success', txHash: 'f'.repeat(64) });
+    t.closeWindow();
+    await picker;
   });
 
   it('reads the RPC the wallet named in its hand-over', async () => {

@@ -18,6 +18,12 @@ const status = await nido.getOperationsStatus(sent.requestId); // pending | succ
 
 Every method resolves with SEP-43's shape: the result, or `{ error }`.
 
+The methods that open a window (`getAddress`, `signAuthEntry`,
+`submitOperations`) take one at a time: while one waits for its window's
+answer, another answers `-3` (`request-in-progress`) at once, with no effect.
+Call them one after another, with one `NidoWallet` per page. The other
+methods open no window and can run at any time.
+
 | Method | What Nido does |
 | --- | --- |
 | `getAddress` | Opens Nido's account picker; returns the C address (no `sourceAccount`). |
@@ -34,8 +40,10 @@ account's fee account as source, and makes the account's own authorization.
 Archived entries the call needs are restored by the call itself. The fee,
 inclusion fee included, is capped at `MAX_TRANSACTION_FEE` (1 XLM). A
 `preconditions` ledger upper bound is honored: the signed authorization
-expires before it; time bounds and sequence or extra-signer preconditions
-are refused. A memo other than none is refused: a transaction with a
+expires before it. Refused: an upper time bound, a lower time bound still in
+the future, a lower ledger bound, and sequence or extra-signer preconditions
+(a lower time bound already passed, with no upper one, asks nothing and is
+dropped). A memo other than none is refused: a transaction with a
 contract call cannot carry one.
 
 `requestId` (1–128 characters; a UUID when omitted) is scoped to the dApp's
@@ -65,9 +73,9 @@ Final statuses are kept. A request Nido can no longer tell about is `-6`
 
 | Code | Reasons |
 | --- | --- |
-| `-1` internal | `popup-blocked`, `timeout`, `dapp-unreachable` (the hand-over was not acknowledged), `wallet-error` |
+| `-1` internal | `popup-blocked`, `timeout`, `dapp-unreachable` (the hand-over was not acknowledged), `storage-unavailable` (this site's local storage could not be written), `wallet-error` |
 | `-2` external service | `rpc-unavailable` (a status read, or the window's review of a request, could not read the network) |
-| `-3` invalid request | `no-operations`, `malformed-operation`, `operation-source`, `source-account-credentials`, `operation-auth` (authorization entries the dApp attached), `address-mismatch`, `network-mismatch`, `not-connected`, `malformed-memo`, `memo-not-allowed`, `malformed-preconditions`, `preconditions-expired`, `invalid-request-id`, `duplicate-request-id`, `approval-pending` (an earlier window approved this requestId and it never reached this dApp; nothing was sent), `simulation-failed` (the call fails in simulation) |
+| `-3` invalid request | `no-operations`, `malformed-operation`, `operation-source`, `source-account-credentials`, `operation-auth` (authorization entries the dApp attached), `address-mismatch`, `network-mismatch`, `not-connected`, `malformed-memo`, `memo-not-allowed`, `malformed-preconditions`, `preconditions-expired`, `invalid-request-id`, `duplicate-request-id`, `request-in-progress` (another Nido window of this app is waiting for its answer), `approval-pending` (an earlier window approved this requestId and it never reached this dApp; nothing was sent), `simulation-failed` (the call fails in simulation) |
 | `-4` user rejected | `user-rejected`, `window-closed`, `account-switch-requested` (call `getAddress` again) |
 | `-5` unsupported | `contract-account-source` and `sign-message-unsupported` (both link to https://nido.fyi/developers), `multiple-operations`, `classic-operation`, `footprint-operation` (a standalone extend-TTL or restore), `unsupported-host-function`, `precondition-unsupported`, `preconditions-too-narrow`, and what the wallet's simulation of the call shows it cannot sign: `source-account-authorization`, `foreign-authorization`, `non-root-authorization`, `no-account-authorization`, `forbidden-invocation` (a call on the account itself, or a deployment in its name); `restore-unavailable` (the RPC asks for a separate restore), `fee-limit`, `fee-account-required` |
 | `-6` unknown request | `unknown-request`, `outcome-unknown` |
