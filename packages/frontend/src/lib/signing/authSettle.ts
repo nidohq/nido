@@ -105,6 +105,9 @@ export interface SettleChain {
   minTemporaryTtl(): Promise<number>;
   /** The status `getTransaction` reports for `hash`. */
   transactionStatus(hash: string): Promise<string>;
+  /** Whether `hash` is a successful transaction whose envelope carries
+   *  `auth`. A reported status alone may come from an untrusted relayer. */
+  transactionCarries(hash: string, auth: SignedAuth): Promise<boolean>;
   /** The hash of the successful transaction in ledger `ledger` that carries
    *  `auth`, or `null` when none is found. */
   findTransaction(auth: SignedAuth, ledger: number): Promise<string | null>;
@@ -130,9 +133,11 @@ export class AuthSettleUndetermined extends Error {
 
 /**
  * Read the chain until `auth` is dead or proven used. `hash`, the failed or
- * unknown submit's own transaction, is checked too: an unknown outcome that
- * turns out successful settles with it. `onWait` is told the ledger each
- * read saw. Throws {@link AuthSettleUndetermined} when the reads cannot tell
+ * unknown submit's own transaction, is checked too, as a hint only: it
+ * settles as succeeded only when that transaction succeeded and its envelope
+ * carries `auth`, since the hash may come from the relayer. The nonce read is
+ * made on every attempt, whatever happens to that check. `onWait` is told
+ * the ledger each read saw. Throws {@link AuthSettleUndetermined} when the reads cannot tell
  * (they came too late, or kept failing).
  */
 export async function waitForAuthToSettle(
@@ -158,12 +163,20 @@ export async function waitForAuthToSettle(
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt > 0) await sleep(intervalMs);
-    try {
-      if (hash) {
+    if (hash) {
+      try {
         const status = await chain.transactionStatus(hash);
-        if (status === "SUCCESS") return { outcome: "succeeded", hash };
-        if (status === "FAILED") hash = null;
+        if (status === "SUCCESS") {
+          if (await chain.transactionCarries(hash, auth)) return { outcome: "succeeded", hash };
+          hash = null; // succeeded, but not with this authorization
+        } else if (status === "FAILED") {
+          hash = null;
+        }
+      } catch {
+        // The status is only a hint; the nonce read below still decides.
       }
+    }
+    try {
       minTtl ??= await chain.minTemporaryTtl();
       const read = await chain.readNonce(auth);
       reads.push(read);
@@ -210,6 +223,10 @@ export function rpcSettleChain(server = new rpc.Server(RPC_URL)): SettleChain {
     },
     async transactionStatus(hash) {
       return (await server.getTransaction(hash)).status;
+    },
+    async transactionCarries(hash, auth) {
+      const res = await server.getTransaction(hash);
+      return res.status === rpc.Api.GetTransactionStatus.SUCCESS && carries(res.envelopeXdr, auth);
     },
     async findTransaction(auth, ledger) {
       let page = await server.getTransactions({ startLedger: ledger, pagination: { limit: 200 } });

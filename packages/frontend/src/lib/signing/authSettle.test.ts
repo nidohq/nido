@@ -114,6 +114,7 @@ function chain(reads: (NonceRead | Error)[], over: Partial<Omit<SettleChain, "re
     }),
     minTemporaryTtl: async () => 720,
     transactionStatus: async () => "FAILED",
+    transactionCarries: async () => false,
     findTransaction: async () => null,
     ...over,
   };
@@ -139,14 +140,51 @@ describe("waitForAuthToSettle", () => {
     expect(seen).toEqual([1_010, 1_015, 1_020, 1_021]);
   });
 
-  it("reports success when the original transaction turns out successful", async () => {
+  it("reports success when the original transaction turns out successful and carries the authorization", async () => {
+    const transactionCarries = vi.fn(async () => true);
     const c = chain([{ ledger: 1_010, present: false }], {
       transactionStatus: vi.fn().mockResolvedValueOnce("NOT_FOUND").mockResolvedValue("SUCCESS"),
+      transactionCarries,
     });
     expect(await waitForAuthToSettle(AUTH, { hash: HASH, chain: c, sleep: noSleep })).toEqual({
       outcome: "succeeded",
       hash: HASH,
     });
+    expect(transactionCarries).toHaveBeenCalledWith(HASH, AUTH);
+  });
+
+  it("does not report success from a reported hash that succeeded without the authorization", async () => {
+    // A relayer's status may name some other successful transaction: with
+    // the nonce never consumed, the authorization dies unused.
+    const c = chain([{ ledger: 1_010, present: false }, { ledger: 1_021, present: false }], {
+      transactionStatus: async () => "SUCCESS",
+      transactionCarries: async () => false,
+    });
+    expect(await waitForAuthToSettle(AUTH, { hash: HASH, chain: c, sleep: noSleep })).toEqual({ outcome: "unused" });
+  });
+
+  it("reports the transaction that consumed the nonce, not a reported hash that does not carry it", async () => {
+    const findTransaction = vi.fn(async () => "cd".repeat(32));
+    const c = chain([{ ledger: 1_013, present: true, consumedAt: 1_012 }], {
+      transactionStatus: async () => "SUCCESS",
+      transactionCarries: async () => false,
+      findTransaction,
+    });
+    expect(await waitForAuthToSettle(AUTH, { hash: HASH, chain: c, sleep: noSleep })).toEqual({
+      outcome: "succeeded",
+      hash: "cd".repeat(32),
+    });
+    expect(findTransaction).toHaveBeenCalledWith(AUTH, 1_012);
+  });
+
+  it("still reads the nonce on every attempt when the original transaction cannot be read", async () => {
+    const transactionStatus = vi.fn(async () => {
+      throw new Error("cannot parse result meta");
+    });
+    const c = chain([{ ledger: 1_010, present: false }, { ledger: 1_021, present: false }], { transactionStatus });
+    expect(await waitForAuthToSettle(AUTH, { hash: HASH, chain: c, sleep: noSleep })).toEqual({ outcome: "unused" });
+    expect(c.readNonce).toHaveBeenCalledTimes(2);
+    expect(transactionStatus).toHaveBeenCalledTimes(2);
   });
 
   it("reports success, with the transaction that consumed the nonce, when another one used the authorization", async () => {
@@ -290,6 +328,28 @@ describe("pending authorization across a reload", () => {
       expect(undeterminedAuthReleases(same, T0 + 24 * HOUR)).toBe(false);
       expect(undeterminedAuthReleases(same, T0 + 24 * HOUR + 1)).toBe(true);
     });
+  });
+});
+
+describe("rpcSettleChain transactionCarries", () => {
+  const serverWith = (res: { status: string; envelopeXdr?: xdr.TransactionEnvelope }) =>
+    ({ getTransaction: vi.fn(async () => res) }) as unknown as rpc.Server;
+
+  it("is true for a successful transaction that carries the authorization, also inside a fee bump", async () => {
+    const tx = txAuthorizedBy(ACCOUNT, 42n, 1_020);
+    expect(await rpcSettleChain(serverWith({ status: "SUCCESS", envelopeXdr: tx.toEnvelope() })).transactionCarries(HASH, AUTH)).toBe(true);
+    const bump = TransactionBuilder.buildFeeBumpTransaction(SOURCE, "200", tx, Networks.TESTNET);
+    expect(await rpcSettleChain(serverWith({ status: "SUCCESS", envelopeXdr: bump.toEnvelope() })).transactionCarries(HASH, AUTH)).toBe(true);
+  });
+
+  it("is false for a successful transaction with another nonce or account, and for a failed one", async () => {
+    const otherNonce = txAuthorizedBy(ACCOUNT, 41n, 1_020).toEnvelope();
+    const otherAccount = txAuthorizedBy(OTHER, 42n, 1_020).toEnvelope();
+    const failed = txAuthorizedBy(ACCOUNT, 42n, 1_020).toEnvelope();
+    expect(await rpcSettleChain(serverWith({ status: "SUCCESS", envelopeXdr: otherNonce })).transactionCarries(HASH, AUTH)).toBe(false);
+    expect(await rpcSettleChain(serverWith({ status: "SUCCESS", envelopeXdr: otherAccount })).transactionCarries(HASH, AUTH)).toBe(false);
+    expect(await rpcSettleChain(serverWith({ status: "FAILED", envelopeXdr: failed })).transactionCarries(HASH, AUTH)).toBe(false);
+    expect(await rpcSettleChain(serverWith({ status: "NOT_FOUND" })).transactionCarries(HASH, AUTH)).toBe(false);
   });
 });
 
