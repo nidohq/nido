@@ -19,6 +19,7 @@ mod recovery_migration;
 mod recovery_reconfigure;
 mod recovery_rules;
 mod recovery_upgrades;
+mod registry_name_policy;
 mod scoped_session_key;
 mod spending_limit_policy;
 mod validate_differential;
