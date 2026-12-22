@@ -9,6 +9,10 @@
  * currently enrolled condition records its approval of the exact new
  * configuration first (`collectCondition`).
  *
+ * Which modes and kit actions are offered follows `offer.ts`: with ZK
+ * recovery not offered, a new setup is friends only, while an account with a
+ * kit enrolled still sees it, keeps it, and can switch to friends only.
+ *
  * Recovery runs at the controller the account adopted. After a Perch
  * redeploy that is an earlier one than the deployment's, and it keeps
  * working there; `moveCard` offers the switch to the deployment's stack
@@ -58,6 +62,7 @@ import {
 import { NETWORK_PASSPHRASE } from '../network.js';
 import { busy, card, collectCondition, el, errorText, guardianLinks, kitInput, short } from './ui.js';
 import { kitFile, newRecoveryKit, proveWithKit } from './zk.js';
+import { modeChoices, ZK_RECOVERY_OFFERED } from './offer.js';
 
 /** Timing presets. "Quick" exists for testnet walkthroughs. */
 const TIMING = {
@@ -134,6 +139,17 @@ function moveCard(account: string, state: RecoveryState): HTMLElement | undefine
   const current = perch.recoveryFromWire(state.doc!.recovery!);
   const drift = perch.recoveryStackDrift(deployment, current);
   if (!drift.controller && !drift.zk) return undefined;
+  // Moving a kit means making a new one: without kits on offer, the way
+  // to the current service is the settings' switch to friends only.
+  if (drift.zk && !ZK_RECOVERY_OFFERED) {
+    return card(
+      'Recovery on an earlier service',
+      `<p style="margin:0;font-size:13.5px;">Your recovery runs at an earlier recovery service ` +
+        `(<code class="mono" style="word-break:break-all;">${esc(current.controller)}</code>), and keeps working there, ` +
+        'your recovery kit included. Moving it to the one Nido sets up today would take a new recovery kit, ' +
+        `and new kits aren’t offered. To move it, choose “${esc(MODE_TEXT['guardian-only'])}” below and save.</p>`,
+    );
+  }
   const c = card(
     'Move recovery to the current service',
     `<p style="margin:0;font-size:13.5px;">Your recovery runs at an earlier recovery service ` +
@@ -302,9 +318,9 @@ function configureCard(account: string, state: RecoveryState): HTMLElement {
        ${radio('profile', 'protected', PROFILE_TEXT.protected.title, s?.profile === 'protected')}
      </fieldset>
      <fieldset class="pol-fieldset"><legend>Who can help you back in?</legend>
-       ${radio('mode', 'guardian-only', MODE_TEXT['guardian-only'], (s?.mode ?? 'guardian-only') === 'guardian-only')}
-       ${radio('mode', 'zk-only', MODE_TEXT['zk-only'], s?.mode === 'zk-only')}
-       ${radio('mode', 'combined', MODE_TEXT.combined, s?.mode === 'combined')}
+       ${modeChoices(s?.mode, ZK_RECOVERY_OFFERED)
+         .map((m) => radio('mode', m, MODE_TEXT[m], (s?.mode ?? 'guardian-only') === m))
+         .join('')}
      </fieldset>
      <label class="pol-input-label" data-for="guardians">Friends' Nidos or Stellar addresses, one per line
        <textarea name="guardians" class="input mono" rows="3" style="font-size:12px;">${esc((s?.guardians ?? []).join('\n'))}</textarea>
@@ -337,16 +353,34 @@ function configureCard(account: string, state: RecoveryState): HTMLElement {
   const field = (name: string) => body.querySelector(`[name="${name}"]`) as HTMLInputElement;
   const checked = (name: string) => (body.querySelector(`[name="${name}"]:checked`) as HTMLInputElement).value;
 
-  // The ZK credential: keep the enrolled one, or make a new kit.
+  // The ZK credential: keep the enrolled one, or make a new kit (when kits
+  // are offered). A kit enrolled in an earlier pool cannot be kept: the
+  // account refuses a changed factor that keeps its enrollment id.
   const zkBox = body.querySelector('[data-for="zk"]') as HTMLElement;
   let newKit: { kit: RecoveryKit; enrollment: perch.ZkEnrollmentSpec } | undefined;
   let kitSaved = false;
+  const kitAtEarlierPool = Boolean(
+    s?.zk && state.doc?.recovery &&
+      perch.recoveryStackDrift(requireDeployment(), perch.recoveryFromWire(state.doc.recovery)).zk,
+  );
   const renderZk = () => {
     const mode = checked('mode') as RecoveryMode;
     body.querySelectorAll<HTMLElement>('[data-for="guardians"]').forEach((n) => (n.hidden = mode === 'zk-only'));
     zkBox.hidden = mode === 'guardian-only';
     zkBox.innerHTML = '';
     if (zkBox.hidden) return;
+    if (!ZK_RECOVERY_OFFERED) {
+      zkBox.append(
+        el(
+          'div',
+          {},
+          kitAtEarlierPool
+            ? `Your recovery kit is enrolled at an earlier recovery service, so new settings can’t keep it. Choose “${esc(MODE_TEXT['guardian-only'])}” to change your recovery.`
+            : 'Your enrolled recovery kit stays.',
+        ),
+      );
+      return;
+    }
     if (s?.zk && !newKit) {
       zkBox.append(el('div', {}, 'Your enrolled recovery kit stays.'));
     }
@@ -393,9 +427,12 @@ function configureCard(account: string, state: RecoveryState): HTMLElement {
       // A kit enrolled in an earlier pool cannot be renamed into the
       // deployment's: the account refuses a changed factor that keeps its
       // enrollment id.
-      if (mode !== 'guardian-only' && !newKit && state.doc?.recovery &&
-          perch.recoveryStackDrift(deployment, perch.recoveryFromWire(state.doc.recovery)).zk) {
-        throw new Error('Your recovery kit is enrolled at an earlier recovery service. Create a new recovery kit to save these settings.');
+      if (mode !== 'guardian-only' && !newKit && kitAtEarlierPool) {
+        throw new Error(
+          ZK_RECOVERY_OFFERED
+            ? 'Your recovery kit is enrolled at an earlier recovery service. Create a new recovery kit to save these settings.'
+            : `Your recovery kit is enrolled at an earlier recovery service, so these settings can’t keep it. Choose “${MODE_TEXT['guardian-only']}” to save.`,
+        );
       }
       const base = state.doc ?? (await currentOrFirstDoc(account)).doc;
       const zk =

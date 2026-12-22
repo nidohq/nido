@@ -27,7 +27,7 @@ What that means for your app:
   `<c-address>.test.nido.fyi` in this testnet guide. That is why Nido's signing and grant pages open
   there, in a popup or a redirect, and not inside your app.
 - **The owner can recover the account** if they lose the passkey, through
-  friends they trust, a recovery kit, or both. See
+  friends they trust. See
   [How recovery works](/how-recovery-works/).
 
 ## Why the passkey popup can't call your contract

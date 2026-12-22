@@ -1,6 +1,8 @@
 // The settings page's move of recovery from an earlier controller to the
 // deployment's: every setting kept, the switch approved (under Protected) at
-// the controller being left, and the published baseline carried over.
+// the controller being left, and the published baseline carried over. And
+// with ZK recovery not offered: a new setup is friends only, while an
+// account with a kit keeps seeing it, keeps it, and can switch to friends.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrKey } from '@stellar/stellar-sdk';
 import { buildPolicyDoc, perch, type PolicyDoc } from '@nidohq/passkey-sdk';
@@ -79,6 +81,13 @@ vi.mock('./zk.js', () => ({
   kitFile: vi.fn(() => new Blob(['kit'])),
   proveWithKit: vi.fn(),
 }));
+const offer = vi.hoisted(() => ({ offered: true }));
+vi.mock('./offer.js', async (orig) => ({
+  ...(await orig<typeof import('./offer.js')>()),
+  get ZK_RECOVERY_OFFERED() {
+    return offer.offered;
+  },
+}));
 vi.mock('../toast.js', () => ({ toast: vi.fn() }));
 vi.mock('../recoveryBackupPrompt.js', () => ({ markBackupSetUp: vi.fn() }));
 
@@ -136,6 +145,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   page.events = [];
   page.code = undefined;
+  // The kit flows below are the ones offered when ZK recovery is on.
+  offer.offered = true;
   URL.createObjectURL = vi.fn(() => 'blob:kit');
 });
 
@@ -280,6 +291,112 @@ describe('settings page: moving recovery to the current controller', () => {
     button(root, /Save recovery settings/).click();
     await vi.waitFor(() => expect(root.textContent).toMatch(/Create a new recovery kit to save these settings/));
     expect(applyDoc).not.toHaveBeenCalled();
+  });
+});
+
+describe('settings page: ZK recovery not offered', () => {
+  const KIT = { enrollmentId: new Uint8Array(32).fill(5), commitment: new Uint8Array(32).fill(6) };
+  const modes = (root: HTMLElement) =>
+    [...root.querySelectorAll<HTMLInputElement>('input[name="mode"]')].map((r) => `${r.value}${r.checked ? '*' : ''}`);
+  const choose = (root: HTMLElement, mode: string) => {
+    const r = root.querySelector<HTMLInputElement>(`input[name="mode"][value="${mode}"]`)!;
+    r.checked = true;
+    r.dispatchEvent(new Event('change'));
+  };
+  const zkBox = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-for="zk"]')!;
+
+  beforeEach(() => {
+    offer.offered = false;
+  });
+
+  it('offers a new setup friends only, with no recovery kit anywhere', async () => {
+    page.state = {
+      doc: undefined,
+      revision: 0n,
+      summary: undefined,
+      wiring: { controller: deployment.recoveryController, adopted: false },
+      gate: undefined,
+      epoch: 0n,
+    };
+    const root = await mount();
+    expect(modes(root)).toEqual(['guardian-only*']);
+    expect(zkBox(root).hidden).toBe(true);
+    expect(root.textContent).not.toMatch(/recovery kit/i);
+    expect(button(root, /recovery kit/)).toBeUndefined();
+    expect(root.textContent).toMatch(/Turn on recovery/);
+  });
+
+  it('offers a friends-only account no kit choice', async () => {
+    at(enrolled(deployment, {}));
+    const root = await mount();
+    expect(modes(root)).toEqual(['guardian-only*']);
+    expect(root.textContent).not.toMatch(/recovery kit/i);
+  });
+
+  it('shows an account with a kit its setup and keeps the kit, with no kit to make', async () => {
+    at(enrolled(deployment, { mode: 'zk-only', zk: KIT }));
+    const root = await mount();
+    expect(modes(root)).toEqual(['guardian-only', 'zk-only*']);
+    expect(root.textContent).toMatch(/Your recovery kit proves it is you/);
+    expect(root.textContent).toMatch(/Recovery kit enrolled \(05050505…\)/);
+    expect(zkBox(root).textContent).toBe('Your enrolled recovery kit stays.');
+    expect(button(root, /recovery kit/)).toBeUndefined();
+
+    // Saving other settings keeps the enrolled kit.
+    button(root, /Save recovery settings/).click();
+    await vi.waitFor(() => expect(applyDoc).toHaveBeenCalled());
+    expect(moved().recovery!.mode).toMatchObject({ type: 'zk-only', 'enrollment-id': '05'.repeat(32), commitment: '06'.repeat(32) });
+  });
+
+  it('lets an account with a kit switch to friends only', async () => {
+    at(enrolled(deployment, { mode: 'combined', zk: KIT }));
+    const root = await mount();
+    expect(modes(root)).toEqual(['guardian-only', 'combined*']);
+    choose(root, 'guardian-only');
+    expect(zkBox(root).hidden).toBe(true);
+    button(root, /Save recovery settings/).click();
+    await vi.waitFor(() => expect(applyDoc).toHaveBeenCalled());
+    expect(moved().recovery!.mode).toEqual({ type: 'guardian-only', guardians: GUARDIANS, quorum: 2 });
+  });
+
+  it('has a Protected account’s kit prove the switch to friends only', async () => {
+    at(enrolled(deployment, { profile: 'protected', mode: 'combined', zk: KIT }));
+    const root = await mount();
+    choose(root, 'guardian-only');
+    button(root, /Save recovery settings/).click();
+    await vi.waitFor(() => expect(applyDoc).toHaveBeenCalled());
+    const [, , change, condition] = vi.mocked(collectCondition).mock.calls[0]!;
+    expect(change).toEqual({ kind: 'reconfigure-set', configHash: perch.configHash(moved()) });
+    expect(condition).toEqual({ guardians: 2, zk: true });
+  });
+
+  it('lets the owner cancel an approved recovery with the kit', async () => {
+    at(enrolled(deployment, { profile: 'protected', mode: 'combined', zk: KIT }), { authorized_attempt: 3n, frozen: true });
+    const root = await mount();
+    expect(root.textContent).toMatch(/A recovery is under way/);
+    expect(root.textContent).toMatch(/Prove it with your recovery kit/);
+    expect(root.querySelector('textarea[placeholder*="recovery kit"]')).not.toBeNull();
+  });
+
+  it('keeps a kit at an earlier service where it is, and moves by switching to friends only', async () => {
+    const doc = enrolled(EARLIER, { mode: 'zk-only', zk: KIT });
+    at(doc);
+    const root = await mount();
+    expect(button(root, /Move my recovery/)).toBeUndefined();
+    expect(button(root, /recovery kit/)).toBeUndefined();
+    expect(root.textContent).toMatch(/keeps working there, your recovery kit included/);
+    expect(zkBox(root).textContent).toMatch(/new settings can’t keep it/);
+
+    button(root, /Save recovery settings/).click();
+    await vi.waitFor(() => expect(root.textContent).toMatch(/these settings can’t keep it\. Choose “Trusted friends approve” to save\./));
+    expect(applyDoc).not.toHaveBeenCalled();
+
+    root.querySelector<HTMLTextAreaElement>('[name="guardians"]')!.value = GUARDIANS.join('\n');
+    choose(root, 'guardian-only');
+    button(root, /Save recovery settings/).click();
+    await vi.waitFor(() => expect(applyDoc).toHaveBeenCalled());
+    expect(moved().recovery!.controller).toBe(deployment.recoveryController);
+    expect(moved().recovery!.mode).toEqual({ type: 'guardian-only', guardians: GUARDIANS, quorum: 2 });
   });
 });
 

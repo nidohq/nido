@@ -9,6 +9,11 @@
 // docs/zk/, and Nido's integration suites that exercise them
 // (crates/integration-tests/tests/it/recovery_*.rs). Keep them accurate if
 // the mechanism changes.
+//
+// With ZK recovery not offered (lib/recovery/offer.ts) the page explains
+// friends-only recovery: `pick(withKit, friendsOnly)` chooses the text, and
+// items marked `kit` appear only when recovery kits are offered.
+import { ZK_RECOVERY_OFFERED } from "../../lib/recovery/offer";
 import NidoLayout from "../../layouts/NidoLayout.astro";
 import Logo from "../../components/Logo.astro";
 import Icon from "../../components/Icon.astro";
@@ -19,29 +24,40 @@ const githubUrl = githubRepository ? `https://github.com/${githubRepository}` : 
 const circuitUrl = "https://github.com/stellar-registry/perch/tree/main/circuits";
 const contractUrl = "https://github.com/stellar-registry/perch/tree/main/crates/perch-recovery";
 
+const zk = ZK_RECOVERY_OFFERED;
+const pick = <T,>(withKit: T, friendsOnly: T): T => (zk ? withKit : friendsOnly);
+const offered = <T extends { kit?: boolean }>(items: T[]): T[] => items.filter((i) => zk || !i.kit);
+
 // ── The recovery pipeline, left to right (the centerpiece diagram) ──
 const pipeline = [
-  { label: "Choose your helpers", sub: "Trusted friends, a recovery kit, or both, written into your account's policy." },
-  { label: "Enrolled on-chain", sub: "One policy update records the setup; a kit's fingerprint joins a public pool." },
+  { label: "Choose your helpers", sub: pick("Trusted friends, a recovery kit, or both, written into your account's policy.", "Trusted friends, written into your account's policy.") },
+  { label: "Enrolled on-chain", sub: pick("One policy update records the setup; a kit's fingerprint joins a public pool.", "One policy update records who your friends are and how many must agree.") },
   { label: "New passkey", sub: "On a new device you create a fresh passkey for your Nido." },
   { label: "Open a recovery", sub: "Anyone can open it. It changes nothing until it is approved." },
-  { label: "Approval", sub: "Your friends approve, or your kit proves it is you, or both." },
+  { label: "Approval", sub: pick("Your friends approve, or your kit proves it is you, or both.", "Enough of your friends approve, from their own Nidos.") },
   { label: "Waiting period", sub: "Days in which you, or your helpers, can stop it." },
   { label: "Completion", sub: "Your policy, with only the lost passkey swapped for the new one." },
   { label: "Back in", sub: "The old passkey is revoked for good." },
 ];
 
-const steps = [
+const steps = offered([
   {
     num: "1",
     title: "Write recovery into your policy",
     actor: "You · Your Nido",
     icon: "fingerprint",
     tone: "var(--acc)",
-    body: "Recovery is part of your Nido's policy document, like every other rule. You pick what it protects against (losing your passkey, or someone stealing it), who can help (friends, a recovery kit, or both), and how long a recovery must wait. Saving it is one update your passkey signs.",
-    dev: "The document's recovery member names the profile (loss | protected), the mode (guardian-only | zk-only | combined), guardians and quorum, the ZK adapter, circuit id, pool, enrollment id and commitment, the controller, an optional baseline hash, the replaceable signer ids, and the timing in ledgers. apply_doc compiles it, the controller records it in rcv_sync, and the account installs a zero-signer recovery rule whose only policy is the controller.",
+    body: pick(
+      "Recovery is part of your Nido's policy document, like every other rule. You pick what it protects against (losing your passkey, or someone stealing it), who can help (friends, a recovery kit, or both), and how long a recovery must wait. Saving it is one update your passkey signs.",
+      "Recovery is part of your Nido's policy document, like every other rule. You pick what it protects against (losing your passkey, or someone stealing it), which friends can help and how many must agree, and how long a recovery must wait. Saving it is one update your passkey signs.",
+    ),
+    dev: pick(
+      "The document's recovery member names the profile (loss | protected), the mode (guardian-only | zk-only | combined), guardians and quorum, the ZK adapter, circuit id, pool, enrollment id and commitment, the controller, an optional baseline hash, the replaceable signer ids, and the timing in ledgers.",
+      "The document's recovery member names the profile (loss | protected), the mode (guardian-only) with its guardians and quorum, the controller, an optional baseline hash, the replaceable signer ids, and the timing in ledgers.",
+    ) + " apply_doc compiles it, the controller records it in rcv_sync, and the account installs a zero-signer recovery rule whose only policy is the controller.",
   },
   {
+    kit: true,
     num: "2",
     title: "A recovery kit, if you want one",
     actor: "You · Browser",
@@ -57,16 +73,23 @@ const steps = [
     icon: "key",
     tone: "var(--acc)",
     body: "If your passkey synced to the new device, you don't need any of this: use it from Security. Otherwise you create a fresh passkey for your Nido on the new device and open a recovery that says which passkey it replaces. Anyone can open one, and opening it changes nothing: your Nido keeps working and nothing is frozen until a recovery is approved.",
-    dev: "begin_lost_key(account, replacements) is permissionless. The controller derives the target on-chain with the account's own compiler: the applied document with exactly the declared credential swapped (same signer slot, same kind, same verifier). Nobody supplies a target hash. A ZK mode must also declare a fresh kit, because completing spends the old one.",
+    dev: "begin_lost_key(account, replacements) is permissionless. The controller derives the target on-chain with the account's own compiler: the applied document with exactly the declared credential swapped (same signer slot, same kind, same verifier). Nobody supplies a target hash." +
+      pick(" A ZK mode must also declare a fresh kit, because completing spends the old one.", ""),
   },
   {
     num: "4",
-    title: "Your helpers approve",
-    actor: "Friends · Your kit",
+    title: pick("Your helpers approve", "Your friends approve"),
+    actor: pick("Friends · Your kit", "Friends"),
     icon: "bolt",
     tone: "var(--teal)",
-    body: "Friends approve from their own Nidos, after checking with you that the new passkey is really yours. A recovery kit approves with a zero-knowledge proof made in your browser. In combined mode both are needed. Each approval covers this one recovery and nothing else.",
-    dev: "Guardians authorize submit_guardian for the attempt's statement digest. A ZK proof's public inputs are root, nullifier, and statement_hash = H(DOM_AUTH, account, enrollment id, digest), where digest covers the network, account, controller, configuration epoch and hash, timing, action, attempt id, source and target hashes, and the replacement-set hash. The first approved attempt invalidates every other open one.",
+    body: pick(
+      "Friends approve from their own Nidos, after checking with you that the new passkey is really yours. A recovery kit approves with a zero-knowledge proof made in your browser. In combined mode both are needed. Each approval covers this one recovery and nothing else.",
+      "Friends approve from their own Nidos, after checking with you that the new passkey is really yours. Enough of them must agree, and each approval covers this one recovery and nothing else.",
+    ),
+    dev: pick(
+      "Guardians authorize submit_guardian for the attempt's statement digest. A ZK proof's public inputs are root, nullifier, and statement_hash = H(DOM_AUTH, account, enrollment id, digest), where digest covers",
+      "Guardians authorize submit_guardian for the attempt's statement digest, which covers",
+    ) + " the network, account, controller, configuration epoch and hash, timing, action, attempt id, source and target hashes, and the replacement-set hash. The first approved attempt invalidates every other open one.",
   },
   {
     num: "5",
@@ -83,10 +106,15 @@ const steps = [
     actor: "Anyone · Your Nido",
     icon: "shieldcheck",
     tone: "var(--good)",
-    body: "After the wait anyone can finish the recovery. Your Nido installs exactly the derived policy: everything as it was, with the lost passkey replaced. The old passkey is revoked forever, and a kit used for the recovery is spent and replaced by your new one.",
-    dev: "Completion is the account's own apply_doc of the derived target, authorized by selecting the zero-signer recovery rule; the controller's enforce checks the exact bytes, the timelock, and the window. The account revokes every credential the target drops, the controller spends the nullifier and bumps the configuration epoch (killing older evidence and queued upgrades), and the new kit's leaf is inserted.",
+    body: "After the wait anyone can finish the recovery. Your Nido installs exactly the derived policy: everything as it was, with the lost passkey replaced. The old passkey is revoked forever" +
+      pick(", and a kit used for the recovery is spent and replaced by your new one.", "."),
+    dev: "Completion is the account's own apply_doc of the derived target, authorized by selecting the zero-signer recovery rule; the controller's enforce checks the exact bytes, the timelock, and the window. " +
+      pick(
+        "The account revokes every credential the target drops, the controller spends the nullifier and bumps the configuration epoch (killing older evidence and queued upgrades), and the new kit's leaf is inserted.",
+        "The account revokes every credential the target drops, and the controller bumps the configuration epoch (killing older evidence and queued upgrades).",
+      ),
   },
-];
+]).map((s, i) => ({ ...s, num: String(i + 1) }));
 
 const hidden = [
   "Your recovery kit's secret: a private input to the proof. It never appears on-chain and Nido never stores it.",
@@ -102,7 +130,7 @@ const whySafe = [
   {
     icon: "link",
     title: "Approvals cover one exact recovery",
-    body: "Every approval and every proof is bound to one statement: this network, this Nido, this recovery service, this configuration, this recovery, and the exact replacement. An approval for one recovery cannot be reused for another, for a cancellation, or after the setup changes.",
+    body: pick("Every approval and every proof", "Every approval") + " is bound to one statement: this network, this Nido, this recovery service, this configuration, this recovery, and the exact replacement. An approval for one recovery cannot be reused for another, for a cancellation, or after the setup changes.",
   },
   {
     icon: "clock",
@@ -121,38 +149,39 @@ const whySafe = [
   },
 ];
 
-const glossary = [
+const glossary = offered([
   { term: "Profile", def: "What recovery protects against: losing your passkey (loss), or someone stealing it (protected)." },
   { term: "Guardian", def: "A friend's Nido or Stellar account that can approve a recovery of yours. A quorum of them is needed." },
-  { term: "Recovery kit", def: "A random secret you keep offline. Its fingerprint (commitment) is enrolled in a public pool; a zero-knowledge proof shows you hold it." },
-  { term: "Nullifier", def: "A public one-time tag per kit. Proofs need it unspent; only a completed recovery spends it, and nothing ever un-spends it." },
+  { kit: true, term: "Recovery kit", def: "A random secret you keep offline. Its fingerprint (commitment) is enrolled in a public pool; a zero-knowledge proof shows you hold it." },
+  { kit: true, term: "Nullifier", def: "A public one-time tag per kit. Proofs need it unspent; only a completed recovery spends it, and nothing ever un-spends it." },
   { term: "Statement", def: "The exact thing an approval covers: network, account, controller, configuration epoch and hash, timing, action, and its subject." },
-  { term: "UltraHonk", def: "The zero-knowledge proving system (Barretenberg, BN254). Perch verifies it on-chain with NethermindEth's audited verifier plus Perch's not-yet-audited zero-knowledge addition." },
+  { kit: true, term: "UltraHonk", def: "The zero-knowledge proving system (Barretenberg, BN254). Perch verifies it on-chain with NethermindEth's audited verifier plus Perch's not-yet-audited zero-knowledge addition." },
   { term: "Baseline", def: "An optional saved policy a stolen-passkey recovery can restore, published on-chain at setup." },
-];
+]);
 
-const faq = [
-  { q: "Does Nido store my recovery kit?", a: "No. Your browser makes the kit and gives it to you as a file; Nido never stores it. Only a fingerprint goes on-chain. Keep the file offline: anyone holding it can open a recovery, which is why the waiting period and your veto exist." },
+const faq = offered([
+  { kit: true, q: "Does Nido store my recovery kit?", a: "No. Your browser makes the kit and gives it to you as a file; Nido never stores it. Only a fingerprint goes on-chain. Keep the file offline: anyone holding it can open a recovery, which is why the waiting period and your veto exist." },
   { q: "Can my friends see my balance or move my money?", a: "No. A guardian can only approve or cancel a recovery of your Nido. They never get a key to it, and the result of a recovery is fixed on-chain before they approve." },
-  { q: "If anyone can open a recovery, can a stranger lock me out?", a: "No. Opening a recovery changes nothing and freezes nothing. Only an approved recovery restricts your Nido, and approval takes your helpers or your kit." },
+  { q: "If anyone can open a recovery, can a stranger lock me out?", a: "No. Opening a recovery changes nothing and freezes nothing. Only an approved recovery restricts your Nido, and approval takes " + pick("your helpers or your kit.", "enough of your friends.") },
   { q: "What if my passkey is stolen, not lost?", a: "Choose the stolen-passkey profile. Then changing recovery, upgrading, or cancelling needs your helpers too, and with a saved restore point a recovery can undo whatever the thief changed." },
-  { q: "Do I need funds or a working key to recover?", a: "No. Opening, approving with a kit, and completing are all permissionless, so a relayer can pay for them." },
-  { q: "What proving system is this, and does it need a trusted setup?", a: "UltraHonk over BN254 with a universal reference string, so there is no per-circuit ceremony. Verification costs about 87M of the network's 400M instruction limit per transaction." },
-];
+  { q: "Do I need funds or a working key to recover?", a: pick("No. Opening, approving with a kit, and completing are all permissionless, so a relayer can pay for them.", "No. Opening and completing a recovery are permissionless, so a relayer can pay for them, and your friends approve from their own Nidos.") },
+  ...(zk ? [] : [{ q: "I set up a recovery kit before. Does it still work?", a: "Yes. A kit already enrolled keeps working: you can recover with it, cancel with it, and switch to friends-only recovery in your recovery settings." }]),
+  { kit: true, q: "What proving system is this, and does it need a trusted setup?", a: "UltraHonk over BN254 with a universal reference string, so there is no per-circuit ceremony. Verification costs about 87M of the network's 400M instruction limit per transaction." },
+]);
 
-const devDeep = [
-  { title: "One state machine for every profile and mode", where: "perch: docs/recovery/spec.md", body: "Perch's spec defines attempts (collecting, authorized, completed, cancelled), the per-account epoch that kills stale evidence, evidence freshness, cancellation rules, nullifier ownership, revocation, and the upgrade delay, for Loss and Protected under GuardianOnly, ZkOnly, and Combined. Nido's integration suites run all six combinations end to end with real proofs." },
+const devDeep = offered([
+  { title: "One state machine for every profile and mode", where: "perch: docs/recovery/spec.md", body: "Perch's spec defines attempts (collecting, authorized, completed, cancelled), the per-account epoch that kills stale evidence, evidence freshness, cancellation rules, " + pick("nullifier ownership, revocation, and the upgrade delay, for Loss and Protected under GuardianOnly, ZkOnly, and Combined. Nido's integration suites run all six combinations end to end with real proofs.", "revocation, and the upgrade delay, for the Loss and Protected profiles. Nido's integration suites run each profile end to end.") },
   { title: "Targets are derived, not supplied", where: "perch-doc-compiler: derive_target", body: "A lost-key target is the applied document with exactly the declared replacements; a compromise target is the published baseline's signers and rules with the current recovery member. Replacements keep the slot's kind and verifier. The completing apply_doc must submit exactly those bytes." },
   { title: "Completion is not reconfiguration", where: "perch-recovery: rcv_sync", body: "The controller's enforce leaves a marker for the same invocation's rcv_sync, bound to the attempt, the target hash, and the ledger. That is how the account tells a completion from an owner's policy change, so rotating a passkey never trips the reconfiguration rules." },
-  { title: "The ZK backend", where: "perch: circuits/, crates/perch-zk-*", body: "A Noir circuit proved with UltraHonk (bb 0.87.0, nargo 1.0.0-beta.9), an adapter with the audited verifier, Perch's not-yet-audited zero-knowledge addition, and the VK compiled in, and a constructorless depth-32 pool that accounts insert into through apply_doc. Artifacts reproduce byte for byte from source; zero-knowledge proofs are randomized, so they do not." },
-  { title: "Reserved hook names", where: "perch-smart-account: check_auth", body: "The account never signs or executes install, uninstall, enforce, or any rcv_* name, so the controller's and pool's hooks are reachable only from the account's own apply_doc, cancel_recovery, and upgrade calls." },
-];
+  { kit: true, title: "The ZK backend", where: "perch: circuits/, crates/perch-zk-*", body: "A Noir circuit proved with UltraHonk (bb 0.87.0, nargo 1.0.0-beta.9), an adapter with the audited verifier, Perch's not-yet-audited zero-knowledge addition, and the VK compiled in, and a constructorless depth-32 pool that accounts insert into through apply_doc. Artifacts reproduce byte for byte from source; zero-knowledge proofs are randomized, so they do not." },
+  { title: "Reserved hook names", where: "perch-smart-account: check_auth", body: "The account never signs or executes install, uninstall, enforce, or any rcv_* name, so the " + pick("controller's and pool's hooks are", "controller's hooks are") + " reachable only from the account's own apply_doc, cancel_recovery, and upgrade calls." },
+]);
 
-const demoScenes = [
+const demoScenes = offered([
   { n: 1, station: "Set up", actor: "Alice · Her Nido", tone: "var(--acc)", icon: "fingerprint",
     headline: "Months ago, Alice set up recovery.",
-    caption: "Two friends of three can help, and she keeps a recovery kit offline. One policy update recorded it all.",
-    chip: "combined · 2 of 3 friends + kit" },
+    caption: pick("Two friends of three can help, and she keeps a recovery kit offline. One policy update recorded it all.", "Two friends of three can help. One policy update recorded it all."),
+    chip: pick("combined · 2 of 3 friends + kit", "guardian-only · 2 of 3 friends") },
   { n: 2, station: "Phone lost", actor: "Alice", tone: "var(--honey)", icon: "device",
     headline: "Today, her phone is gone.",
     caption: "Her passkey went with it. On a new device she has no way in.",
@@ -165,7 +194,7 @@ const demoScenes = [
     headline: "Two friends check with her, then approve.",
     caption: "Each reads Alice the last characters of her new passkey on a call before approving from their own Nido.",
     chip: "2 of 2 approvals" },
-  { n: 5, station: "Kit", actor: "Alice · Browser", tone: "var(--honey)", icon: "bolt", flourish: "proof",
+  { kit: true, n: 5, station: "Kit", actor: "Alice · Browser", tone: "var(--honey)", icon: "bolt", flourish: "proof",
     headline: "Her recovery kit proves it is her.",
     caption: "Her browser proves she holds the kit for this exact recovery. The secret never leaves the page.",
     chip: "UltraHonk proof ✓" },
@@ -175,26 +204,32 @@ const demoScenes = [
     chip: "timelock 120,960 ledgers" },
   { n: 7, station: "Complete", actor: "Anyone", tone: "var(--good)", icon: "shieldcheck",
     headline: "Her policy, with the new passkey.",
-    caption: "Anyone finishes it. Her Nido installs exactly the derived policy; the old passkey is revoked and her kit is replaced.",
+    caption: pick("Anyone finishes it. Her Nido installs exactly the derived policy; the old passkey is revoked and her kit is replaced.", "Anyone finishes it. Her Nido installs exactly the derived policy; the old passkey is revoked."),
     chip: "apply_doc via recovery rule ✓" },
   { n: 8, station: "Back in", actor: "Alice", tone: "var(--good)", icon: "home",
     headline: "Alice is back in.",
-    caption: "Same Nido, same friends, a new passkey and a fresh kit.",
+    caption: pick("Same Nido, same friends, a new passkey and a fresh kit.", "Same Nido, same friends, a new passkey."),
     chip: "250 XLM · new passkey" },
-];
+]).map((s, i) => ({ ...s, n: i + 1 }));
+/** A scene's number by its station, after kit-only scenes are dropped. */
+const sceneAt = (station: string): number => demoScenes.find((s) => s.station === station)!.n;
 
-const demoLedger = [
-  { from: 1, icon: "link", text: "recovery: combined · 2 of 3" },
-  { from: 1, icon: "plus", text: "kit leaf appended to pool" },
-  { from: 3, icon: "refresh", text: "attempt #0 opened" },
-  { from: 5, altFrom: 7, icon: "lock", text: "attempt #0 · approved", alt: "nullifier spent · new kit enrolled" },
-  { from: 5, altFrom: 7, icon: "key", text: "target: admin → new passkey", alt: "old passkey revoked" },
-];
+const approvedAt = sceneAt(pick("Kit", "Friends"));
+const demoLedger = offered<{ kit?: boolean; from: number; altFrom?: number; icon: string; text: string; alt?: string }>([
+  { from: 1, icon: "link", text: pick("recovery: combined · 2 of 3", "recovery: guardian-only · 2 of 3") },
+  { kit: true, from: 1, icon: "plus", text: "kit leaf appended to pool" },
+  { from: sceneAt("New key"), icon: "refresh", text: "attempt #0 opened" },
+  { from: approvedAt, altFrom: sceneAt("Complete"), icon: "lock", text: "attempt #0 · approved", alt: pick("nullifier spent · new kit enrolled", "attempt #0 · completed") },
+  { from: approvedAt, altFrom: sceneAt("Complete"), icon: "key", text: "target: admin → new passkey", alt: "old passkey revoked" },
+]);
 ---
 
 <NidoLayout
-  title="How recovery works — zero-knowledge proofs"
-  description="Lose your passkey and your account is still yours. Here's how Nido brings you back in with a self-held secret and a zero-knowledge proof — revealing nothing."
+  title={pick("How recovery works — zero-knowledge proofs", "How recovery works — friends you trust")}
+  description={pick(
+    "Lose your passkey and your account is still yours. Here's how Nido brings you back in with a self-held secret and a zero-knowledge proof — revealing nothing.",
+    "Lose your passkey and your account is still yours. Here's how friends you trust bring you back in, with a waiting period in which you can say no.",
+  )}
   shell="bleed"
 >
   <div class="lp rx">
@@ -206,7 +241,7 @@ const demoLedger = [
       <div class="lp-navlinks">
         <a class="lp-navlink" href="#flow">The flow</a>
         <a class="lp-navlink" href="#demo">Watch it</a>
-        <a class="lp-navlink" href="#privacy">Privacy</a>
+        {zk && <a class="lp-navlink" href="#privacy">Privacy</a>}
         <a class="lp-navlink" href="#safe">Why it's safe</a>
         <a class="lp-navlink" href="#faq">FAQ</a>
         <a class="lp-navlink" href="/docs/">Docs</a>
@@ -221,16 +256,23 @@ const demoLedger = [
     <!-- hero -->
     <header class="rx-hero">
       <div>
-        <span class="chip acc" style="margin-bottom:20px;"><Icon name="sparkle" size={13} color="var(--acc-ink)" /> Zero-knowledge recovery</span>
-        <h1 class="disp rx-h1">Recover your account,<br /><span class="acc" style="font-style:italic;">reveal nothing.</span></h1>
+        <span class="chip acc" style="margin-bottom:20px;"><Icon name="sparkle" size={13} color="var(--acc-ink)" /> {pick("Zero-knowledge recovery", "Recovery with friends")}</span>
+        {zk ? (
+          <h1 class="disp rx-h1">Recover your account,<br /><span class="acc" style="font-style:italic;">reveal nothing.</span></h1>
+        ) : (
+          <h1 class="disp rx-h1">Recover your account,<br /><span class="acc" style="font-style:italic;">with friends.</span></h1>
+        )}
         <p class="lp-sub">
-          Lose your passkey and your account is still yours. Friends you trust, a
-          recovery kit only you hold, or both bring you back in, after a waiting
-          period in which the real you can say no.
+          {pick(
+            "Lose your passkey and your account is still yours. Friends you trust, a recovery kit only you hold, or both bring you back in, after a waiting period in which the real you can say no.",
+            "Lose your passkey and your account is still yours. Friends you trust bring you back in, after a waiting period in which the real you can say no.",
+          )}
         </p>
         <div class="lp-cta">
           <a class="btn acc" href="/security/recovery/" style="width:auto;padding:0 24px;height:52px;">Set up recovery <Icon name="arrow" size={17} color="#fff" /></a>
-          {circuitUrl && <a class="btn ghost" href={circuitUrl} target="_blank" rel="noopener" style="width:auto;padding:0 22px;height:52px;">Read the circuit</a>}
+          {zk
+            ? circuitUrl && <a class="btn ghost" href={circuitUrl} target="_blank" rel="noopener" style="width:auto;padding:0 22px;height:52px;">Read the circuit</a>
+            : contractUrl && <a class="btn ghost" href={contractUrl} target="_blank" rel="noopener" style="width:auto;padding:0 22px;height:52px;">Read the contract</a>}
         </div>
         <div class="lp-trust">
           <span><Icon name="lock" size={15} color="var(--mut)" /> Nido stores no secret</span>
@@ -242,17 +284,17 @@ const demoLedger = [
       <div class="rx-hero-art" aria-hidden="true">
         <div class="rx-proofcard">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span class="chip mono">secret</span>
+            <span class="chip mono">{pick("secret", "2 of 3")}</span>
             <Icon name="lock" size={16} color="var(--mut)" />
           </div>
           <div class="rx-proofcard-body">
-            <div class="rx-pf-row"><span class="rx-pf-dot" style="background:var(--acc);"></span> I know a secret</div>
-            <div class="rx-pf-row"><span class="rx-pf-dot" style="background:var(--honey);"></span> in this pool</div>
-            <div class="rx-pf-row"><span class="rx-pf-dot" style="background:var(--teal);"></span> bound to this account</div>
+            <div class="rx-pf-row"><span class="rx-pf-dot" style="background:var(--acc);"></span> {pick("I know a secret", "Friends you named")}</div>
+            <div class="rx-pf-row"><span class="rx-pf-dot" style="background:var(--honey);"></span> {pick("in this pool", "approve this recovery")}</div>
+            <div class="rx-pf-row"><span class="rx-pf-dot" style="background:var(--teal);"></span> {pick("bound to this account", "of this account")}</div>
           </div>
           <div class="rx-proofcard-foot">
-            <span class="chip good"><Icon name="shieldcheck" size={13} color="var(--good-ink)" /> Proved</span>
-            <span class="mut" style="font-size:11.5px;font-weight:700;">…without saying which</span>
+            <span class="chip good"><Icon name="shieldcheck" size={13} color="var(--good-ink)" /> {pick("Proved", "Approved")}</span>
+            <span class="mut" style="font-size:11.5px;font-weight:700;">{pick("…without saying which", "…and you can still say no")}</span>
           </div>
         </div>
         <div class="rx-float"><Icon name="fingerprint" size={26} color="var(--coral)" /></div>
@@ -268,15 +310,14 @@ const demoLedger = [
         fixes are grim: hand a company your keys to babysit (now they can drain
         you), or give friends keys of their own. Nido does neither. Friends you
         name can only approve a recovery whose result is fixed on-chain before
-        they look, and a recovery kit only you hold proves it is you without
-        revealing anything. Either way a waiting period lets the real you veto
+        they look{zk ? ", and a recovery kit only you hold proves it is you without revealing anything. Either way a" : ". A"} waiting period lets the real you veto
         an imposter, and only the lost passkey is replaced.
         <strong>No custodian. No backdoor, including for us.</strong>
       </p>
     </section>
 
-    <!-- analogy -->
-    <section class="rx-analogy">
+    <!-- analogy (the recovery kit's) -->
+    {zk && <section class="rx-analogy">
       <div class="rx-analogy-icon"><Icon name="key" size={30} color="var(--acc)" /></div>
       <div>
         <span class="section-label">The intuition</span>
@@ -295,13 +336,13 @@ const demoLedger = [
           your coat, or could point to your bag. That's zero-knowledge recovery.
         </p>
       </div>
-    </section>
+    </section>}
 
     <!-- pipeline diagram -->
     <section class="rx-pipe-wrap" id="flow">
       <div class="lp-secthead" style="text-align:left;margin-bottom:22px;">
         <span class="section-label acc">The pipeline</span>
-        <h2 class="disp lp-h2" style="text-align:left;">Secret in, account back — end to end.</h2>
+        <h2 class="disp lp-h2" style="text-align:left;">{pick("Secret in, account back — end to end.", "Friends agree, account back — end to end.")}</h2>
       </div>
       <ol class="rx-pipe">
         {pipeline.map((n, i) => (
@@ -312,7 +353,10 @@ const demoLedger = [
           </li>
         ))}
       </ol>
-      <p class="mut rx-pipe-cap">The secret never leaves your device. Everything on-chain is a fingerprint, a proof, or a public tag.</p>
+      <p class="mut rx-pipe-cap">{pick(
+        "The secret never leaves your device. Everything on-chain is a fingerprint, a proof, or a public tag.",
+        "Nobody but you holds a key. Everything on-chain is your policy, your friends' approvals, or the recovery itself.",
+      )}</p>
     </section>
 
     <!-- illustrative animated walkthrough -->
@@ -425,8 +469,8 @@ const demoLedger = [
       </ol>
     </section>
 
-    <!-- privacy: hide vs reveal -->
-    <section class="rx-privacy" id="privacy">
+    <!-- privacy: hide vs reveal (the recovery kit's proof) -->
+    {zk && <section class="rx-privacy" id="privacy">
       <div class="lp-secthead" style="text-align:left;margin-bottom:8px;">
         <span class="section-label acc">Privacy</span>
         <h2 class="disp lp-h2" style="text-align:left;">What the proof hides — and what it reveals.</h2>
@@ -455,7 +499,7 @@ const demoLedger = [
         <Icon name="info" size={16} color="var(--acc-ink)" class="alert-ico" />
         <span><strong>Not your balance.</strong> The circuit proves membership, a nullifier, and a request binding — there is no amount or balance anywhere in it. Enrollment itself is public: anyone can see that a Nido uses recovery, but not your secret or which leaf in the pool is yours.</span>
       </div>
-    </section>
+    </section>}
 
     <!-- why it's safe -->
     <section class="rx-safe" id="safe">
@@ -523,7 +567,7 @@ const demoLedger = [
       </div>
       {contractUrl && (
         <p class="mut rx-dev-foot">
-          Read the recovery controller at <a class="link" href={contractUrl} target="_blank" rel="noopener">perch-recovery</a>{circuitUrl && (<Fragment> and the circuit at <a class="link" href={circuitUrl} target="_blank" rel="noopener">perch/circuits</a></Fragment>)}.
+          Read the recovery controller at <a class="link" href={contractUrl} target="_blank" rel="noopener">perch-recovery</a>{zk && circuitUrl && (<Fragment> and the circuit at <a class="link" href={circuitUrl} target="_blank" rel="noopener">perch/circuits</a></Fragment>)}.
         </p>
       )}
     </section>
@@ -532,8 +576,8 @@ const demoLedger = [
     <section class="lp-band">
       <div class="halo" style="width: 360px; height: 360px; bottom: -220px; left: 50%; transform: translateX(-50%);"></div>
       <div style="display:flex;justify-content:center;margin-bottom:22px;position:relative;"><Nest size={64} /></div>
-      <h2 class="disp" style="font-weight:800;font-size:clamp(28px,7vw,40px);letter-spacing:-.01em;position:relative;line-height:1.05;">Never locked out,<br />never watched.</h2>
-      <p class="lp-sub" style="margin:14px auto 0;max-width:380px;position:relative;">Set up recovery in your Nido: friends, a kit only you hold, or both.</p>
+      <h2 class="disp" style="font-weight:800;font-size:clamp(28px,7vw,40px);letter-spacing:-.01em;position:relative;line-height:1.05;">Never locked out,<br />{pick("never watched.", "no backdoor.")}</h2>
+      <p class="lp-sub" style="margin:14px auto 0;max-width:380px;position:relative;">{pick("Set up recovery in your Nido: friends, a kit only you hold, or both.", "Set up recovery in your Nido with friends you trust.")}</p>
       <a class="btn acc" href="/security/recovery/" style="width:auto;padding:0 28px;height:54px;margin:26px auto 0;position:relative;">Set up recovery <Icon name="arrow" size={18} color="#fff" /></a>
     </section>
 
