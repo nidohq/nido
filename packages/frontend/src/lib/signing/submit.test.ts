@@ -438,6 +438,14 @@ describe("submitOutcomeBlocksRetry", () => {
     expect(submitOutcomeBlocksRetry(new RelayerError("x", "INVALID_PARAMS"))).toBe(false);
   });
 
+  it("a relayer result that failed on-chain or is unknown always leaves the signed authorization reusable", () => {
+    for (const code of ["ONCHAIN_FAILED", "SUBMIT_UNKNOWN", "WAIT_TIMEOUT"]) {
+      expect(signedAuthMayBeReused(new RelayerError("x", code))).toBe(true);
+    }
+    expect(signedAuthMayBeReused(new RelayerError("x", "INVALID_PARAMS"))).toBe(false);
+    expect(signedAuthMayBeReused(new Error("refused before sending"))).toBe(false);
+  });
+
   it("does not block on an error raised before anything was sent", () => {
     expect(submitOutcomeBlocksRetry(new Error("Final simulation failed: boom"))).toBe(false);
     expect(submitOutcomeBlocksRetry("cancelled")).toBe(false);

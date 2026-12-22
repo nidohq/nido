@@ -170,8 +170,8 @@ export function submitOutcomeBlocksRetry(err: unknown, hasTrustedReconcile = fal
  * be approved again only once that authorization is dead
  * (`authSettle.ts` `waitForAuthToSettle`).
  */
-export function signedAuthMayBeReused(err: unknown, hasTrustedReconcile = false): boolean {
-  return (err as { name?: string } | null)?.name === "SubmitFailed" || submitOutcomeBlocksRetry(err, hasTrustedReconcile);
+export function signedAuthMayBeReused(err: unknown): boolean {
+  return (err as { name?: string } | null)?.name === "SubmitFailed" || submitOutcomeBlocksRetry(err);
 }
 
 // The last sequence number each submitter key sent from this page. A read

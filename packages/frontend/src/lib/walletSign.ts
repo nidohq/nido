@@ -383,7 +383,8 @@ export async function signTransactionXdr(args: {
   }).build();
 
   // Return the signed XDR. The smart account's auth entry now carries the
-  // passkey signature; runSign submits it through `args.path`.
+  // passkey signature; runSign submits it through the account's submit path,
+  // or hands it back to the dApp in sign-only mode.
   return refitted.toXDR();
 }
 
