@@ -5,33 +5,24 @@
  * budget does: F's key is one this browser keeps, or comes from the
  * passkey's PRF output. Nothing of the account's is authorized.
  *
- * What F keeps is read live: the network's minimum balance for F's account
- * entry (`minimumBalance`) or, while its budget is live, the `target` a
- * refill would pull it back to where that is more, and a fee buffer
- * (`sweepKeeps`).
+ * What F keeps: its reserve (`FEE_ACCOUNT_RESERVE`) or, while its budget is
+ * live, the `target` a refill would pull it back to where that is more, and
+ * a fee buffer (`sweepKeeps`).
  */
 
 import type { Keypair } from '@stellar/stellar-sdk';
 import { feeAccount } from '@nidohq/passkey-sdk';
-import { transferOperation, type FeeAccountLedger, type FeeChain, type SweepReads } from './chain';
+import { transferOperation, type FeeChain } from './chain';
 import { budgetState, feeKeyHere, type BudgetState } from './enroll';
-import { FEE_ACCOUNT_INCLUSION_FEE, FEE_BUDGET_CONTRACT, REFILL_HEADROOM } from './config';
+import { FEE_ACCOUNT_INCLUSION_FEE, FEE_ACCOUNT_RESERVE, FEE_BUDGET_CONTRACT, REFILL_HEADROOM } from './config';
 import { formatXlm } from './text';
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
-/** What F keeps above its minimum balance after a sweep (0.1 XLM): the
+/** What F keeps above its reserve after a sweep (0.1 XLM): the
  *  headroom its next refill needs, and room for five more inclusion bids.
  *  The sweep's own fee comes out of it. */
 export const SWEEP_FEE_BUFFER = REFILL_HEADROOM + 5n * BigInt(FEE_ACCOUNT_INCLUSION_FEE);
-
-/** The least F's account must hold: a base reserve for each of its two
- *  base entries, subentries and sponsored entries (less those another
- *  account sponsors for it), plus what its open offers sell. */
-export function minimumBalance(l: FeeAccountLedger): bigint {
-  const entries = 2 + l.subentries + l.sponsoring - l.sponsored;
-  return l.baseReserve * BigInt(entries) + l.sellingLiabilities;
-}
 
 /** F's budget entry, as far as a sweep cares: where it stands, and what a
  *  refill tops F up to. */
@@ -40,18 +31,18 @@ export interface SweepEntry {
   target: bigint;
 }
 
-/** What F keeps out of a sweep: the fee buffer above its minimum balance,
- *  or, while its budget is live, above the entry's `target` where that is
- *  more. A refill restores F's whole balance, minimum included, to `target`,
+/** What F keeps out of a sweep: the fee buffer above its reserve, or,
+ *  while its budget is live, above the entry's `target` where that is
+ *  more. A refill restores F's whole balance, reserve included, to `target`,
  *  so anything below it would come straight back from the account. */
-export function sweepKeeps(minimum: bigint, entry: SweepEntry | null): bigint {
+export function sweepKeeps(entry: SweepEntry | null): bigint {
   const target = entry?.state === 'live' ? entry.target : 0n;
-  return (target > minimum ? target : minimum) + SWEEP_FEE_BUFFER;
+  return (target > FEE_ACCOUNT_RESERVE ? target : FEE_ACCOUNT_RESERVE) + SWEEP_FEE_BUFFER;
 }
 
 export interface SweepPlan {
   balance: bigint;
-  /** The network's minimum balance for F. */
+  /** F's reserve, which it can never spend. */
   minimum: bigint;
   /** What the refill target adds above `minimum` while the budget is live,
    *  else `0n`. */
@@ -63,17 +54,16 @@ export interface SweepPlan {
   stays: bigint;
 }
 
-export function planSweep(ledger: FeeAccountLedger, entry: SweepEntry | null): SweepPlan {
-  const minimum = minimumBalance(ledger);
-  const keeps = sweepKeeps(minimum, entry);
-  const amount = ledger.balance > keeps ? ledger.balance - keeps : 0n;
+export function planSweep(balance: bigint, entry: SweepEntry | null): SweepPlan {
+  const keeps = sweepKeeps(entry);
+  const amount = balance > keeps ? balance - keeps : 0n;
   return {
-    balance: ledger.balance,
-    minimum,
-    refill: keeps - minimum - SWEEP_FEE_BUFFER,
+    balance,
+    minimum: FEE_ACCOUNT_RESERVE,
+    refill: keeps - FEE_ACCOUNT_RESERVE - SWEEP_FEE_BUFFER,
     buffer: SWEEP_FEE_BUFFER,
     amount,
-    stays: ledger.balance - amount,
+    stays: balance - amount,
   };
 }
 
@@ -83,15 +73,15 @@ export async function readSweepPlan(
   account: string,
   fee: string,
   index: number | null,
-  chain: Pick<FeeChain, 'entries' | 'latestLedger'> & SweepReads,
+  chain: Pick<FeeChain, 'balance' | 'entries' | 'latestLedger'>,
 ): Promise<SweepPlan | null> {
-  const ledger = await chain.feeAccountLedger(fee);
-  if (!ledger) return null;
+  const balance = await chain.balance(fee);
+  if (balance === null) return null;
   const status = index === null ? undefined : (await chain.entries(account))[index];
   const entry = status
-    ? { state: budgetState(status, await chain.latestLedger(), ledger.balance), target: status.config.target }
+    ? { state: budgetState(status, await chain.latestLedger(), balance), target: status.config.target }
     : null;
-  return planSweep(ledger, entry);
+  return planSweep(balance, entry);
 }
 
 /** F's balance changed since the person confirmed the sweep, so it no
@@ -138,7 +128,7 @@ export async function sweepFeeAccount(
   account: string,
   passkey: string,
   amount: bigint,
-  deps: { chain: FeeChain & SweepReads; readPrf(): Promise<Uint8Array | null>; store?: Store },
+  deps: { chain: FeeChain; readPrf(): Promise<Uint8Array | null>; store?: Store },
 ): Promise<string> {
   const { chain, store } = deps;
   const record = feeAccount.loadFeeAccountRecord(FEE_BUDGET_CONTRACT, account, passkey, store);
