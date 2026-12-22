@@ -68,6 +68,7 @@ limited-scope signing.
 | Wallet frontend | `packages/frontend/` | Astro app for Nido account creation, signing, sending, security, and activity views |
 | Passkey SDK | `packages/passkey-sdk/` | WebAuthn, Soroban auth, deployment, storage, policy, recovery, and session-key helpers |
 | Wallets Kit module | `packages/stellar-wallets-kit-module/` | `@creit.tech/stellar-wallets-kit` module for dApp wallet selectors |
+| Wallet SDK | `packages/wallet-sdk/` | SEP-43 for Nido accounts on a dApp's page, answered by the signing window ([README](./packages/wallet-sdk/README.md)) |
 | Contract bindings | `packages/contract-bindings/` | Generated TypeScript clients for the Soroban contracts |
 | Smart contracts | `contracts/` | Factory, name registry, status message, and pre-Perch policy contracts |
 | Perch | `vendor/perch/` | Submodule: the account, WebAuthn verifier, recovery controller, ZK pool and adapter, doc compiler, and the testnet deployment manifest Nido builds on |

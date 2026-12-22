@@ -75,7 +75,7 @@ use a committed wasm (`crates/integration-tests/fixtures/upgrade-target.wasm`).
 ## npm
 
 Lockfiles: the root `package-lock.json` (workspaces: SDK, frontend, wallets-kit
-module, contract bindings, the example dApp, and Perch's perch-zk;
+module, wallet SDK, contract bindings, the example dApp, and Perch's perch-zk;
 `@stellar-registry/perch` and `@stellar-registry/perch-interpreter` resolve
 from npm), plus `packages/passkey-sdk/package-lock.json`, the `infra/*`
 workers' locks, and the relayer channels plugin's `pnpm-lock.yaml`. A root
