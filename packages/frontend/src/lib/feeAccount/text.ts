@@ -2,6 +2,7 @@
  *  new-account setup's Continue step (`finalizeContinueText`). */
 
 import type { BudgetState, FeeAccountView } from './enroll';
+import type { SweepPlan } from './sweep';
 
 /** Stroops as XLM, trailing zeros dropped: 12_500_000n -> "1.25". */
 export function formatXlm(stroops: bigint): string {
@@ -80,6 +81,42 @@ export function closeProgressText(readsPrf: boolean, entryClosed: boolean): stri
 export function sweptText(swept: bigint | null): string {
   if (swept === null) return "Your fee account keeps its XLM: this browser has no key for it.";
   return swept > 0n ? `Your fee account sent ${formatXlm(swept)} XLM back to your Nido.` : '';
+}
+
+/** Whether the page offers to move F's extra XLM to the account: once F
+ *  exists, and not while a recovery's move is pending. */
+export function sweepShown(view: FeeAccountView): boolean {
+  return view.toMove === 0 && view.record !== null && view.balance !== null;
+}
+
+/** Why the sweep button is off, or `null` when there is something to move. */
+export function sweepDisabledText(plan: SweepPlan): string | null {
+  return plan.amount > 0n ? null : 'Nothing to move: your fee account holds only what it needs to keep paying fees.';
+}
+
+/** What the sweep confirmation says moves and what stays, and why it stays. */
+export function sweepConfirmText(plan: SweepPlan): { moves: string; stays: string } {
+  const parts = [`${formatXlm(plan.minimum)} XLM the network requires it to hold`];
+  if (plan.refill > 0n) parts.push(`${formatXlm(plan.refill)} XLM it would top itself back up to from your Nido while its budget is live`);
+  parts.push(`${formatXlm(plan.buffer)} XLM to pay its next network fees, this one included`);
+  const reasons = parts.length === 2 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  return {
+    moves: `${formatXlm(plan.amount)} XLM moves from your fee account to your Nido.`,
+    stays: `${formatXlm(plan.stays)} XLM stays in your fee account: ${reasons}.`,
+  };
+}
+
+/** What the page shows while sweeping: a prompt for F's key from the
+ *  passkey where it reads one (`closeReadsPrf`). */
+export function sweepProgressText(readsPrf: boolean): string {
+  return readsPrf
+    ? "Confirm with your passkey to move your fee account's extra XLM to your Nido…"
+    : "Moving your fee account's extra XLM to your Nido…";
+}
+
+/** The toast once F has sent the account `amount`. */
+export function sweepDoneText(amount: bigint): string {
+  return `Your fee account sent ${formatXlm(amount)} XLM to your Nido.`;
 }
 
 /** What the page offers for `view`. */

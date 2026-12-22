@@ -58,6 +58,41 @@ export interface FeeChain {
   invokeAs(fee: Keypair, operation: xdr.Operation): Promise<string>;
 }
 
+/** What F's minimum balance is made of, as the ledger holds it, with F's
+ *  balance from the same read: everything in stroops. */
+export interface FeeAccountLedger {
+  /** F's native balance, its reserve included. */
+  balance: bigint;
+  /** The network's base reserve, from the latest ledger header. */
+  baseReserve: bigint;
+  subentries: number;
+  sponsoring: number;
+  sponsored: number;
+  sellingLiabilities: bigint;
+}
+
+/** The live reads a sweep plans from (`sweep.ts`). */
+export interface SweepReads {
+  /** `address`'s account entry and the network's base reserve, or `null`
+   *  when the account does not exist. */
+  feeAccountLedger(address: string): Promise<FeeAccountLedger | null>;
+}
+
+/** `entry`'s balance, subentries, sponsorships and selling liabilities, for
+ *  a network whose base reserve is `baseReserve`. */
+export function feeAccountLedgerOf(entry: xdr.AccountEntry, baseReserve: bigint): FeeAccountLedger {
+  const v1 = entry.ext.type === 'v1' ? entry.ext.v1 : null;
+  const v2 = v1?.ext.type === 'v2' ? v1.ext.v2 : null;
+  return {
+    balance: entry.balance,
+    baseReserve,
+    subentries: entry.numSubEntries,
+    sponsoring: v2?.numSponsoring ?? 0,
+    sponsored: v2?.numSponsored ?? 0,
+    sellingLiabilities: v1?.liabilities.selling ?? 0n,
+  };
+}
+
 /** The native token's `transfer(from, to, amount)`. */
 export function transferOperation(from: string, to: string, amount: bigint): xdr.Operation {
   return Operation.invokeContractFunction({
@@ -139,7 +174,7 @@ export function executeOperation(account: string, call: feeAccount.AccountCall):
   });
 }
 
-export function rpcFeeChain(server = new rpc.Server(RPC_URL)): NewAccountChain {
+export function rpcFeeChain(server = new rpc.Server(RPC_URL)): NewAccountChain & SweepReads {
   const exists = async (address: string) => {
     try {
       await server.getAccount(address);
@@ -177,6 +212,17 @@ export function rpcFeeChain(server = new rpc.Server(RPC_URL)): NewAccountChain {
         out.push(feeAccount.decodeStatus(await read(server, DUMMY_SOURCE, FEE_BUDGET_CONTRACT, 'status', feeAccount.statusArgs(account, i))));
       }
       return out;
+    },
+
+    async feeAccountLedger(address) {
+      const key = xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(address).xdrPublicKey() }));
+      // The raw answer: the SDK's decoded one also decodes the tip's close
+      // meta, which can throw (`latestLedgerSequence`).
+      const [{ entries }, latest] = await Promise.all([server.getLedgerEntries(key), server._getLatestLedger()]);
+      const entry = entries[0];
+      if (!entry) return null;
+      const baseReserve = BigInt(xdr.LedgerHeader.fromXdr(latest.headerXdr, 'base64').baseReserve);
+      return feeAccountLedgerOf(xdr.expectUnionVariant(entry.val, 'account').account, baseReserve);
     },
 
     allowance: (account) => allowanceOf(account, FEE_BUDGET_CONTRACT),
