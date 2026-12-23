@@ -364,7 +364,9 @@ contracts.
   condition recorded at that controller, so a passkey thief cannot move
   recovery alone. Under `Loss` the owner alone moves it, as they could remove
   it. A ZK factor on an earlier pool moves only with a new credential (§3.4):
-  the move makes a new recovery kit, and the old kit stops working. The page
+  the move makes a new recovery kit, and the old kit stops working. While
+  the wallet offers no new kits (`packages/frontend/src/lib/recovery/offer.ts`),
+  it offers that account no move, only the switch to friends only. The page
   reads the published baseline at the old controller and publishes the same
   bytes at the new one.
 - **Guardians hold one rule per controller.** A Nido guardian approves

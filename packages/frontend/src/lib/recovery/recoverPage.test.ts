@@ -46,6 +46,7 @@ vi.mock('@nidohq/passkey-sdk', async (orig) => ({
 import { saveCredential } from '@nidohq/passkey-sdk';
 import { mountRecover } from './recoverPage';
 import { hex, passkeyCheckCode, replacementsFromWire, type WireReplacements } from './model';
+import { ZK_RECOVERY_OFFERED } from './offer';
 
 const set = (fill: number): WireReplacements => ({
   signers: [{ signerId: 'admin', verifier: VERIFIER, key: '04' + hex(new Uint8Array(64).fill(fill)) }],
@@ -102,6 +103,17 @@ describe('recover page: whose attempt it works on', () => {
       delayLedgers: 100,
       baselineDocHash: undefined,
     };
+  });
+
+  // The page follows the account's enrolled mode, whether or not new
+  // setups are offered a kit.
+  it('starts a kit account’s recovery, with its new kit, while ZK recovery is not offered', async () => {
+    expect(ZK_RECOVERY_OFFERED).toBe(false);
+    onChain([]);
+    const root = await mount();
+    expect(root.textContent).toMatch(/Your recovery kit proves it is you/);
+    expect(root.textContent).toMatch(/You will also get a new recovery kit to replace the one you use now/);
+    expect([...root.querySelectorAll('button')].some((b) => /Create my new passkey/.test(b.textContent!))).toBe(true);
   });
 
   it('refuses the attempt another opened first and proves its own', async () => {

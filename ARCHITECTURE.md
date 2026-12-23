@@ -320,7 +320,7 @@ Wallet pages:
 
 | Page | Code | Does |
 | --- | --- | --- |
-| `/security/recovery/` | `lib/recovery/settingsPage.ts` | Set, change, or turn off recovery; optionally enroll a baseline; create a recovery kit; collect a Protected account's condition for the change; owner veto. |
+| `/security/recovery/` | `lib/recovery/settingsPage.ts` | Set, change, or turn off recovery; optionally enroll a baseline; create a recovery kit when kits are offered (`lib/recovery/offer.ts`; not now); collect a Protected account's condition for the change; owner veto. |
 | `/security/recover/` | `lib/recovery/recoverPage.ts` | From a new device: new passkey, open an attempt, share guardian links, prove with the kit, finish. |
 | `/security/guardian/` | `lib/recovery/guardianPage.ts` | A guardian approves an attempt, its cancellation, or a change from their own Nido or a G wallet. The page checks the request against the chain and offers no Approve button when it doesn't match. |
 | `/account/policy/` | `lib/policy/docPolicyFetch.ts`, `lib/recovery/upgradesPanel.ts` | Read the applied document; schedule, execute, or cancel an upgrade. |

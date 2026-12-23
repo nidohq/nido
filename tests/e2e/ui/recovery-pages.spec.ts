@@ -50,8 +50,13 @@ test.describe('recovery pages — UI only (no chain) @fast', () => {
     await expect(page.locator('#recovery-summary')).toContainText('Not available on this network yet');
   });
 
-  test('the explainer describes friends, a kit, or both @fast', async ({ page }) => {
+  // ZK recovery is not offered (packages/frontend/src/lib/recovery/offer.ts).
+  test('the explainer describes recovery with friends, and no recovery kit to set up @fast', async ({ page }) => {
     await page.goto(`http://nido.localhost:${PORT}/how-recovery-works/`, { waitUntil: 'networkidle' });
     await expect(page.getByText('Friends never hold a key')).toBeVisible();
+    await expect(page.getByText('Recovery with friends')).toBeVisible();
+    await expect(page.getByText('Zero-knowledge recovery')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Read the circuit' })).toHaveCount(0);
+    await expect(page.locator('#privacy')).toHaveCount(0);
   });
 });

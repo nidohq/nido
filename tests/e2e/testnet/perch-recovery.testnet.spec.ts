@@ -3,11 +3,13 @@ import { test, expect, SEED_HEX, useIdentity } from '../../support/fixtures';
 import { getInitScript } from '../../support/auth/bundle';
 import { createAndDeployAs } from '../../support/recovery';
 import { deployAccountDirect } from '../../support/directDeploy';
+import { ZK_RECOVERY_OFFERED } from '../../../packages/frontend/src/lib/recovery/offer';
 
 /**
- * @testnet — recovery through the wallet on the Perch stack, for all six
- * profile/mode combinations, against live testnet with real proofs (bb.js in
- * the page) and the accounts' real passkey authorization.
+ * @testnet — recovery through the wallet on the Perch stack, for every
+ * profile/mode combination the settings offer (`MODES`), against live
+ * testnet with real proofs for a kit (bb.js in the page) and the accounts'
+ * real passkey authorization.
  *
  * It runs against `perch.TESTNET`, Perch's testnet release
  * (stellar-registry/perch#99 WS4) and Nido's factory around its account:
@@ -33,6 +35,8 @@ const createAccount = process.env.NIDO_E2E_DIRECT_DEPLOY ? deployAccountDirect :
 
 type Profile = 'loss' | 'protected';
 type Mode = 'guardian-only' | 'zk-only' | 'combined';
+/** The modes the settings let an owner set up (`offer.ts`). */
+const MODES: readonly Mode[] = ZK_RECOVERY_OFFERED ? ['guardian-only', 'zk-only', 'combined'] : ['guardian-only'];
 
 /** Another browser (its own storage, so its own passkeys) with the same
  *  TestAuthenticator shim the fixture context gets. */
@@ -49,7 +53,7 @@ test.describe('@testnet Perch recovery through the wallet', () => {
   test.describe.configure({ timeout: 20 * 60_000 });
 
   for (const profile of ['loss', 'protected'] as const satisfies readonly Profile[]) {
-    for (const mode of ['guardian-only', 'zk-only', 'combined'] as const satisfies readonly Mode[]) {
+    for (const mode of MODES) {
       test(`${profile} / ${mode}: set up, lose the passkey, recover`, async ({ page, browser }) => {
         const run = `${profile}-${mode}-${Date.now()}`;
 

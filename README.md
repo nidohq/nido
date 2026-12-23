@@ -48,9 +48,9 @@ on-chain.
    own subdomain and extracts the user's P-256 public key.
 3. **Deploy:** The factory deploys a [Perch](https://github.com/stellar-registry/perch)
    smart account whose admin is the passkey, and the testnet funding moves in.
-4. **Set up recovery:** Friends, a recovery kit (a zero-knowledge proof), or
-   both, declared in the account's policy document and installed with one
-   `apply_doc`.
+4. **Set up recovery:** Friends who approve a recovery, declared in the
+   account's policy document and installed with one `apply_doc`. A recovery
+   kit (a zero-knowledge proof) is built in but not offered right now.
 5. **Sign with intent:** dApps request signatures through Nido, the Stellar
    Wallets Kit module, or direct handoff URLs.
 6. **Verify on-chain:** The account checks the passkey through the WebAuthn
